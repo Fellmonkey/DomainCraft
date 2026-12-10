@@ -11,6 +11,7 @@ package importer
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -119,7 +120,7 @@ func ImportPrisma(text, projectName string) (*Result, error) {
 
 	return &Result{
 		YAML:        yamlText,
-		Warnings:        out.warnings,
+		Warnings:    out.warnings,
 		EntityCount: len(schema.Models),
 		EnumCount:   len(schema.Enums),
 	}, nil
@@ -145,8 +146,7 @@ func parsePrisma(text string) (*prismaSchema, []string, error) {
 	depth := 0
 	var pendingDoc []string
 
-	lines := strings.Split(text, "\n")
-	for _, raw := range lines {
+	for raw := range strings.SplitSeq(text, "\n") {
 		line, doc := splitComment(raw)
 		trimmed := strings.TrimSpace(line)
 		if doc != "" && strings.HasPrefix(doc, "/") {
@@ -546,7 +546,7 @@ func parseNameList(arg string) []string {
 		return nil
 	}
 	var out []string
-	for _, part := range strings.Split(arg, ",") {
+	for part := range strings.SplitSeq(arg, ",") {
 		part = strings.TrimSpace(part)
 		if part != "" {
 			out = append(out, part)
@@ -556,10 +556,10 @@ func parseNameList(arg string) []string {
 }
 
 type relationArgs struct {
-	Fields     []string
-	References []string
-	OnDelete   string
-	OnUpdate   string
+	Fields      []string
+	References  []string
+	OnDelete    string
+	OnUpdate    string
 	HasOnUpdate bool
 }
 
@@ -616,7 +616,6 @@ func (e *emitter) convertModel(m *prismaModel) emittedEntity {
 
 	// Relation FK map: scalar field name -> relation info.
 	fkByScalar := map[string]relationInfo{}
-	virtualByName := map[string]*prismaField{}
 	for i := range m.Fields {
 		f := &m.Fields[i]
 		arg, isRel := f.attr("relation")
@@ -624,12 +623,10 @@ func (e *emitter) convertModel(m *prismaModel) emittedEntity {
 			continue
 		}
 		if !isRel {
-			virtualByName[f.Name] = f
 			continue
 		}
 		ra := parseRelationArgs(arg)
 		if len(ra.Fields) == 0 {
-			virtualByName[f.Name] = f
 			continue
 		}
 		if len(ra.Fields) > 1 {
@@ -652,7 +649,6 @@ func (e *emitter) convertModel(m *prismaModel) emittedEntity {
 			Unique:     fkUnique,
 			References: ra.References,
 		}
-		virtualByName[f.Name] = f
 	}
 
 	// Audit pair detection: createdAt @default(now()) + updatedAt @updatedAt.
@@ -752,12 +748,12 @@ func (e *emitter) convertModel(m *prismaModel) emittedEntity {
 	for _, a := range m.BlockAttrs {
 		switch a.Name {
 		case "unique":
-			fields := e.resolveIndexFields(m, parseNameList(listArgInside(a.Arg)), virtualByName)
+			fields := e.resolveIndexFields(m, parseNameList(listArgInside(a.Arg)))
 			if len(fields) > 0 {
 				ent.Indexes = append(ent.Indexes, emittedIndex{Fields: fields, Unique: true})
 			}
 		case "index":
-			fields := e.resolveIndexFields(m, parseNameList(listArgInside(a.Arg)), virtualByName)
+			fields := e.resolveIndexFields(m, parseNameList(listArgInside(a.Arg)))
 			if len(fields) == 0 {
 				continue
 			}
@@ -786,7 +782,7 @@ func listArgInside(arg string) string {
 	return arg[open : closeIdx+1]
 }
 
-func (e *emitter) resolveIndexFields(m *prismaModel, names []string, virtual map[string]*prismaField) []string {
+func (e *emitter) resolveIndexFields(m *prismaModel, names []string) []string {
 	out := make([]string, 0, len(names))
 	fieldNames := map[string]bool{}
 	for _, f := range m.Fields {
@@ -902,9 +898,9 @@ func (e *emitter) emittedScalarField(m *prismaModel, f *prismaField, pkName stri
 
 	if f.IsList {
 		inner := dcType
-		if strings.HasPrefix(dcType, "enum(") {
+		if rest, ok := strings.CutPrefix(dcType, "enum("); ok {
 			// array(enum(X)) is not the grammar; enum lists are array(X).
-			inner = strings.TrimSuffix(strings.TrimPrefix(dcType, "enum("), ")")
+			inner = strings.TrimSuffix(rest, ")")
 		}
 		// Prisma lists are non-null collections: always required.
 		listMods := append([]string{"required"}, mods...)
@@ -1077,24 +1073,11 @@ func unquoteArg(arg string) string {
 }
 
 func sameStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(a, b)
 }
 
 func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 var (

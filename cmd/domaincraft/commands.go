@@ -5,6 +5,7 @@
 //	init     — write a starter domain.yaml from a scenario, then generate
 //	generate — parse and validate the model, build IR, render code via a bridge
 //	validate — validate domain.yaml without generating
+//	mcp      — serve domain tools over MCP (stdio) for AI agents
 //	bridges  — list known bridges with cache and update status
 //	update   — update the core to the latest GitHub release
 //
@@ -14,6 +15,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -74,6 +76,11 @@ var (
 	// migrations. It is a seam so tests can inspect the working directory and
 	// context passed to a command without changing production behavior.
 	execCommandFn = exec.CommandContext
+
+	// mcpContext is the signal context installed by run() in main.go; the
+	// mcp command passes it to the stdio server so SIGTERM exits promptly.
+	// Nil in tests that build their own command tree.
+	mcpContext context.Context
 
 	// version is stamped at build time via -ldflags "-X main.version=vX.Y.Z" and,
 	// when it isn't, backed by the module version in build info (see init).
@@ -219,6 +226,7 @@ func newRootCommand() *cobra.Command {
 		newInitCmd(opts),
 		newImportCmd(opts),
 		newGenerateCmd(opts),
+		newMCPCmd(opts),
 		newBridgesCmd(opts),
 		newUpdateCmd(),
 	} {

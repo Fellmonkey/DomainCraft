@@ -205,6 +205,77 @@ Flags: `--domain`/`-d`, `--bridge`/`-b`, `--output`/`-o`, `--admin`, `--replace 
 
 ---
 
+## MCP (for AI agents)
+
+`domaincraft mcp` serves the same parser, validator, IR, renderer and snapshot diff over MCP (stdio) — the agent reads the compiled contract instead of guessing it. All four tools are read-only; `generate_preview` renders bundled bridges in memory only (no files written, no clone, no network):
+
+| Tool | Returns |
+|------|---------|
+| `validate_domain` | Hard errors and warnings, split — the CLI verdict, as a tool result an agent can act on |
+| `explain_entity` | One entity's fields/columns, relations, indexes, permissions, REST endpoints, query surface |
+| `generate_preview` | File list with sizes and SHA-256 (contents with `includeContent: true`) for a bundled bridge |
+| `plan_migration` | Schema diff against `.domaincraft/snapshot.json` before anything is applied |
+
+Tools accept an inline `yaml` document or a `domainPath` (default: `--domain`). A relative `--domain` resolves against the server's working directory — pass an absolute path when the client launches the server from elsewhere. The server is a local process you launch, so supplied paths are your own inputs; reads are still capped (regular files only, 10 MiB for models, 64 MiB for snapshots). `generate_preview` merges caller `packages` over the pinned fallback versions — hashes can therefore drift from a live CLI run when the registry resolves newer versions than the pinned set. A launch-time `--addons dapr` becomes the default for previews whose call does not list addons.
+
+Claude Code (`.mcp.json` in the project root) and Cursor (`.cursor/mcp.json`) use the same shape:
+
+```json
+{
+  "mcpServers": {
+    "domaincraft": {
+      "command": "domaincraft",
+      "args": ["mcp", "--domain", "domain.yaml", "--output", "generated"],
+      "env": {}
+    }
+  }
+}
+```
+
+OpenCode (`opencode.json`) differs: `command` is an array, the env key is `environment`, and servers nest under `mcp.servers`:
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "domaincraft": {
+        "type": "local",
+        "command": ["domaincraft", "mcp", "--domain", "domain.yaml", "--output", "generated"],
+        "environment": {}
+      }
+    }
+  }
+}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.domaincraft]
+command = "domaincraft"
+args = ["mcp", "--domain", "domain.yaml", "--output", "generated"]
+tool_timeout_sec = 120
+```
+
+### Contract gate in CI
+
+The same pipeline an agent validates against becomes a merge gate: pin the version, validate, regenerate, fail on any drift.
+
+```yaml
+- uses: actions/checkout@v7
+- uses: actions/setup-go@v7
+  with:
+    go-version: "1.27.4"
+- run: go install github.com/DomainCraft/DomainCraft/cmd/domaincraft@vX.Y.Z # pin, never @latest in a gate
+- run: domaincraft validate --domain domain.yaml
+- run: domaincraft generate --domain domain.yaml --bridge csharp-rest --output ./generated --non-interactive
+- run: test -z "$(git status --porcelain)"
+```
+
+Two caveats: `--bridge` is explicit in CI (omitted means an interactive menu), and `generate` also writes a lockfile beside `domain.yaml` plus the snapshot inside the output dir — commit both, or generate to a temp dir and diff excluding `.domaincraft`. `git status --porcelain` (not `git diff`) because drift is usually a new untracked file.
+
+---
+
 ## Migration
 
 The IR and manifest are saved to `.domaincraft/snapshot.json`. On the next run, renames (`old_name: Product`) produce a core plan; C#/EF Core renders `RenameTable`/`RenameColumn` (data kept). Other targets get the plan, no bridge artifact yet. Deletions prompt, type changes print a report. `--prune` applies cleanup and rewrites identifiers in `overwrite: false` files. See [Migrations](https://fellmonkey.github.io/domaincraft-site/docs/guides/migrations/).
