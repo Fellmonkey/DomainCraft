@@ -105,12 +105,12 @@ var DeployTargets = []string{DefaultDeployTarget, "fly", "railway", "render"}
 
 // JobKeys lists the accepted keys of a project.jobs entry. The parser uses it
 // for strict decoding and for the error message, so both stay in sync.
-var JobKeys = []string{"name", "schedule"}
+var JobKeys = []string{"name", "schedule", "on_event"}
 
 // ActionKeys lists the accepted keys of an entity custom action
 // (entities.<E>.actions.<name>). Project-level webhook actions use
 // ProjectActionKeys instead.
-var ActionKeys = []string{"method", "roles", "input", "output"}
+var ActionKeys = []string{"method", "roles", "input", "output", "emits"}
 
 // ProjectActionKeys lists the accepted keys of a top-level project action
 // (webhook receivers). v1 supports webhook actions only.

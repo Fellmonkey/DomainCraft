@@ -192,9 +192,20 @@ func validateJobsConfig(p parser.ProjectConfig) []ValidationError {
 				"project.jobs: duplicate job name %q", job.Name))
 		}
 		seen[job.Name] = true
-		if !specmeta.IsCronExpression(job.Schedule) {
+		hasSchedule := strings.TrimSpace(job.Schedule) != ""
+		hasOnEvent := strings.TrimSpace(job.OnEvent) != ""
+		if hasSchedule == hasOnEvent {
+			errs = append(errs, invalidf("<schema>", "",
+				"project.jobs[%d] %q must declare exactly one trigger: schedule (cron) or on_event", i, job.Name))
+			continue
+		}
+		if hasSchedule && !specmeta.IsCronExpression(job.Schedule) {
 			errs = append(errs, invalidf("<schema>", "",
 				"project.jobs[%d].schedule %q must be a five-field cron expression (minute hour day month weekday)", i, job.Schedule))
+		}
+		if hasOnEvent && !specmeta.IsValidIdentifier(job.OnEvent) {
+			errs = append(errs, invalidf("<schema>", "",
+				"project.jobs[%d].on_event %q must be a valid event name (identifier)", i, job.OnEvent))
 		}
 	}
 	return errs
@@ -636,6 +647,18 @@ func (v *Validator) validateEntityActions(entityName string, entity *parser.Pars
 				errs = append(errs, warnf(entityName, "",
 					"action %q: role %q is not declared in auth.roles", action.Name, role))
 			}
+		}
+		seenEmits := make(map[string]bool, len(action.Emits))
+		for _, event := range action.Emits {
+			if !specmeta.IsValidIdentifier(event) {
+				errs = append(errs, invalid(entityName, "",
+					fmt.Sprintf("action %q: emits event %q must be a valid event name (identifier)", action.Name, event)))
+			}
+			if seenEmits[event] {
+				errs = append(errs, invalid(entityName, "",
+					fmt.Sprintf("action %q: duplicate emits event %q", action.Name, event)))
+			}
+			seenEmits[event] = true
 		}
 		seenInputs := make(map[string]bool, len(action.Input))
 		for _, input := range action.Input {

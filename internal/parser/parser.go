@@ -59,6 +59,7 @@ type ParsedAction struct {
 	Roles   []string
 	Input   []*ParsedField
 	Output  string // "" = the owning entity, "void" = no body (entity actions)
+	Emits   []string
 	Webhook bool   // project actions only
 	Path    string // project actions only: route under api/
 }
@@ -256,6 +257,7 @@ func (p *Parser) parseEntity(name string, raw RawEntity) (*ParsedEntity, error) 
 			Method: normalizeActionMethod(rawAction.Method),
 			Roles:  append([]string(nil), rawAction.Roles...),
 			Output: rawAction.Output,
+			Emits:  append([]string(nil), rawAction.Emits...),
 		}
 		for _, inputName := range rawAction.InputOrder {
 			inputField, err := ParseField(inputName, rawAction.Input[inputName])

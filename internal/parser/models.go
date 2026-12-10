@@ -43,17 +43,39 @@ type ProjectConfig struct {
 	// cache, secrets store) that addons such as Dapr wire up at runtime. Kept
 	// purely declarative and provider-agnostic — no specific library/cloud terms.
 	Infrastructure *InfrastructureConfig `yaml:"infrastructure" json:"infrastructure,omitempty"`
-	// Jobs declares recurring background jobs (name + cron schedule). Bridges
-	// register each schedule with their scheduler and scaffold the handler.
+	// Jobs declares background jobs: recurring by cron schedule, or event
+	// handlers by on_event. Bridges register each with their scheduler and
+	// scaffold the handler.
 	Jobs []JobConfig `yaml:"jobs" json:"jobs,omitempty"`
 	// Email declares the outbound mail provider ("log" drop or "smtp").
 	Email *EmailConfig `yaml:"email" json:"email,omitempty"`
+	// Events declares the project eventing posture. Outbox persists domain
+	// events in the same transaction as the change (relay + handlers);
+	// without it, event_sourced entities just publish post-commit.
+	Events *EventsConfig `yaml:"events" json:"events,omitempty"`
 }
 
-// JobConfig is one recurring job declared in project.jobs.
+// EventsConfig declares eventing behaviour in core terms.
+type EventsConfig struct {
+	Outbox bool `yaml:"outbox" json:"outbox,omitempty"`
+}
+
+type eventsConfigAlias EventsConfig
+
+// UnmarshalYAML rejects unknown events keys instead of silently ignoring them.
+func (e *EventsConfig) UnmarshalYAML(value *yaml.Node) error {
+	reject := func(key string, _ int) error {
+		return fmt.Errorf("unknown events key %q; valid keys: outbox", key)
+	}
+	return decodeStrict(value, (*eventsConfigAlias)(e), []string{"outbox"}, reject)
+}
+
+// JobConfig is one background job declared in project.jobs: exactly one of
+// Schedule (cron) or OnEvent (domain event name) selects the trigger.
 type JobConfig struct {
 	Name     string `yaml:"name" json:"name"`
-	Schedule string `yaml:"schedule" json:"schedule"`
+	Schedule string `yaml:"schedule" json:"schedule,omitempty"`
+	OnEvent  string `yaml:"on_event" json:"on_event,omitempty"`
 }
 
 type jobConfigAlias JobConfig
@@ -424,6 +446,9 @@ type RawAction struct {
 	// Output is "" (the entity itself), "void", or — entity actions v1 —
 	// the owning entity name. Validated in the validator.
 	Output string `yaml:"output" json:"output,omitempty"`
+	// Emits lists domain event names recorded (with outbox) or published
+	// when the action succeeds.
+	Emits []string `yaml:"emits" json:"emits,omitempty"`
 }
 
 // UnmarshalYAML rejects unknown action keys and preserves input field order.
@@ -445,6 +470,10 @@ func (a *RawAction) UnmarshalYAML(value *yaml.Node) error {
 			}
 		case "output":
 			if err := valNode.Decode(&a.Output); err != nil {
+				return err
+			}
+		case "emits":
+			if err := valNode.Decode(&a.Emits); err != nil {
 				return err
 			}
 		case "input":

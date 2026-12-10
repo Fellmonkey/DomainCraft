@@ -3,6 +3,13 @@
     "ActionDefinition": {
       "additionalProperties": false,
       "properties": {
+        "emits": {
+          "description": "Domain event names recorded/published when the action succeeds",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "input": {
           "additionalProperties": {
             "type": "string"
@@ -294,6 +301,17 @@
       "title": "EntityPermissions",
       "type": "object"
     },
+    "EventsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "outbox": {
+          "description": "Persist domain events in the same transaction (transactional outbox with a generated relay); off = publish post-commit only",
+          "type": "boolean"
+        }
+      },
+      "title": "EventsConfig",
+      "type": "object"
+    },
     "IndexDefinition": {
       "additionalProperties": false,
       "properties": {
@@ -384,14 +402,17 @@
           "description": "Handler name (identifier); bridges derive the handler type name from it",
           "type": "string"
         },
+        "on_event": {
+          "description": "Domain event name this job handles (alternative to schedule)",
+          "type": "string"
+        },
         "schedule": {
-          "description": "Five-field cron expression: minute hour day-of-month month day-of-week",
+          "description": "Five-field cron expression: minute hour day-of-month month day-of-week. Exactly one of schedule/on_event is required.",
           "type": "string"
         }
       },
       "required": [
-        "name",
-        "schedule"
+        "name"
       ],
       "title": "JobDefinition",
       "type": "object"
@@ -451,6 +472,9 @@
         },
         "email": {
           "$ref": "#/$defs/EmailConfig"
+        },
+        "events": {
+          "$ref": "#/$defs/EventsConfig"
         },
         "infrastructure": {
           "$ref": "#/$defs/InfrastructureConfig"

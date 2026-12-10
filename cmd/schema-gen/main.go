@@ -113,6 +113,9 @@ func schemaDefs() map[string]any {
 			"email": map[string]any{
 				"$ref": "#/$defs/EmailConfig",
 			},
+			"events": map[string]any{
+				"$ref": "#/$defs/EventsConfig",
+			},
 		}, []string{"name"}, ""),
 		"CacheConfig": objectDef("CacheConfig", map[string]any{
 			"enabled":           map[string]any{"type": "boolean"},
@@ -138,8 +141,12 @@ func schemaDefs() map[string]any {
 		}, nil, ""),
 		"JobDefinition": objectDef("JobDefinition", map[string]any{
 			"name":     map[string]any{"type": "string", "description": "Handler name (identifier); bridges derive the handler type name from it"},
-			"schedule": map[string]any{"type": "string", "description": "Five-field cron expression: minute hour day-of-month month day-of-week"},
-		}, []string{"name", "schedule"}, ""),
+			"schedule": map[string]any{"type": "string", "description": "Five-field cron expression: minute hour day-of-month month day-of-week. Exactly one of schedule/on_event is required."},
+			"on_event": map[string]any{"type": "string", "description": "Domain event name this job handles (alternative to schedule)"},
+		}, []string{"name"}, ""),
+		"EventsConfig": objectDef("EventsConfig", map[string]any{
+			"outbox": map[string]any{"type": "boolean", "description": "Persist domain events in the same transaction (transactional outbox with a generated relay); off = publish post-commit only"},
+		}, nil, ""),
 		"EmailConfig": objectDef("EmailConfig", map[string]any{
 			"provider": map[string]any{"type": "string", "enum": specmeta.EmailProviders, "description": "Outbound mail provider: log (default, in-memory) or smtp"},
 			"from":     map[string]any{"type": "string", "description": "Default sender address"},
@@ -204,6 +211,7 @@ func schemaDefs() map[string]any {
 				"additionalProperties": map[string]any{"type": "string"},
 			},
 			"output": map[string]any{"type": "string", "description": "Response body: omitted = the entity, \"void\" = no body"},
+			"emits":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Domain event names recorded/published when the action succeeds"},
 		}, nil, ""),
 		"ProjectActionDefinition": objectDef("ProjectActionDefinition", map[string]any{
 			"webhook": map[string]any{"type": "boolean", "description": "Anonymous raw-body receiver (required in v1)"},

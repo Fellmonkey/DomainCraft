@@ -49,6 +49,8 @@ type Project struct {
 	// Email is the outbound-mail declaration from project.email, or nil when
 	// the block is absent (bridges then keep their default mail behavior).
 	Email *EmailConfig
+	// Events is the project eventing declaration from project.events, or nil.
+	Events *EventsConfig
 }
 
 // Action is one declared custom operation in IR: an entity action scoped
@@ -63,6 +65,7 @@ type Action struct {
 	Roles   []string // explicit roles that may invoke; empty = entity update plan
 	Input   []Field  // declared input DTO fields in declaration order
 	Output  string   // "" = the owning entity, "void" = no response body
+	Emits   []string // domain event names recorded/published on success
 	Webhook bool     // project actions only: anonymous raw-body receiver
 	Path    string   // project actions only: route under api/
 }
@@ -86,10 +89,22 @@ func (e *Entity) HasScope() bool { return e.Scope != nil }
 // HasActions reports whether the entity declares custom actions.
 func (e *Entity) HasActions() bool { return len(e.Actions) > 0 }
 
-// Job is one recurring background job in IR.
+// EventsConfig is the project eventing declaration in IR.
+type EventsConfig struct {
+	// Outbox persists domain events in the same transaction as the change
+	// that produced them; a generated relay publishes and dispatches them.
+	Outbox bool
+}
+
+// HasOutbox reports whether the transactional outbox is enabled.
+func (p *Project) HasOutbox() bool { return p.Events != nil && p.Events.Outbox }
+
+// Job is one background job in IR: either recurring by cron Schedule, or
+// an event handler subscribed via OnEvent (exactly one is set).
 type Job struct {
 	Name     string // declared job name (identifier); bridges derive the handler type name
 	Schedule string // five-field cron expression, validated by specmeta grammar
+	OnEvent  string // domain event name this job handles (alternative trigger)
 }
 
 // EmailConfig is the outbound-mail declaration in IR.

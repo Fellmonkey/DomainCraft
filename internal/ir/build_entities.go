@@ -47,6 +47,9 @@ func applyProjectConfig(target *Project, p parser.ProjectConfig) {
 	target.Infrastructure = convertInfrastructure(p.Infrastructure)
 	target.Jobs = convertJobs(p.Jobs)
 	target.Email = convertEmailConfig(p.Email)
+	if p.Events != nil {
+		target.Events = &EventsConfig{Outbox: p.Events.Outbox}
+	}
 }
 
 func convertJobs(src []parser.JobConfig) []Job {
@@ -55,7 +58,7 @@ func convertJobs(src []parser.JobConfig) []Job {
 	}
 	out := make([]Job, 0, len(src))
 	for _, j := range src {
-		out = append(out, Job{Name: j.Name, Schedule: j.Schedule})
+		out = append(out, Job{Name: j.Name, Schedule: j.Schedule, OnEvent: j.OnEvent})
 	}
 	return out
 }
@@ -181,6 +184,7 @@ func convertAction(action parser.ParsedAction, entityName string, schema *parser
 		Method: action.Method,
 		Roles:  append([]string(nil), action.Roles...),
 		Output: action.Output,
+		Emits:  append([]string(nil), action.Emits...),
 	}
 	for _, input := range action.Input {
 		converted, err := convertField(input, schema)
