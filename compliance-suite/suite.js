@@ -385,6 +385,13 @@ function testCrudAndValidation() {
   check(negPriceRes, {
     'negative price returns 400': (r) => r.status === 400,
     'validation error carries the core message': (r) => (r.body || '').includes('must be greater than or equal to'),
+    'validation error dual-writes canonical fieldErrors': (r) => {
+      const entries = parseBody(r).fieldErrors;
+      return (
+        Array.isArray(entries) &&
+        entries.some((e) => e.field === 'price' && typeof e.code === 'string' && (e.message || '').includes('greater than or equal'))
+      );
+    },
   });
 
   // Validation: missing required field → 400
@@ -1765,8 +1772,7 @@ function testDataContract() {
     headers: { ...bareAuth(adminToken).headers, 'X-Api-Version': 'bogus' },
   });
   check(vBadRes, {
-    'versioning: bogus version is rejected (4xx) or ignored (200), never 500': (r) =>
-      (r.status >= 400 && r.status < 500) || r.status === 200,
+    'versioning: bogus X-Api-Version is rejected 400 (spec/wire.md)': (r) => r.status === 400,
   });
 
   // --- Email validator: kitchen-sink User.email is [required, unique, email] ---
