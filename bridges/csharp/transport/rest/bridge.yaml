@@ -48,6 +48,10 @@ templates:
     target: "src/WebApi/Controllers/CustomController.cs"
     overwrite: false
   - for: project
+    source: templates/project-actions-controller.cs.tmpl
+    target: "src/WebApi/Controllers/ProjectActionsController.g.cs"
+    when: hasProjectActions
+  - for: project
     source: templates/api-service-extensions.cs.tmpl
     target: "src/WebApi/Extensions/ServiceCollectionExtensions.g.cs"
   - for: project
@@ -56,6 +60,9 @@ templates:
   - for: project
     source: templates/health-checks.cs.tmpl
     target: "src/WebApi/HealthChecks/HealthCheckResponseWriter.g.cs"
+  - for: project
+    source: templates/validation-middleware.cs.tmpl
+    target: "src/WebApi/Middleware/ValidationProblemDetailsMiddleware.g.cs"
   - for: project
     source: templates/Program.cs.tmpl
     target: "src/WebApi/Program.cs"

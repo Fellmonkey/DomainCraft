@@ -39,5 +39,15 @@ export const {{ $e.Name }}PatchSchema = z.object({
 export type {{ $e.Name }}Create = z.infer<typeof {{ $e.Name }}CreateSchema>;
 export type {{ $e.Name }}Update = z.infer<typeof {{ $e.Name }}UpdateSchema>;
 export type {{ $e.Name }}Patch = z.infer<typeof {{ $e.Name }}PatchSchema>;
+{{- range $a := $e.Actions }}
+
+export const {{ $e.Name }}{{ $a.Name | pascalcase }}RequestSchema = z.object({
+{{- range $a.Input }}
+  {{ camelcase .Name }}: {{ template "zodField" (dict "Field" . "Project" $.Project) }}{{ if .IsNullable }}.optional(){{ end }},
+{{- end }}
+});
+
+export type {{ $e.Name }}{{ $a.Name | pascalcase }}Request = z.infer<typeof {{ $e.Name }}{{ $a.Name | pascalcase }}RequestSchema>;
+{{- end }}
 
 {{ end }}

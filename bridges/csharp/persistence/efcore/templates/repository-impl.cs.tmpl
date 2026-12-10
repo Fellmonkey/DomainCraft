@@ -87,28 +87,43 @@ public class {{ .Entity.Name }}Repository : I{{ .Entity.Name }}Repository
     public async Task<PagedResult<{{ .Entity.Name }}>> GetPagedAsync(ListQuery query, CancellationToken cancellationToken = default)
     {
         var source = _dbSet.AsNoTracking();
-{{- $authEntity := "" }}
-{{- if .Project.HasAuth }}{{ $authEntity = .Project.Auth.Entity }}{{ end }}
-{{- $ownerFields := list }}
-{{- if .Project.HasAuth }}
-{{- if eq .Entity.Name $authEntity }}
-{{- range .Entity.Fields }}{{ if and .IsPrimary (eq .DatabaseType "uuid") }}{{ $ownerFields = append $ownerFields (.Name | pascalcase) }}{{ end }}{{ end }}
+{{- /* Owner columns are core-owned (Project.OwnerFields): uuid FKs to the
+       auth entity, its own uuid PK, and the audit-log createdBy column. */}}
+{{- $ownerFields := .Project.OwnerFields .Entity }}
+{{- $ownerExpr := "false" }}
+{{- range $i, $f := $ownerFields }}
+{{- $prop := $f.Name | pascalcase }}
+{{- if $f.IsRelation }}{{ $prop = fkName $f.Name | pascalcase }}{{ end }}
+{{- if $i }}{{ $ownerExpr = printf "%s || e.%s == ownerId" $ownerExpr $prop }}{{ else }}{{ $ownerExpr = printf "e.%s == ownerId" $prop }}{{ end }}
 {{- end }}
-{{- range .Entity.Fields }}{{ if and .IsRelation (not .IsMany) (eq .RelationTarget $authEntity) (eq .DatabaseType "uuid") }}{{ $ownerFields = append $ownerFields (fkName .Name | pascalcase) }}{{ end }}{{ end }}
-{{- range .Entity.Fields }}{{ if and (not .IsRelation) (eq (.Name | lower) "createdby") (eq .DatabaseType "uuid") }}{{ $ownerFields = append $ownerFields (.Name | pascalcase) }}{{ end }}{{ end }}
+{{- $scopeExpr := "false" }}
+{{- if .Entity.Scope }}
+{{- $scope := .Entity.Scope }}
+{{- $viaEntity := "" }}
+{{- range $.Project.Entities }}{{ if eq .Name $scope.Via }}{{ $viaEntity = . }}{{ end }}{{ end }}
+{{- $activeField := "" }}
+{{- range $viaEntity.Fields }}{{ if eq .Name $scope.ActiveField }}{{ $activeField = . }}{{ end }}{{ end }}
+{{- $activeSuffix := "" }}
+{{- if $scope.ActiveField }}
+{{- if $activeField.IsEnum }}{{ $activeSuffix = printf " && m.%s == %s.%s" ($scope.ActiveField | pascalcase) $activeField.EnumTypeName ($scope.ActiveValue | pascalcase) }}
+{{- else if eq $activeField.DatabaseType "boolean" }}
+{{- if eq $scope.ActiveValue "true" }}{{ $activeSuffix = printf " && m.%s == true" ($scope.ActiveField | pascalcase) }}{{ else }}{{ $activeSuffix = printf " && m.%s == false" ($scope.ActiveField | pascalcase) }}{{ end }}
+{{- else if or (eq $activeField.DatabaseType "int") (eq $activeField.DatabaseType "bigint") }}{{ $activeSuffix = printf " && m.%s == %s" ($scope.ActiveField | pascalcase) $scope.ActiveValue }}
+{{- else }}{{ $activeSuffix = printf " && m.%s == \"%s\"" ($scope.ActiveField | pascalcase) $scope.ActiveValue }}{{ end }}
 {{- end }}
-        if (query.OwnerOnly)
+{{- $scopeExpr = printf "_context.Set<%s>().Any(m => m.%s == e.%s && m.%s == scopeUserId%s)" $scope.Via (fkName $scope.Key | pascalcase) (fkName $scope.Tenant | pascalcase) (fkName $scope.User | pascalcase) $activeSuffix }}
+{{- end }}
+        if (query.OwnerOnly || query.ScopeOnly)
         {
-            // @Owner read: the ownership filter is pushed into SQL so pagination and
-            // TotalCount stay correct. When the entity has no resolvable owner column
-            // the predicate is always-false — an owner check can only be bypassed by an
-            // explicit role (same semantics as OwnerResolver.IsOwner).
+            // @Owner and membership-scope reads: both predicates are pushed into
+            // SQL (OR-ed: a row is visible when the caller owns it OR belongs to
+            // its tenant) so pagination and TotalCount stay correct — filtering
+            // a fetched page in memory would under-fill pages and misreport
+            // totals. With no resolvable owner column the owner side is
+            // always-false, mirroring OwnerResolver.IsOwner semantics.
             var ownerId = query.OwnerId;
-{{- if gt (len $ownerFields) 0 }}
-            source = source.Where(e => {{ range $i, $f := $ownerFields }}{{ if $i }} || {{ end }}e.{{ $f }} == ownerId{{ end }});
-{{- else }}
-            source = source.Where(e => false);
-{{- end }}
+            var scopeUserId = query.ScopeUserId;
+            source = source.Where(e => (query.OwnerOnly && ({{ $ownerExpr }})) || (query.ScopeOnly && ({{ $scopeExpr }})));
         }
 {{- range .Entity.EagerLoadRelations }}
 {{- if .IsMany }}

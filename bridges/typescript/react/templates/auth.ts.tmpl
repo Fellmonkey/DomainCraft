@@ -113,6 +113,22 @@ export function oauthStartUrl(provider: AuthProvider): string {
 export function beginOAuth(provider: AuthProvider): void {
   window.location.href = oauthStartUrl(provider);
 }
+
+/**
+ * Completes the OAuth redirect landing: reads the JWT from the URL
+ * fragment (`/auth/callback#token=…`, spec/auth.md), stores it via
+ * setToken, and strips the fragment from the address bar. Returns true
+ * when a token was consumed. Call once on app start (e.g. in the router
+ * for the /auth/callback route or a boot effect).
+ */
+export function consumeOAuthTokenFromUrl(): boolean {
+  if (typeof window === "undefined") return false;
+  const match = window.location.hash.match(/(?:^#|&)token=([^&]+)/);
+  if (!match) return false;
+  setToken(decodeURIComponent(match[1]));
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  return true;
+}
 {{ end }}
 {{ if $auth.Endpoints.HasVerify }}
 

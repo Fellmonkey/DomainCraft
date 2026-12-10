@@ -3,7 +3,7 @@ import { api } from "./client";
 import { buildQueryParams } from "./query";
 import type { ListResult } from "./types";
 {{ range $e := .Project.Entities }}import type { {{ $e.Name }}, {{ $e.Name }}With } from "./types";
-import type { {{ $e.Name }}Create, {{ $e.Name }}Update, {{ $e.Name }}Patch } from "./schemas";
+import type { {{ $e.Name }}Create, {{ $e.Name }}Update, {{ $e.Name }}Patch{{ range $a := $e.Actions }}, {{ $e.Name }}{{ $a.Name | pascalcase }}Request{{ end }} } from "./schemas";
 import type { {{ $e.Name }}Query, {{ $e.Name }}Include } from "./query";
 {{ end }}
 /** Substitutes `{id}` in an endpoint path template (the core's Endpoint.Path). */
@@ -16,7 +16,7 @@ function fillPath(template: string, id: string | number): string {
 // method paths, not hand-written strings.
 export const {{ camelcase $e.NamePlural }}Routes = {
 {{- range $ep := $e.Endpoints }}
-  {{ $ep.Operation }}: {{ jsonValue $ep.Path }},
+  {{ if hasPrefix "action:" $ep.Operation }}action_{{ index (splitList ":" $ep.Operation) 1 }}{{ else }}{{ $ep.Operation }}{{ end }}: {{ jsonValue $ep.Path }},
 {{- end }}
 } as const;
 
@@ -48,5 +48,11 @@ export function patch{{ $e.Name }}(id: {{ template "pkType" $e }}, input: {{ $e.
 export function delete{{ $e.Name }}(id: {{ template "pkType" $e }}, init?: RequestInit): Promise<void> {
   return api<void>(fillPath({{ camelcase $e.NamePlural }}Routes.delete, id), { method: "DELETE", ...init });
 }
+{{- range $a := $e.Actions }}
+
+export function {{ camelcase $a.Name }}{{ $e.Name }}(id: {{ template "pkType" $e }}, input: {{ $e.Name }}{{ $a.Name | pascalcase }}Request, init?: RequestInit): Promise<{{ if eq $a.Output "void" }}void{{ else }}{{ $e.Name }}{{ end }}> {
+  return api<{{ if eq $a.Output "void" }}void{{ else }}{{ $e.Name }}{{ end }}>(fillPath({{ camelcase $e.NamePlural }}Routes.action_{{ $a.Name }}, id), { method: "{{ $a.Method }}", body: JSON.stringify(input), ...init });
+}
+{{- end }}
 
 {{ end }}

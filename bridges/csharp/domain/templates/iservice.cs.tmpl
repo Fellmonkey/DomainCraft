@@ -8,6 +8,10 @@
 using {{ $proj }}.Domain.Entities;
 using {{ $proj }}.Domain.Shared;
 using {{ $proj }}.Application.Query;
+{{- if .Entity.Actions }}
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+{{- end }}
 
 namespace {{ $proj }}.Application.Services;
 
@@ -39,4 +43,26 @@ public interface I{{ .Entity.Name }}Service
 
     /// <summary>Delete a {{ .Entity.Name | lowercase }} by ID (runs the OnBeforeDelete hook). Returns false when not found.</summary>
     Task<bool> DeleteAsync(object id, CancellationToken cancellationToken = default);
+{{- range .Entity.Actions }}
+
+    /// <summary>Custom action `{{ .Name }}` (domain.yaml): runs the On{{ .Name | pascalcase }} hook, persists the entity, then OnAfter{{ .Name | pascalcase }}.</summary>
+    Task<{{ if eq .Output "void" }}void{{ else }}{{ $.Entity.Name }}{{ end }}> {{ .Name | pascalcase }}Async({{ $.Entity.Name }} entity, {{ $.Entity.Name }}{{ .Name | pascalcase }}Request input, CancellationToken cancellationToken = default);
+{{- end }}
+{{- if .Entity.Scope }}
+
+    /// <summary>Whether the caller (by user id) may read this row under the entity's membership read scope (domain.yaml `scope:`).</summary>
+    Task<bool> IsInScopeAsync({{ .Entity.Name }} entity, Guid userId, CancellationToken cancellationToken = default);
+{{- end }}
 }
+{{- range .Entity.Actions }}
+
+/// <summary>Input DTO for the `{{ .Name }}` action on {{ $.Entity.Name }} (domain.yaml).</summary>
+public class {{ $.Entity.Name }}{{ .Name | pascalcase }}Request
+{
+{{- range .Input }}
+{{- template "validationAttributes" . }}
+    [JsonPropertyName("{{ .Name | camelcase }}")]
+    public {{ languageType .DatabaseType .IsNullable }} {{ .Name | pascalcase }} { get; set; }{{ if not .IsNullable }} = default!;{{ end }}
+{{- end }}
+}
+{{- end }}

@@ -96,6 +96,14 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
     protected virtual Task OnAfterCreateAsync({{ .Entity.Name }} entity, CancellationToken ct) => Task.CompletedTask;
     protected virtual Task OnAfterUpdateAsync({{ .Entity.Name }} entity, CancellationToken ct) => Task.CompletedTask;
     protected virtual Task OnAfterDeleteAsync({{ .Entity.Name }} entity, CancellationToken ct) => Task.CompletedTask;
+{{- range .Entity.Actions }}
+
+    // Custom action hooks (domain.yaml actions.{{ .Name }}) — override in the
+    // custom partial. The before hook mutates/validates the loaded entity;
+    // the generated method persists it afterwards and runs the after hook.
+    protected virtual Task<HookResult> On{{ .Name | pascalcase }}Async({{ $.Entity.Name }} entity, {{ $.Entity.Name }}{{ .Name | pascalcase }}Request input, CancellationToken ct) => Task.FromResult(HookResult.Success());
+    protected virtual Task OnAfter{{ .Name | pascalcase }}Async({{ $.Entity.Name }} entity, {{ $.Entity.Name }}{{ .Name | pascalcase }}Request input, CancellationToken ct) => Task.CompletedTask;
+{{- end }}
 
     // Snapshot of the last persisted record, set right before OnBeforeUpdateAsync
     // runs. The incoming entity has already been mutated by the controller (full
@@ -141,6 +149,40 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
         return await _repository.GetByIdAsync(id, cancellationToken);
 {{- end }}
     }
+
+{{- range .Entity.Actions }}
+    public async Task<{{ if eq .Output "void" }}void{{ else }}{{ $.Entity.Name }}{{ end }}> {{ .Name | pascalcase }}Async({{ $.Entity.Name }} entity, {{ $.Entity.Name }}{{ .Name | pascalcase }}Request input, CancellationToken cancellationToken = default)
+    {
+        EnsureSuccess(await On{{ .Name | pascalcase }}Async(entity, input, cancellationToken));
+        _repository.Update(entity);
+        await _repository.SaveChangesAsync(cancellationToken);
+        await OnAfter{{ .Name | pascalcase }}Async(entity, input, cancellationToken);
+{{- if ne .Output "void" }}
+        return entity;
+{{- end }}
+    }
+{{- end }}
+{{- if .Entity.Scope }}
+{{- $scope := .Entity.Scope }}
+{{- $viaEntity := "" }}
+{{- range $.Project.Entities }}{{ if eq .Name $scope.Via }}{{ $viaEntity = . }}{{ end }}{{ end }}
+{{- $activeField := "" }}
+{{- range $viaEntity.Fields }}{{ if eq .Name $scope.ActiveField }}{{ $activeField = . }}{{ end }}{{ end }}
+
+    public async Task<bool> IsInScopeAsync({{ .Entity.Name }} entity, Guid userId, CancellationToken cancellationToken = default)
+    {
+        // Owners always see their own rows, matching the list predicate's OR.
+{{- range $.Project.OwnerFields $.Entity }}
+        if (entity.{{ if .IsRelation }}{{ fkName .Name | pascalcase }}{{ else }}{{ .Name | pascalcase }}{{ end }} == userId) return true;
+{{- end }}
+        var viaRepository = Services.GetRequiredService<I{{ $scope.Via }}Repository>();
+        var matches = await viaRepository.FindAsync(
+            m => m.{{ fkName $scope.Key | pascalcase }} == entity.{{ fkName $scope.Tenant | pascalcase }}
+                && m.{{ fkName $scope.User | pascalcase }} == userId{{ if $scope.ActiveField }} && m.{{ $scope.ActiveField | pascalcase }} == {{ if $activeField.IsEnum }}{{ $activeField.EnumTypeName }}.{{ $scope.ActiveValue | pascalcase }}{{ else if eq $activeField.DatabaseType "boolean" }}{{ if eq $scope.ActiveValue "true" }}true{{ else }}false{{ end }}{{ else if or (eq $activeField.DatabaseType "int") (eq $activeField.DatabaseType "bigint") }}{{ $scope.ActiveValue }}{{ else }}"{{ $scope.ActiveValue }}"{{ end }}{{ end }},
+            cancellationToken);
+        return matches.Count > 0;
+    }
+{{- end }}
 
     public async Task<{{ .Entity.Name }}> CreateAsync({{ .Entity.Name }} entity, CancellationToken cancellationToken = default)
     {

@@ -47,6 +47,16 @@ export class ApiError extends Error {
   fieldErrors(): Record<string, string> {
     return fieldErrorsFrom(this.detail);
   }
+
+  /**
+   * Canonical cross-bridge validation entries (`fieldErrors` array,
+   * spec/errors.md): one entry per message with the stable rule code when
+   * the server provides one. Falls back to synthesizing entries (generic
+   * VALIDATION_FAILED code) from the framework-native `errors` map.
+   */
+  validationErrors(): { field: string; code: string; message: string }[] {
+    return validationErrorsFrom(this.detail);
+  }
 }
 
 function extractErrorCode(detail: unknown): string | undefined {
@@ -57,16 +67,39 @@ function extractErrorCode(detail: unknown): string | undefined {
   return undefined;
 }
 
-// ASP.NET Core [ApiController] returns ValidationProblemDetails for model
-// validation: { status: 400, errors: { field: [messages] } }. Collapse to the
-// first message per field — what a form renders.
+// Validation responses come in two shapes: the canonical cross-bridge
+// `fieldErrors` array (spec/errors.md, preferred) and the framework-native
+// ASP.NET ValidationProblemDetails `errors` map. Read canonical first;
+// collapse either to the first message per field — what a form renders.
 function fieldErrorsFrom(detail: unknown): Record<string, string> {
-  if (detail === null || typeof detail !== "object") return {};
-  const errors = (detail as { errors?: unknown }).errors;
-  if (errors === null || typeof errors !== "object" || Array.isArray(errors)) return {};
   const out: Record<string, string> = {};
+  for (const entry of validationErrorsFrom(detail)) {
+    if (!(entry.field in out)) out[entry.field] = entry.message;
+  }
+  return out;
+}
+
+function validationErrorsFrom(detail: unknown): { field: string; code: string; message: string }[] {
+  if (detail === null || typeof detail !== "object") return [];
+  const canonical = (detail as { fieldErrors?: unknown }).fieldErrors;
+  if (Array.isArray(canonical)) {
+    const out: { field: string; code: string; message: string }[] = [];
+    for (const item of canonical) {
+      if (item === null || typeof item !== "object") continue;
+      const e = item as { field?: unknown; code?: unknown; message?: unknown };
+      if (typeof e.field === "string" && typeof e.message === "string") {
+        out.push({ field: e.field, code: typeof e.code === "string" ? e.code : "VALIDATION_FAILED", message: e.message });
+      }
+    }
+    if (out.length > 0) return out;
+  }
+  const errors = (detail as { errors?: unknown }).errors;
+  if (errors === null || typeof errors !== "object" || Array.isArray(errors)) return [];
+  const out: { field: string; code: string; message: string }[] = [];
   for (const [field, messages] of Object.entries(errors)) {
-    if (Array.isArray(messages) && messages.length > 0) out[field] = String(messages[0]);
+    if (Array.isArray(messages)) {
+      for (const m of messages) out.push({ field, code: "VALIDATION_FAILED", message: String(m) });
+    }
   }
   return out;
 }

@@ -48,6 +48,10 @@ auth:
   endpoints:
     verify: true
     reset: true
+actions:
+  stripeWebhook:
+    webhook: true
+    path: webhooks/stripe
 entities:
   User:
     fields:
@@ -56,6 +60,42 @@ entities:
       password: string [required, hidden]
       role: string [required, default:User]
       emailConfirmed: boolean [required, default:false]
+  Workspace:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+  Membership:
+    fields:
+      id: uuid [primary]
+      workspaceId: relation(Workspace) [required]
+      userId: relation(User) [required]
+      status: string [required, default:Active]
+  Project:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+      workspaceId: relation(Workspace) [required]
+    scope:
+      via: Membership
+      tenant: workspaceId
+      key: workspaceId
+      user: userId
+      active_field: status
+      active_value: Active
+    permissions:
+      read: ["@Owner", Admin]
+      create: ["@Owner", Admin]
+      update: ["@Owner", Admin]
+      delete: ["@Owner", Admin]
+  Subscription:
+    fields:
+      id: uuid [primary]
+      workspaceId: relation(Workspace) [required]
+    actions:
+      cancel:
+        roles: [Admin]
+        input:
+          reason: string [optional, max:255]
 `
 
 func readTree(t *testing.T, root string) map[string]string {
@@ -110,12 +150,13 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			"AddGoogle", "AddGitHub", "SmtpEmailService", "LoginOrRegisterExternalAsync",
 			"DailyDigestJob", "Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub",
 			"RequestPasswordResetAsync", "VerifyEmailAsync", "verify-email", "forgot-password",
+			"actions/cancel", "IsInScopeAsync", "webhooks/stripe", "OnStripeWebhookAsync",
 		} {
 			if strings.Contains(joined, marker) {
 				t.Errorf("baseline output contains %q; SaaS blocks leaked into the no-blocks variant", marker)
 			}
 		}
-		for _, path := range []string{"fly.toml", "railway.toml", "render.yaml", filepath.ToSlash(filepath.Join("src", "Application", "Jobs", "Jobs.cs"))} {
+		for _, path := range []string{"fly.toml", "railway.toml", "render.yaml", filepath.ToSlash(filepath.Join("src", "Application", "Jobs", "DailyDigestJob.cs"))} {
 			if _, ok := files[path]; ok {
 				t.Errorf("baseline output contains %s", path)
 			}
@@ -148,7 +189,7 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			"src/WebApi/Controllers/CustomController.cs": {
 				"webhooks/incoming", "Ping",
 			},
-			"src/Application/Jobs/Jobs.cs": {
+			"src/Application/Jobs/DailyDigestJob.cs": {
 				"class DailyDigestJob", "ExecuteAsync",
 			},
 			"src/Infrastructure/Email/SmtpEmailService.g.cs": {
@@ -160,6 +201,19 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			"src/WebApi/Extensions/ApplicationBuilderExtensions.g.cs": {
 				`RecurringJob.AddOrUpdate<DailyDigestJob>("dailyDigest", job => job.ExecuteAsync(), "0 3 * * *")`,
 				"GenerateCreateScript", "AdminDashboardAuthorizationFilter",
+				"ValidationProblemDetailsMiddleware",
+			},
+			"src/WebApi/Controllers/SubscriptionsController.g.cs": {
+				`"{id}/actions/cancel"`, "CancelAsync",
+			},
+			"src/Application/Generated/ProjectService.g.cs": {
+				"IsInScopeAsync",
+			},
+			"src/Infrastructure/Repositories/ProjectRepository.g.cs": {
+				"ScopeOnly", "_context.Set<Membership>()",
+			},
+			"src/WebApi/Controllers/ProjectActionsController.g.cs": {
+				`"webhooks/stripe"`, "StripeWebhookAsync",
 			},
 			"src/WebApi/WebApi.csproj": {
 				"Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub", "Hangfire",

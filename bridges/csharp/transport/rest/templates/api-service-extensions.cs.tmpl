@@ -235,6 +235,17 @@ public static class ServiceCollectionExtensions
 {{- end }}
 {{- end }}
 {{- end }}
+{{- range $e := $.Project.Entities }}
+{{- range $e.Actions }}
+{{- if .Roles }}
+            options.AddPolicy("{{ $e.Name }}Action{{ .Name | pascalcase }}", policy =>
+            {
+                policy.RequireAuthenticatedUser();
+                policy.RequireAssertion(context =>{{ range $i, $r := .Roles }}{{ if $i }} ||{{ end }} context.User.IsInRole("{{ $r }}"){{ end }});
+            });
+{{- end }}
+{{- end }}
+{{- end }}
         });
 {{- end }}
 
@@ -252,7 +263,7 @@ public static class ServiceCollectionExtensions
 {{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
         // Background processing (Hangfire) — enabled by declared project.jobs or
         // the dapr addon. Recurring schedules from domain.yaml are registered in
-        // MapWebApiEndpoints; handlers live in src/Application/Jobs/Jobs.cs.
+        // MapWebApiEndpoints; handlers live in src/Application/Jobs/<Name>Job.cs.
         services.AddHangfire(config => config
             .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
             .UseSimpleAssemblyNameTypeSerializer()
@@ -278,6 +289,11 @@ public static class ServiceCollectionExtensions
             options.DefaultApiVersion = new ApiVersion({{ $verMajor }}, {{ $verMinor }});
             options.AssumeDefaultVersionWhenUnspecified = true;
             options.ReportApiVersions = true;
+            // X-Api-Version header (and api-version query) are the contract
+            // (spec/wire.md): an undeclared version is a 400, never ignored.
+            options.ApiVersionReader = ApiVersionReader.Combine(
+                new HeaderApiVersionReader("X-Api-Version"),
+                new QueryStringApiVersionReader());
         }).AddApiExplorer(options =>
             options.GroupNameFormat = "'v'VVV");
 {{- end }}
@@ -334,6 +350,7 @@ public static class ServiceCollectionExtensions
                     policy.WithOrigins(configuredOrigins)
                           .AllowAnyMethod()
                           .AllowAnyHeader()
+                          .WithExposedHeaders("Retry-After", "X-Token-Expired")
                           .AllowCredentials());
             }
 {{- if and .Project.CORS .Project.CORS.Enabled .Project.CORS.Origins }}
@@ -348,6 +365,7 @@ public static class ServiceCollectionExtensions
                     )
                     .AllowAnyMethod()
                     .AllowAnyHeader()
+                    .WithExposedHeaders("Retry-After", "X-Token-Expired")
                     .AllowCredentials());
             }
 {{- else }}
@@ -356,7 +374,8 @@ public static class ServiceCollectionExtensions
                 options.AddPolicy("CorsPolicy", policy =>
                     policy.AllowAnyOrigin()
                           .AllowAnyMethod()
-                          .AllowAnyHeader());
+                          .AllowAnyHeader()
+                          .WithExposedHeaders("Retry-After", "X-Token-Expired"));
             }
 {{- end }}
         });

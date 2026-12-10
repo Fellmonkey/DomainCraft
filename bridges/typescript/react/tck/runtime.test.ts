@@ -9,7 +9,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useForgotPassword, useLogin, useMe } from "./generated/src/generated/auth";
+import { consumeOAuthTokenFromUrl, useForgotPassword, useLogin, useMe } from "./generated/src/generated/auth";
 import { getToken, setToken } from "./generated/src/generated/client";
 import { productKeys, useUpdateProduct } from "./generated/src/generated/hooks";
 
@@ -82,6 +82,17 @@ describe("auth hooks", () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(getToken()).toBeNull();
+  });
+
+  it("consumeOAuthTokenFromUrl stores the fragment token and strips it", async () => {
+    window.history.replaceState(null, "", "/auth/callback#token=oauth-tok-1");
+    const consumed = consumeOAuthTokenFromUrl();
+    expect(consumed).toBe(true);
+    expect(getToken()).toBe("oauth-tok-1");
+    expect(window.location.hash).toBe("");
+    // Second call with no fragment is a no-op.
+    expect(consumeOAuthTokenFromUrl()).toBe(false);
+    expect(getToken()).toBe("oauth-tok-1");
   });
 
   it("useForgotPassword resolves on the anti-enumeration 202", async () => {

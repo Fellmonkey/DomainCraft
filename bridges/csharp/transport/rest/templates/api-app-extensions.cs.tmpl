@@ -14,6 +14,7 @@ using {{ .Project.Name | pascalcase }}.Application.Services;
 using {{ .Project.Name | pascalcase }}.Application.Jobs;
 {{- end }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence;
+using {{ .Project.Name | pascalcase }}.WebApi.Middleware;
 {{- if $hasSeed }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence.Seeders;
 {{- end }}
@@ -51,6 +52,10 @@ public static class ApplicationBuilderExtensions
 {
     public static WebApplication UseWebApiPipeline(this WebApplication app)
     {
+        // Outermost: dual-writes the canonical fieldErrors shape (spec/errors.md)
+        // onto validation responses before compression/CORS wrap the final bytes.
+        app.UseMiddleware<ValidationProblemDetailsMiddleware>();
+
         app.UseResponseCompression();
 
         // Security headers (Security/1.3).
