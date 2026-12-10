@@ -340,6 +340,8 @@ func (r *Renderer) stageTemplates(s *renderSession) error {
 					entityName = context.Entity.Name
 				} else if context.Job != nil {
 					entityName = context.Job.Name
+				} else if context.Event != nil {
+					entityName = context.Event.Name
 				}
 
 				for _, targetTpl := range targetTemplates {
@@ -631,7 +633,7 @@ func (r *Renderer) Render(project *ir.Project, outputDir string) ([]string, []Re
 func (r *Renderer) shouldRender(spec TemplateSpec, project *ir.Project, pkgs map[string]string) bool {
 	// Entity-level When conditions are checked per-context in shouldRenderContext.
 	// Project-level When conditions are checked here.
-	if spec.When == "" || spec.For == "entity" || spec.For == "job" {
+	if spec.When == "" || spec.For == "entity" || spec.For == "job" || spec.For == "event" {
 		return true
 	}
 	cfg := r.config()
@@ -704,6 +706,13 @@ func (r *Renderer) renderContexts(scope string, project *ir.Project, pkgs map[st
 		contexts := make([]RenderContext, 0, len(project.Jobs))
 		for i := range project.Jobs {
 			contexts = append(contexts, RenderContext{Project: project, Job: &project.Jobs[i], Bridge: &cfg, Packages: pkgs, Migration: r.migration, SeedData: r.seedData, MockData: r.mockData})
+		}
+		return contexts, nil
+	case "event":
+		events := project.EventsList()
+		contexts := make([]RenderContext, 0, len(events))
+		for i := range events {
+			contexts = append(contexts, RenderContext{Project: project, Event: &events[i], Bridge: &cfg, Packages: pkgs, Migration: r.migration, SeedData: r.seedData, MockData: r.mockData})
 		}
 		return contexts, nil
 	default:

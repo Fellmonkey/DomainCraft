@@ -83,6 +83,59 @@ type ScopeConfig struct {
 	ActiveValue string // required value of ActiveField when set
 }
 
+// EventType is one typed domain event in IR: a named payload shape
+// derived from its aggregate entity (primary key + single FK fields).
+type EventType struct {
+	Name   string  // event name (e.g. UserCreated, SubscriptionCanceled)
+	Entity string  // aggregate entity name
+	Fields []Field // payload fields: PK first, then single FK fields in declaration order
+}
+
+// EventsList returns every typed event the project can emit, in
+// deterministic order: per entity in declaration order its CRUD events
+// (when event_sourced), then its actions' emitted events (deduplicated
+// by name — the payload shape belongs to the first declaring entity).
+func (p *Project) EventsList() []EventType {
+	if p == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []EventType
+	add := func(name string, e *Entity) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		fields := make([]Field, 0, len(e.Fields))
+		for _, f := range e.Fields {
+			if f.IsPrimary || (f.IsRelation && !f.IsMany) {
+				fields = append(fields, f)
+			}
+		}
+		out = append(out, EventType{Name: name, Entity: e.Name, Fields: fields})
+	}
+	for i := range p.Entities {
+		e := &p.Entities[i]
+		if e.HasEventSourced() {
+			add(e.Name+"Created", e)
+			add(e.Name+"Updated", e)
+			add(e.Name+"Deleted", e)
+		}
+	}
+	for i := range p.Entities {
+		e := &p.Entities[i]
+		for _, action := range e.Actions {
+			for _, event := range action.Emits {
+				add(event, e)
+			}
+		}
+	}
+	return out
+}
+
+// HasEvents reports whether the project declares any typed events.
+func (p *Project) HasEvents() bool { return len(p.EventsList()) > 0 }
+
 // HasScope reports whether the entity declares a read scope.
 func (e *Entity) HasScope() bool { return e.Scope != nil }
 

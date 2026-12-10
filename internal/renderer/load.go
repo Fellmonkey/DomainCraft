@@ -101,6 +101,7 @@ const (
 	whenDeploy      = "hasDeployTarget"
 	whenProjActions = "hasProjectActions"
 	whenOutbox      = "hasOutbox"
+	whenEvents      = "hasEvents"
 )
 
 // whenSpec is one entry of the closed `when:` vocabulary. Validation and
@@ -166,6 +167,9 @@ var whenSpecs = map[string]whenSpec{
 	}},
 	whenOutbox: {eval: func(c RenderContext, _ string) bool {
 		return c.Project != nil && c.Project.HasOutbox()
+	}},
+	whenEvents: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && c.Project.HasEvents()
 	}},
 }
 

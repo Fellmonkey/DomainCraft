@@ -103,6 +103,36 @@ func (v *Validator) Validate() []ValidationError {
 		errs = append(errs, v.validateEntity(entityName, entity)...)
 	}
 
+	// Typed event names are project-global payload shapes: the same name
+	// declared for two different aggregates would be ambiguous.
+	{
+		eventOwners := make(map[string]string)
+		register := func(event, entityName string) {
+			if owner, exists := eventOwners[event]; exists && owner != entityName {
+				errs = append(errs, invalidf("<schema>", "",
+					"event %q is declared for both %s and %s; event names must be unique per project", event, owner, entityName))
+				return
+			}
+			eventOwners[event] = entityName
+		}
+		for _, entityName := range v.schema.EntityOrder {
+			entity := v.schema.Entities[entityName]
+			if entity == nil {
+				continue
+			}
+			if entity.Features["event_sourced"] {
+				register(entityName+"Created", entityName)
+				register(entityName+"Updated", entityName)
+				register(entityName+"Deleted", entityName)
+			}
+			for _, action := range entity.Actions {
+				for _, event := range action.Emits {
+					register(event, entityName)
+				}
+			}
+		}
+	}
+
 	errs = append(errs, v.validateCircularRelations()...)
 
 	slices.SortStableFunc(errs, func(a, b ValidationError) int {
