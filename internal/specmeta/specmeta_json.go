@@ -39,6 +39,7 @@ func JSON() map[string]any {
 		"infraCacheStores":           strings(InfraCacheStores),
 		"infraSecretStores":          strings(InfraSecretStores),
 		"infraStores":                strings(InfraStores),
+		"scenarios":                  slices.Clone(Scenarios),
 		"featureFieldDefs":           maps.Clone(FeatureFieldDefs),
 	}
 }
