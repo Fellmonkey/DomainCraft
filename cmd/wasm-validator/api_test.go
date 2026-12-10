@@ -116,7 +116,7 @@ func TestVersion(t *testing.T) {
 }
 
 func TestGenerateYAML(t *testing.T) {
-	result := GenerateYAML(validYAML, "admin-alpine", "")
+	result := GenerateYAML(validYAML, "admin-alpine", "", "")
 	var got generateResult
 	if err := json.Unmarshal([]byte(result), &got); err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestGenerateYAML(t *testing.T) {
 }
 
 func TestGenerateYAMLRejectsInvalidModel(t *testing.T) {
-	result := GenerateYAML("project:\n  name: Bad\nentities:\n  Broken:\n    fields:\n      title: string\n", "admin-alpine", "")
+	result := GenerateYAML("project:\n  name: Bad\nentities:\n  Broken:\n    fields:\n      title: string\n", "admin-alpine", "", "")
 	var got generateResult
 	if err := json.Unmarshal([]byte(result), &got); err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestGenerateYAMLRejectsInvalidModel(t *testing.T) {
 func TestGenerateYAMLAlternatingModels(t *testing.T) {
 	for _, name := range []string{"Alpha", "Beta", "Alpha"} {
 		yaml := strings.Replace(validYAML, "Bench", name, 1)
-		result := GenerateYAML(yaml, "admin-alpine", "")
+		result := GenerateYAML(yaml, "admin-alpine", "", "")
 		var got generateResult
 		if err := json.Unmarshal([]byte(result), &got); err != nil {
 			t.Fatal(err)
@@ -173,13 +173,148 @@ func TestGenerateYAMLAlternatingModels(t *testing.T) {
 }
 
 func TestGenerateYAMLRejectsBadBridge(t *testing.T) {
-	result := GenerateYAML(validYAML, "does-not-exist", "")
+	result := GenerateYAML(validYAML, "does-not-exist", "", "")
 	var got generateResult
 	if err := json.Unmarshal([]byte(result), &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Error == "" {
 		t.Fatal("GenerateYAML accepted an unknown bridge")
+	}
+}
+
+func decodeGenerate(t *testing.T, raw string) generateResult {
+	t.Helper()
+	var got generateResult
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func generateFile(got generateResult, path string) (string, bool) {
+	for _, f := range got.Files {
+		if f.Path == path {
+			return f.Content, true
+		}
+	}
+	return "", false
+}
+
+func TestGenerateYAMLFallbackPackages(t *testing.T) {
+	got := decodeGenerate(t, GenerateYAML(validYAML, "csharp-rest", "", ""))
+	if got.Error != "" {
+		t.Fatalf("GenerateYAML() error = %q", got.Error)
+	}
+	content, ok := generateFile(got, "src/WebApi/WebApi.csproj")
+	if !ok {
+		// Fall back to any csproj carrying package references.
+		for _, f := range got.Files {
+			if strings.HasSuffix(f.Path, ".csproj") && strings.Contains(f.Content, "EntityFrameworkCore") {
+				content, ok = f.Content, true
+				break
+			}
+		}
+	}
+	if !ok {
+		t.Fatal("no csproj with EntityFrameworkCore found in generated files")
+	}
+	if strings.Contains(content, `Version=""`) {
+		t.Fatal("fallback packages left an empty Version attribute")
+	}
+	if !strings.Contains(content, `Version="10.`) {
+		t.Fatalf("expected net10-major fallback versions, csproj snippet:\n%s", content[:min(800, len(content))])
+	}
+}
+
+func TestGenerateYAMLCallerPackagesWin(t *testing.T) {
+	got := decodeGenerate(t, GenerateYAML(validYAML, "csharp-rest", `{"ef_core":"9.9.9"}`, ""))
+	if got.Error != "" {
+		t.Fatalf("GenerateYAML() error = %q", got.Error)
+	}
+	joined := ""
+	for _, f := range got.Files {
+		if strings.HasSuffix(f.Path, ".csproj") {
+			joined += f.Content
+		}
+	}
+	if !strings.Contains(joined, `Version="9.9.9"`) {
+		t.Fatal("caller-supplied ef_core version did not win over fallback")
+	}
+	if strings.Contains(joined, `Version=""`) {
+		t.Fatal("fallback left an empty Version attribute alongside caller packages")
+	}
+}
+
+func TestGenerateYAMLAddons(t *testing.T) {
+	without := decodeGenerate(t, GenerateYAML(validYAML, "csharp-rest", "", ""))
+	if _, ok := generateFile(without, "dapr/components/pubsub.yaml"); ok {
+		t.Fatal("dapr file rendered without the addon enabled")
+	}
+	with := decodeGenerate(t, GenerateYAML(validYAML, "csharp-rest", "", `{"addons":["dapr"]}`))
+	if with.Error != "" {
+		t.Fatalf("GenerateYAML() error = %q", with.Error)
+	}
+	if _, ok := generateFile(with, "dapr/components/pubsub.yaml"); !ok {
+		t.Fatal("dapr addon did not render dapr/components/pubsub.yaml")
+	}
+}
+
+func TestGenerateYAMLUnknownAddonWarns(t *testing.T) {
+	got := decodeGenerate(t, GenerateYAML(validYAML, "csharp-rest", "", `{"addons":["nope"]}`))
+	if got.Error != "" {
+		t.Fatalf("GenerateYAML() error = %q", got.Error)
+	}
+	if len(got.Warnings) == 0 || !strings.Contains(strings.Join(got.Warnings, " "), "unknown addon") {
+		t.Fatalf("expected unknown-addon warning, got %v", got.Warnings)
+	}
+	if len(got.Files) == 0 {
+		t.Fatal("unknown addon must not block generation")
+	}
+}
+
+func TestGenerateYAMLAdminCombined(t *testing.T) {
+	got := decodeGenerate(t, GenerateYAML(validYAML, "csharp-rest", "", `{"admin":"admin-alpine"}`))
+	if got.Error != "" {
+		t.Fatalf("GenerateYAML() error = %q", got.Error)
+	}
+	if _, ok := generateFile(got, "admin/index.html"); !ok {
+		t.Fatal("combined generation missing admin/index.html")
+	}
+	if _, ok := generateFile(got, "docker-compose.override.yml"); !ok {
+		t.Fatal("combined generation missing docker-compose.override.yml")
+	}
+	seen := make(map[string]bool)
+	prev := ""
+	for _, f := range got.Files {
+		if seen[f.Path] {
+			t.Fatalf("duplicate path %q in combined output", f.Path)
+		}
+		seen[f.Path] = true
+		if f.Path < prev {
+			t.Fatalf("combined output not sorted: %q after %q", f.Path, prev)
+		}
+		prev = f.Path
+	}
+	if len(got.Files) < 20 {
+		t.Fatalf("combined output suspiciously small: %d files", len(got.Files))
+	}
+}
+
+func TestGenerateYAMLBadAdminIsAtomic(t *testing.T) {
+	got := decodeGenerate(t, GenerateYAML(validYAML, "csharp-rest", "", `{"admin":"nope-bridge"}`))
+	if got.Error == "" {
+		t.Fatal("unknown admin bridge accepted")
+	}
+	if len(got.Files) != 0 {
+		t.Fatalf("bad admin ref must fail atomically, got %d files", len(got.Files))
+	}
+}
+
+func TestGenerateYAMLBadOptions(t *testing.T) {
+	got := decodeGenerate(t, GenerateYAML(validYAML, "admin-alpine", "", "{bad json"))
+	if !strings.Contains(got.Error, "invalid options JSON") {
+		t.Fatalf("expected invalid options error, got %q", got.Error)
 	}
 }
 

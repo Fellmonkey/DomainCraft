@@ -19,19 +19,14 @@ func applyAddons(opts *cliOptions, project *ir.Project, log *logger.Logger) {
 	if strings.TrimSpace(opts.addons) == "" {
 		return
 	}
-	if project.Addons == nil {
-		project.Addons = make(map[string]bool)
-	}
+	var names []string
 	for addon := range strings.SplitSeq(opts.addons, ",") {
-		addon = strings.TrimSpace(addon)
-		if addon == "" {
-			continue
+		if addon = strings.TrimSpace(addon); addon != "" {
+			names = append(names, addon)
 		}
-		if specmeta.IsAddon(addon) {
-			project.Addons[addon] = true
-			continue
-		}
-		log.Warn("unknown addon %q ignored; valid addons: %s", addon, strings.Join(specmeta.Addons, ", "))
+	}
+	for _, unknown := range project.EnableAddons(names) {
+		log.Warn("unknown addon %q ignored; valid addons: %s", unknown, strings.Join(specmeta.Addons, ", "))
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -155,29 +156,45 @@ func Version(v string) string {
 // generateResult is the JSON returned by window.goGenerate. Files are ordered
 // by path so the same model always produces the same bytes.
 type generateResult struct {
-	Files []renderer.MemoryFile `json:"files"`
-	Error string                `json:"error,omitempty"`
+	Files    []renderer.MemoryFile `json:"files"`
+	Error    string                `json:"error,omitempty"`
+	Warnings []string              `json:"warnings,omitempty"`
+}
+
+// generateOptions is the optional 4th goGenerate argument (optionsJSON).
+// Packages in Options win over the legacy packagesJSON argument, which wins
+// over the embedded fallback versions. Admin is an embedded bridge ref
+// rendered as a second pass into the same file set (the CLI's --admin).
+type generateOptions struct {
+	Packages map[string]string `json:"packages,omitempty"`
+	Addons   []string          `json:"addons,omitempty"`
+	Admin    string            `json:"admin,omitempty"`
 }
 
 // generationPlan holds the static half of a generation: the resolved chain and
 // a renderer with compiled templates. Both depend only on the embedded bridges
-// tree, never on the user's model, so one entry is enough for the Studio
-// pattern (many edits, same bridge).
+// tree, never on the user's model.
+//
+// The cache is a bounded map (clear-on-overflow, like parsedSourceCache):
+// Studio alternates between the main bridge and the admin bridge on every
+// generation, and a single-entry cache would recompile the whole chain on
+// each switch.
 type generationPlan struct {
 	renderer *renderer.Renderer
 }
 
+const maxGenerationPlans = 8
+
 var generationPlanCache = struct {
 	sync.Mutex
-	ref  string
-	plan *generationPlan
-}{}
+	plans map[string]*generationPlan
+}{plans: make(map[string]*generationPlan)}
 
 func generationPlanFor(ref string) (*generationPlan, error) {
 	generationPlanCache.Lock()
 	defer generationPlanCache.Unlock()
-	if generationPlanCache.plan != nil && generationPlanCache.ref == ref {
-		return generationPlanCache.plan, nil
+	if plan, ok := generationPlanCache.plans[ref]; ok {
+		return plan, nil
 	}
 	chain, err := embeddedBridgeChain(ref)
 	if err != nil {
@@ -188,7 +205,10 @@ func generationPlanFor(ref string) (*generationPlan, error) {
 		return nil, err
 	}
 	plan := &generationPlan{renderer: r}
-	generationPlanCache.ref, generationPlanCache.plan = ref, plan
+	if len(generationPlanCache.plans) >= maxGenerationPlans {
+		generationPlanCache.plans = make(map[string]*generationPlan, maxGenerationPlans)
+	}
+	generationPlanCache.plans[ref] = plan
 	return plan, nil
 }
 
@@ -196,14 +216,38 @@ func generationPlanFor(ref string) (*generationPlan, error) {
 // registry ID of a bundled bridge (or a path inside the embedded bridges tree).
 // packagesJSON is an optional map of package versions; the browser cannot
 // resolve NuGet versions without a network round trip, so the caller supplies
-// them when it has them.
-func GenerateYAML(yamlText, bridgeRef, packagesJSON string) string {
+// them when it has them. Versions not supplied fall back to the pinned set
+// embedded in the renderer (packages_fallback.json). optionsJSON optionally
+// carries addons and a combined admin bridge (the CLI's --addons / --admin).
+// There is deliberately no snapshot/migration state in memory mode: the
+// result is a pure file list.
+func GenerateYAML(yamlText, bridgeRef, packagesJSON, optionsJSON string) string {
 	result := generateResult{Files: []renderer.MemoryFile{}}
 	plan, err := generationPlanFor(bridgeRef)
 	if err != nil {
 		result.Error = err.Error()
 		return marshal(result)
 	}
+
+	var options generateOptions
+	if strings.TrimSpace(optionsJSON) != "" {
+		if err := json.Unmarshal([]byte(optionsJSON), &options); err != nil {
+			result.Error = "invalid options JSON: " + err.Error()
+			return marshal(result)
+		}
+	}
+
+	// Preflight the admin plan before rendering anything: an unknown admin
+	// ref must fail atomically with no files, not after a main render.
+	var adminPlan *generationPlan
+	if options.Admin != "" {
+		adminPlan, err = generationPlanFor(options.Admin)
+		if err != nil {
+			result.Error = err.Error()
+			return marshal(result)
+		}
+	}
+
 	schema, errs, err := parseAndValidateYAML(yamlText)
 	if err != nil {
 		result.Error = err.Error()
@@ -225,24 +269,87 @@ func GenerateYAML(yamlText, bridgeRef, packagesJSON string) string {
 		return marshal(result)
 	}
 
-	var packages map[string]string
+	for _, unknown := range project.EnableAddons(options.Addons) {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("unknown addon %q ignored; valid addons: %s", unknown, strings.Join(specmeta.Addons, ", ")))
+	}
+
+	var callerPackages map[string]string
 	if strings.TrimSpace(packagesJSON) != "" {
-		if err := json.Unmarshal([]byte(packagesJSON), &packages); err != nil {
+		if err := json.Unmarshal([]byte(packagesJSON), &callerPackages); err != nil {
 			result.Error = "invalid packages JSON: " + err.Error()
 			return marshal(result)
 		}
 	}
 
+	seedData := seed.Normalize(project)
+	mockData := seed.Generate(project, seed.Options{})
+
 	r := plan.renderer
-	r.SetSeedData(seed.Normalize(project))
-	r.SetMockData(seed.Generate(project, seed.Options{}))
+	r.SetSeedData(seedData)
+	r.SetMockData(mockData)
+	packages := mergeGeneratePackages(r.FallbackPackages(project), callerPackages, options.Packages)
 	files, err := r.RenderMemory(project, packages)
 	if err != nil {
 		result.Error = err.Error()
 		return marshal(result)
 	}
 	result.Files = files
+
+	if adminPlan != nil && adminPlan != plan {
+		ar := adminPlan.renderer
+		ar.SetSeedData(seedData)
+		ar.SetMockData(mockData)
+		adminPackages := mergeGeneratePackages(ar.FallbackPackages(project), callerPackages, options.Packages)
+		adminFiles, err := ar.RenderMemory(project, adminPackages)
+		if err != nil {
+			result.Error = err.Error()
+			result.Files = []renderer.MemoryFile{}
+			return marshal(result)
+		}
+		result.Files, result.Warnings = mergeAdminFiles(result.Files, adminFiles, result.Warnings)
+	}
 	return marshal(result)
+}
+
+// mergeGeneratePackages overlays caller maps on the fallback base; empty
+// values never win (an explicit "" cannot blank a filled version).
+func mergeGeneratePackages(base map[string]string, overlays ...map[string]string) map[string]string {
+	out := make(map[string]string, len(base))
+	maps.Copy(out, base)
+	for _, overlay := range overlays {
+		for k, v := range overlay {
+			if v != "" {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+// mergeAdminFiles folds the admin pass into the main file list the way the
+// CLI's second render pass commits over the first: admin wins on conflict,
+// with a warning when the overwritten content differs.
+func mergeAdminFiles(main, admin []renderer.MemoryFile, warnings []string) ([]renderer.MemoryFile, []string) {
+	byPath := make(map[string]string, len(main)+len(admin))
+	for _, f := range main {
+		byPath[f.Path] = f.Content
+	}
+	for _, f := range admin {
+		if prev, exists := byPath[f.Path]; exists && prev != f.Content {
+			warnings = append(warnings, fmt.Sprintf("admin output overwrites main output: %s", f.Path))
+		}
+		byPath[f.Path] = f.Content
+	}
+	paths := make([]string, 0, len(byPath))
+	for p := range byPath {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	out := make([]renderer.MemoryFile, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, renderer.MemoryFile{Path: p, Content: byPath[p]})
+	}
+	return out, warnings
 }
 
 // embeddedBridgeChain resolves an extends chain entirely inside the embedded

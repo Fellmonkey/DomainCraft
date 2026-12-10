@@ -116,7 +116,7 @@ func BenchmarkSpecmeta(b *testing.B) {
 func BenchmarkGenerateYAML(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = GenerateYAML(validYAML, "admin-alpine", "")
+		_ = GenerateYAML(validYAML, "admin-alpine", "", "")
 	}
 }
 

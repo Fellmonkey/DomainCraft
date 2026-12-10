@@ -39,7 +39,7 @@ func TestExportAllocationBudgets(t *testing.T) {
 		{
 			name: "GenerateYAML",
 			run: func(int) {
-				_ = GenerateYAML(validYAML, "admin-alpine", "")
+				_ = GenerateYAML(validYAML, "admin-alpine", "", "")
 			},
 			budget: 3500,
 		},

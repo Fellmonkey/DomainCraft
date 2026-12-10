@@ -88,5 +88,12 @@ func generate(_ js.Value, args []js.Value) any {
 			return FieldErrorResult(err.Error())
 		}
 	}
-	return GenerateYAML(input, bridgeRef, packages)
+	options := ""
+	if len(args) > 3 {
+		options, err = stringArg(args, 3, "options")
+		if err != nil {
+			return FieldErrorResult(err.Error())
+		}
+	}
+	return GenerateYAML(input, bridgeRef, packages, options)
 }

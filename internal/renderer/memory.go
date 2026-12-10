@@ -61,28 +61,31 @@ type MemoryFile struct {
 }
 
 // memoryPlan is the static half of a generation: functions, helpers and parsed
-// templates. It depends only on bridge files, never on the domain model, so a
-// single entry is enough for a Studio that edits the model but keeps the bridge.
+// templates. It depends only on bridge files, never on the domain model, so
+// it is cached across Studio edits and shared between bridge switches.
 type memoryPlan struct {
 	funcMap  template.FuncMap
 	helpers  *template.Template
 	compiled map[string]*compiledSpec
 }
 
-// memoryPlanCache mirrors the bounded parsedSourceCache: one entry, cleared
-// when the bridge chain changes.
+// memoryPlanCache mirrors the bounded parsedSourceCache: a small map keyed
+// by chain shape, cleared wholesale at the cap. Studio alternates between
+// the main bridge and the admin bridge per generation, so a single-entry
+// cache would recompile a whole chain on every switch.
+const maxMemoryPlans = 8
+
 var memoryPlanCache = struct {
 	sync.Mutex
-	key  string
-	plan *memoryPlan
-}{}
+	plans map[string]*memoryPlan
+}{plans: make(map[string]*memoryPlan)}
 
 func (r *Renderer) memoryPlan() (*memoryPlan, error) {
 	key := r.memoryPlanKey()
 	memoryPlanCache.Lock()
 	defer memoryPlanCache.Unlock()
-	if memoryPlanCache.plan != nil && memoryPlanCache.key == key {
-		return memoryPlanCache.plan, nil
+	if plan, ok := memoryPlanCache.plans[key]; ok {
+		return plan, nil
 	}
 
 	funcMap, err := r.buildFuncMap()
@@ -104,7 +107,10 @@ func (r *Renderer) memoryPlan() (*memoryPlan, error) {
 			plan.compiled[k] = compiled
 		}
 	}
-	memoryPlanCache.key, memoryPlanCache.plan = key, plan
+	if len(memoryPlanCache.plans) >= maxMemoryPlans {
+		memoryPlanCache.plans = make(map[string]*memoryPlan, maxMemoryPlans)
+	}
+	memoryPlanCache.plans[key] = plan
 	return plan, nil
 }
 

@@ -57,6 +57,25 @@ func (p *Project) HasAddon(name string) bool {
 	return p.Addons[name]
 }
 
+// EnableAddons enables each known addon by name and returns the unknown
+// names in input order (duplicates preserved) so callers can warn. Shared
+// by the CLI (--addons) and the WASM goGenerate options so both surfaces
+// gate on the same specmeta vocabulary.
+func (p *Project) EnableAddons(names []string) []string {
+	var unknown []string
+	for _, name := range names {
+		if specmeta.IsAddon(name) {
+			if p.Addons == nil {
+				p.Addons = make(map[string]bool)
+			}
+			p.Addons[name] = true
+			continue
+		}
+		unknown = append(unknown, name)
+	}
+	return unknown
+}
+
 // AuthConfig represents authentication configuration in IR.
 type AuthConfig struct {
 	Type      string
