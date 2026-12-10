@@ -16,6 +16,7 @@ func main() {
 	js.Global().Set("goParseField", js.FuncOf(parseField))
 	js.Global().Set("goParseDomain", js.FuncOf(parseDomain))
 	js.Global().Set("goGenerate", js.FuncOf(generate))
+	js.Global().Set("goImportPrisma", js.FuncOf(importPrisma))
 	js.Global().Set("goSpecmeta", js.FuncOf(specmetaFunc))
 	js.Global().Set("goVersion", js.FuncOf(versionFunc))
 	<-c
@@ -96,4 +97,19 @@ func generate(_ js.Value, args []js.Value) any {
 		}
 	}
 	return GenerateYAML(input, bridgeRef, packages, options)
+}
+
+func importPrisma(_ js.Value, args []js.Value) any {
+	input, err := stringArg(args, 0, "Prisma schema")
+	if err != nil {
+		return ImportErrorResult(err.Error())
+	}
+	projectName := ""
+	if len(args) > 1 {
+		projectName, err = stringArg(args, 1, "project name")
+		if err != nil {
+			return ImportErrorResult(err.Error())
+		}
+	}
+	return ImportPrisma(input, projectName)
 }

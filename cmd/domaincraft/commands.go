@@ -217,6 +217,7 @@ func newRootCommand() *cobra.Command {
 	for _, cmd := range []*cobra.Command{
 		newValidateCmd(opts),
 		newInitCmd(opts),
+		newImportCmd(opts),
 		newGenerateCmd(opts),
 		newBridgesCmd(opts),
 		newUpdateCmd(),

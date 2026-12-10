@@ -1,0 +1,101 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+/// Shop user account
+enum Role {
+  ADMIN
+  USER
+}
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+/// A product category
+model Category {
+  id       Int        @id @default(autoincrement())
+  name     String     @unique
+  products Product[]
+  parentId Int?
+  parent   Category?  @relation("CatTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CatTree")
+}
+
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @unique @db.VarChar(255)
+  name      String?
+  role      Role     @default(USER)
+  posts     Post[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Product {
+  id         String        @id @default(uuid()) @db.Uuid
+  sku        String        @unique @db.VarChar(64)
+  title      String        @db.VarChar(200)
+  price      Decimal       @db.Decimal(10, 2)
+  stock      Int           @default(0)
+  status     ProductStatus @default(DRAFT)
+  categoryId Int?
+  category   Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  supplierId String        @db.Uuid
+  supplier   User          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  tags       Tag[]
+
+  @@index([status, categoryId])
+  @@map("products")
+}
+
+model Order {
+  id    String      @id @default(uuid()) @db.Uuid
+  total Decimal
+  items OrderItem[]
+}
+
+model OrderItem {
+  orderId   String  @db.Uuid
+  productId String  @db.Uuid
+  quantity  Int     @default(1)
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([orderId, productId])
+}
+
+model Post {
+  id       Int    @id @default(autoincrement())
+  title    String
+  authorId String @db.Uuid
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  tags     Tag[]
+}
+
+model Tag {
+  id    Int    @id @default(autoincrement())
+  label String @unique
+  posts Post[]
+}
+
+model Profile {
+  id     Int    @id @default(autoincrement())
+  bio    String @db.Text
+  userId String @unique @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Legacy {
+  id      Int   @id @default(autoincrement())
+  payload Bytes
+
+  @@map("legacy_entries")
+}

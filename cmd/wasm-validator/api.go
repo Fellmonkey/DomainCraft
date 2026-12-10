@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	domaincraft "github.com/DomainCraft/DomainCraft"
+	"github.com/DomainCraft/DomainCraft/internal/importer"
 	"github.com/DomainCraft/DomainCraft/internal/ir"
 	"github.com/DomainCraft/DomainCraft/internal/lexer"
 	"github.com/DomainCraft/DomainCraft/internal/parser"
@@ -429,6 +430,35 @@ func findEmbeddedBridge(ref string) (string, error) {
 		return "", fmt.Errorf("unknown bridge %q", ref)
 	}
 	return found, nil
+}
+
+// importResult is the JSON returned by window.goImportPrisma. Warnings is
+// always present as an array (possibly empty) so callers never null-check.
+type importResult struct {
+	YAML     string   `json:"yaml,omitempty"`
+	Warnings []string `json:"warnings"`
+	Error    string   `json:"error,omitempty"`
+}
+
+// ImportErrorResult mirrors window.goImportPrisma argument-contract errors.
+func ImportErrorResult(message string) string {
+	return marshal(importResult{Warnings: []string{}, Error: message})
+}
+
+// ImportPrisma converts a Prisma schema into domain.yaml text for the
+// Studio paste-import flow. See internal/importer for the supported subset.
+func ImportPrisma(prismaText, projectName string) string {
+	result := importResult{Warnings: []string{}}
+	res, err := importer.ImportPrisma(prismaText, projectName)
+	if err != nil {
+		result.Error = err.Error()
+		return marshal(result)
+	}
+	result.YAML = res.YAML
+	if res.Warnings != nil {
+		result.Warnings = res.Warnings
+	}
+	return marshal(result)
 }
 
 func marshal(v any) string {

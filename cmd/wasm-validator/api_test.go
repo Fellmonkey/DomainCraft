@@ -311,6 +311,36 @@ func TestGenerateYAMLBadAdminIsAtomic(t *testing.T) {
 	}
 }
 
+func TestImportPrismaContractShape(t *testing.T) {
+	got := decodeImport(t, ImportPrisma("model T {\n  id Int @id\n  name String\n}\n", "Shop"))
+	if got.Error != "" {
+		t.Fatalf("ImportPrisma() error = %q", got.Error)
+	}
+	if got.Warnings == nil {
+		t.Fatal("warnings must be an array, not null")
+	}
+	if !strings.Contains(got.YAML, "T:") || !strings.Contains(got.YAML, "name: Shop") {
+		t.Fatalf("unexpected imported YAML:\n%s", got.YAML)
+	}
+
+	bad := decodeImport(t, ImportPrisma("", "Shop"))
+	if bad.Error == "" {
+		t.Fatal("empty Prisma schema accepted")
+	}
+	if bad.Warnings == nil {
+		t.Fatal("error result warnings must be an array, not null")
+	}
+}
+
+func decodeImport(t *testing.T, raw string) importResult {
+	t.Helper()
+	var got importResult
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 func TestGenerateYAMLBadOptions(t *testing.T) {
 	got := decodeGenerate(t, GenerateYAML(validYAML, "admin-alpine", "", "{bad json"))
 	if !strings.Contains(got.Error, "invalid options JSON") {
