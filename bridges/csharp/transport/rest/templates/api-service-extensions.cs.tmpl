@@ -193,14 +193,17 @@ public static class ServiceCollectionExtensions
             {{- if eq .Name "google" }}
             .AddGoogle(options =>
             {
-                options.ClientId = configuration["Authentication:Google:ClientId"] ?? throw new InvalidOperationException("Google ClientId not configured (Authentication:Google:ClientId)");
-                options.ClientSecret = configuration["Authentication:Google:ClientSecret"] ?? throw new InvalidOperationException("Google ClientSecret not configured (Authentication:Google:ClientSecret)");
+                // Credentials come from env/user-secrets (Authentication:Google:*).
+                // The placeholder keeps scheme materialization from failing every
+                // request when they are unset; Google rejects it at sign-in.
+                options.ClientId = string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientId"]) ? "not-configured" : configuration["Authentication:Google:ClientId"]!;
+                options.ClientSecret = string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientSecret"]) ? "not-configured" : configuration["Authentication:Google:ClientSecret"]!;
             })
             {{- else if eq .Name "github" }}
             .AddGitHub(options =>
             {
-                options.ClientId = configuration["Authentication:GitHub:ClientId"] ?? throw new InvalidOperationException("GitHub ClientId not configured (Authentication:GitHub:ClientId)");
-                options.ClientSecret = configuration["Authentication:GitHub:ClientSecret"] ?? throw new InvalidOperationException("GitHub ClientSecret not configured (Authentication:GitHub:ClientSecret)");
+                options.ClientId = string.IsNullOrWhiteSpace(configuration["Authentication:GitHub:ClientId"]) ? "not-configured" : configuration["Authentication:GitHub:ClientId"]!;
+                options.ClientSecret = string.IsNullOrWhiteSpace(configuration["Authentication:GitHub:ClientSecret"]) ? "not-configured" : configuration["Authentication:GitHub:ClientSecret"]!;
                 options.Scope.Add("user:email");
             })
             {{- end }}

@@ -121,7 +121,7 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 
 		wantContains := map[string][]string{
 			"src/WebApi/Extensions/ServiceCollectionExtensions.g.cs": {
-				".AddGoogle(", ".AddGitHub(", ".AddCookie()", "AddScoped<DailyDigestJob>()",
+				".AddGoogle(", ".AddGitHub(", ".AddCookie()", "AddScoped<DailyDigestJob>()", `"not-configured"`,
 			},
 			"src/WebApi/Controllers/UserController.g.cs": {
 				`oauth/google`, `oauth/github-callback`, "OAuthGoogleCallback", "OAuthGitHubCallback",
@@ -141,6 +141,7 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			},
 			"src/WebApi/Extensions/ApplicationBuilderExtensions.g.cs": {
 				`RecurringJob.AddOrUpdate<DailyDigestJob>("dailyDigest", job => job.ExecuteAsync(), "0 3 * * *")`,
+				"GenerateCreateScript", "AdminDashboardAuthorizationFilter",
 			},
 			"src/WebApi/WebApi.csproj": {
 				"Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub", "Hangfire",
@@ -170,6 +171,26 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			}
 		}
 
+		// The same providers reach the TypeScript client contract.
+		tsOut := t.TempDir()
+		generateFixture(t, saasFullDomain, filepath.Join("..", "..", "bridges", "typescript", "core"), tsOut)
+		typesData, err := os.ReadFile(filepath.Join(tsOut, "src", "generated", "types.ts"))
+		if err != nil {
+			t.Fatalf("read ts types: %v", err)
+		}
+		if !strings.Contains(string(typesData), `AuthProviders = ["google", "github"] as const`) {
+			t.Errorf("ts types missing AuthProviders const:\n%s", typesData)
+		}
+		tsBase := t.TempDir()
+		generateFixture(t, saasBaselineDomain, filepath.Join("..", "..", "bridges", "typescript", "core"), tsBase)
+		baseTypes, err := os.ReadFile(filepath.Join(tsBase, "src", "generated", "types.ts"))
+		if err != nil {
+			t.Fatalf("read baseline ts types: %v", err)
+		}
+		if strings.Contains(string(baseTypes), "AuthProviders") {
+			t.Errorf("baseline ts types contain AuthProviders; providers leaked into the no-providers variant")
+		}
+
 		// Determinism: a second run over the same model is byte-identical.
 		output2 := t.TempDir()
 		generateFixture(t, saasFullDomain, bridgeDir, output2)
@@ -188,4 +209,60 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			}
 		}
 	})
+}
+
+// saasBridgeDir returns the copied C# bridge chain backed by a stub NuGet
+// registry, for the regression guards below.
+func saasBridgeDir(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"versions":["10.0.0"]}`))
+	}))
+	t.Cleanup(srv.Close)
+	return copyCSharpBridges(t, srv.URL+"/{id}/index.json")
+}
+
+// TestGeneratedOAuthPlaceholderGuardsEmptyClientID guards the TCK-caught
+// failure where OAuth providers declared without credentials made every
+// request fail in options validation (empty ClientId): the generated
+// registration must fall back to a non-empty placeholder, with real
+// credentials still winning when configured.
+func TestGeneratedOAuthPlaceholderGuardsEmptyClientID(t *testing.T) {
+	bridgeDir := saasBridgeDir(t)
+	output := t.TempDir()
+	generateFixture(t, saasFullDomain, bridgeDir, output)
+
+	data, err := os.ReadFile(filepath.Join(output, "src", "WebApi", "Extensions", "ServiceCollectionExtensions.g.cs"))
+	if err != nil {
+		t.Fatalf("read service extensions: %v", err)
+	}
+	for _, marker := range []string{`"not-configured"`, `IsNullOrWhiteSpace(configuration["Authentication:Google:ClientId"])`, `IsNullOrWhiteSpace(configuration["Authentication:GitHub:ClientSecret"])`} {
+		if !strings.Contains(string(data), marker) {
+			t.Errorf("service extensions missing %q (empty OAuth credentials must not break options validation)", marker)
+		}
+	}
+}
+
+// TestGeneratedSchemaInitGuardsHangfireSchema guards the TCK-caught failure
+// where Hangfire schema objects (installed by recurring-job registration
+// before DB init) made EnsureCreated skip domain table creation entirely:
+// the generated init must check the public schema and run the create
+// script, and the dashboard must be Admin-gated instead of local-only.
+func TestGeneratedSchemaInitGuardsHangfireSchema(t *testing.T) {
+	bridgeDir := saasBridgeDir(t)
+	output := t.TempDir()
+	generateFixture(t, saasFullDomain, bridgeDir, output)
+
+	data, err := os.ReadFile(filepath.Join(output, "src", "WebApi", "Extensions", "ApplicationBuilderExtensions.g.cs"))
+	if err != nil {
+		t.Fatalf("read application extensions: %v", err)
+	}
+	for _, marker := range []string{
+		`schemaname = 'public'`, "GenerateCreateScript()",
+		"AdminDashboardAuthorizationFilter", `IsInRole("Admin")`, "GetHttpContext()",
+	} {
+		if !strings.Contains(string(data), marker) {
+			t.Errorf("application extensions missing %q (schema init must not be skipped when only Hangfire tables exist)", marker)
+		}
+	}
 }
