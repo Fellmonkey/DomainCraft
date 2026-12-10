@@ -76,6 +76,7 @@ entities:
 domaincraft validate --domain domain.yaml          # check the model
 domaincraft generate --bridge csharp-rest --output ./generated
 cd generated && dotnet run --project src/WebApi    # run the API
+# or: domaincraft deploy --output ./generated      # deploy the generated preset
 ```
 
 The same model compiles to a typed web client:
@@ -136,6 +137,9 @@ matrix and query grammar — so the agent builds UI instead of guessing. See
 | **Types** | `string`, `int`, `bigint`, `float`, `decimal`, `boolean`, `date`, `datetime`, `uuid`, `text`, `json`/`jsonb`, `enum(Name)`, `array(Type)` — with traits `primary`, `required`, `unique`, `hidden`, `readonly`, validations `min`/`max`/`email`/`url`/`ipv4`/`regex`/`gte`/`lt`, defaults, and `on_delete: cascade\|set_null\|restrict\|no_action` |
 | **Features** | `audit` (`createdAt`/`updatedAt`), `audit_log` (`createdBy`/`updatedBy`), `soft_delete` (`deletedAt`), `optimistic_lock` (`version` → `409 Conflict`), `event_sourced`, `cacheable` |
 | **Permissions** | `read`/`create`/`update`/`delete` with `*` (public), roles (RBAC) and `@Owner` (ABAC) |
+| **Auth providers** | `auth.providers: [google, github]` alongside JWT login — same token issued, account find-or-created; credentials stay in env/user-secrets |
+| **Jobs & email** | `project.jobs` recurring cron jobs (handler scaffolded once, never overwritten); `project.email.provider: log\|smtp` |
+| **Deploy** | `project.deploy.target: docker\|fly\|railway\|render` presets; `domaincraft deploy` runs the preset command |
 | **Bridges** | C# (domain → EF Core → REST), TypeScript (core → React), Appwrite, admin panel via `--admin` |
 | **Migrations** | `old_name` renames produce a core plan; C#/EF Core renders data-preserving `RenameTable`/`RenameColumn`. Other targets get the plan, no bridge artifact yet; `--prune` applies file cleanup and runs bridge migrations best-effort |
 
