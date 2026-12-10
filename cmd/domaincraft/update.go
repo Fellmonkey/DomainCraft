@@ -89,7 +89,9 @@ func maybeNotifyUpdate(cmd *cobra.Command) { maybeNotifyUpdateWithOps(defaultUpd
 
 func maybeNotifyUpdateWithOps(ops updateOps, cmd *cobra.Command) {
 	current := releaseVersion()
-	if current == "" || current == "dev" || cmd.Name() == "update" {
+	// `mcp` is a stdio subprocess: an agent harness must not pay a network
+	// probe before the initialize handshake, same as the update command.
+	if current == "" || current == "dev" || cmd.Name() == "update" || cmd.Name() == "mcp" {
 		return
 	}
 	latest, err := cachedLatestCoreVersionWithOps(ops)

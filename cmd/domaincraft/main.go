@@ -21,6 +21,10 @@ func run() int {
 	defer stop()
 	// One holder for every cancellable child: git, probes and migrations.
 	bridge.SetCommandContext(ctx)
+	// The stdio MCP server blocks in a read, not a child process: it needs
+	// the same signal context to exit promptly on SIGTERM.
+	mcpContext = ctx
+	defer func() { mcpContext = nil }()
 	if err := Execute(); err != nil {
 		if errors.Is(err, errUsage) {
 			return 2
