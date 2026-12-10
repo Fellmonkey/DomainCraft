@@ -100,6 +100,14 @@ func schemaDefs() map[string]any {
 			"infrastructure": map[string]any{
 				"$ref": "#/$defs/InfrastructureConfig",
 			},
+			"jobs": map[string]any{
+				"type":        "array",
+				"description": "Recurring background jobs: each declares a handler name and a five-field cron schedule.",
+				"items":       map[string]any{"$ref": "#/$defs/JobDefinition"},
+			},
+			"email": map[string]any{
+				"$ref": "#/$defs/EmailConfig",
+			},
 		}, []string{"name"}, ""),
 		"CacheConfig": objectDef("CacheConfig", map[string]any{
 			"enabled":           map[string]any{"type": "boolean"},
@@ -121,6 +129,15 @@ func schemaDefs() map[string]any {
 		"DeployConfig": objectDef("DeployConfig", map[string]any{
 			"domain": map[string]any{"type": "string", "description": "API domain (e.g. localhost, api.example.com)"},
 			"port":   map[string]any{"type": "integer", "minimum": 0, "maximum": 65535, "description": "Exposed application port (default: 8080)"},
+			"target": map[string]any{"type": "string", "enum": specmeta.DeployTargets, "description": "Deploy preset a bridge emits (default: docker = docker-compose + Dockerfile)"},
+		}, nil, ""),
+		"JobDefinition": objectDef("JobDefinition", map[string]any{
+			"name":     map[string]any{"type": "string", "description": "Handler name (identifier); bridges derive the handler type name from it"},
+			"schedule": map[string]any{"type": "string", "description": "Five-field cron expression: minute hour day-of-month month day-of-week"},
+		}, []string{"name", "schedule"}, ""),
+		"EmailConfig": objectDef("EmailConfig", map[string]any{
+			"provider": map[string]any{"type": "string", "enum": specmeta.EmailProviders, "description": "Outbound mail provider: log (default, in-memory) or smtp"},
+			"from":     map[string]any{"type": "string", "description": "Default sender address"},
 		}, nil, ""),
 		"VersioningConfig": objectDef("VersioningConfig", map[string]any{
 			"enabled":         map[string]any{"type": "boolean", "description": "Enable API versioning (default: true)"},
@@ -185,6 +202,7 @@ func schemaDefs() map[string]any {
 			"entity":    map[string]any{"type": "string", "description": "Entity with email+password fields (auto-detected if omitted)"},
 			"roles":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"endpoints": map[string]any{"$ref": "#/$defs/AuthEndpoints"},
+			"providers": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": specmeta.AuthProviders}, "description": "External OAuth providers offered alongside jwt login (requires type: jwt)"},
 		}, []string{"type"}, ""),
 		"AuthEndpoints": objectDef("AuthEndpoints", map[string]any{
 			"login":    map[string]any{"type": "boolean", "description": "Generate login endpoint (default: true)"},

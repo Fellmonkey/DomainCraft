@@ -68,6 +68,45 @@ const DefaultAPIStyle = "rest"
 // AuthTypes lists the supported authentication types.
 var AuthTypes = []string{AuthTypeJWT, AuthTypeNone}
 
+// OAuth provider wire names accepted in auth.providers. The scheme names are
+// the bridge-facing identifiers (ASP.NET authentication scheme per provider);
+// bridges map them to their own registration calls, never the reverse.
+const (
+	AuthProviderGoogle = "google"
+	AuthProviderGitHub = "github"
+)
+
+// AuthProviders lists the supported external OAuth providers for jwt auth.
+var AuthProviders = []string{AuthProviderGoogle, AuthProviderGitHub}
+
+// AuthProviderSchemes maps a provider wire name to its authentication scheme
+// name (the key bridges register and challenge with).
+var AuthProviderSchemes = map[string]string{
+	AuthProviderGoogle: "Google",
+	AuthProviderGitHub: "GitHub",
+}
+
+// EmailProviderLog drops outbound email into application logs; EmailProviderSMTP
+// delivers through a configured SMTP server.
+const (
+	EmailProviderLog = "log"
+	EmailProviderSMTP = "smtp"
+)
+
+// EmailProviders lists the supported project.email providers.
+var EmailProviders = []string{EmailProviderLog, EmailProviderSMTP}
+
+// DefaultDeployTarget is the default project.deploy.target preset: "docker"
+// (docker-compose + Dockerfile, no cloud preset file).
+const DefaultDeployTarget = "docker"
+
+// DeployTargets lists the supported project.deploy.target presets.
+var DeployTargets = []string{DefaultDeployTarget, "fly", "railway", "render"}
+
+// JobKeys lists the accepted keys of a project.jobs entry. The parser uses it
+// for strict decoding and for the error message, so both stay in sync.
+var JobKeys = []string{"name", "schedule"}
+
 // Features lists the entity features the core injects fields for.
 var Features = []string{"audit", "audit_log", "soft_delete", "optimistic_lock", "event_sourced", "cacheable"}
 
@@ -223,6 +262,9 @@ var (
 	databaseSet                map[string]bool
 	apiStyleSet                map[string]bool
 	authTypeSet                map[string]bool
+	authProviderSet            map[string]bool
+	emailProviderSet           map[string]bool
+	deployTargetSet            map[string]bool
 	addonSet                   map[string]bool
 	infraQueueSet              map[string]bool
 	infraCacheStoreSet         map[string]bool
@@ -253,6 +295,9 @@ func init() {
 	databaseSet = SliceToSet(Databases)
 	apiStyleSet = SliceToSet(APIStyles)
 	authTypeSet = SliceToSet(AuthTypes)
+	authProviderSet = SliceToSet(AuthProviders)
+	emailProviderSet = SliceToSet(EmailProviders)
+	deployTargetSet = SliceToSet(DeployTargets)
 	addonSet = SliceToSet(Addons)
 	infraQueueSet = SliceToSet(InfraQueues)
 	infraCacheStoreSet = SliceToSet(InfraCacheStores)
@@ -313,6 +358,19 @@ func IsAPIStyle(value string) bool { return apiStyleSet[value] }
 
 // IsAuthType reports whether value is a supported auth type.
 func IsAuthType(value string) bool { return authTypeSet[value] }
+
+// IsAuthProvider reports whether value is a supported OAuth provider wire name.
+func IsAuthProvider(value string) bool { return authProviderSet[value] }
+
+// AuthProviderScheme returns the authentication scheme name for a provider
+// wire name, or "" when the provider is unknown.
+func AuthProviderScheme(value string) string { return AuthProviderSchemes[value] }
+
+// IsEmailProvider reports whether value is a supported project.email provider.
+func IsEmailProvider(value string) bool { return emailProviderSet[value] }
+
+// IsDeployTarget reports whether value is a supported project.deploy.target.
+func IsDeployTarget(value string) bool { return deployTargetSet[value] }
 
 // IsAuthEnabled reports whether an auth type enables the auth flow. An unset
 // type is disabled, matching the parser default ("none"), so hand-built

@@ -166,6 +166,50 @@ func (v *Validator) validateProject() []ValidationError {
 	errs = append(errs, validateRateLimitConfig(p)...)
 	errs = append(errs, validatePaginationConfig(p)...)
 	errs = append(errs, validateInfrastructureConfig(p)...)
+	errs = append(errs, validateJobsConfig(p)...)
+	errs = append(errs, validateEmailConfig(p)...)
+	if p.Deploy != nil && p.Deploy.Target != "" && !specmeta.IsDeployTarget(p.Deploy.Target) {
+		errs = append(errs, invalidf("<schema>", "",
+			"unknown deploy.target %q; allowed: %s", p.Deploy.Target, strings.Join(specmeta.DeployTargets, ", ")))
+	}
+	return errs
+}
+
+// validateJobsConfig checks the declarative recurring jobs: every entry needs
+// an identifier name (it becomes the handler class a bridge scaffolds) and a
+// five-field cron schedule in the shared specmeta grammar.
+func validateJobsConfig(p parser.ProjectConfig) []ValidationError {
+	var errs []ValidationError
+	seen := make(map[string]bool, len(p.Jobs))
+	for i, job := range p.Jobs {
+		if !specmeta.IsValidIdentifier(job.Name) {
+			errs = append(errs, invalidf("<schema>", "",
+				"project.jobs[%d].name %q is not a valid identifier", i, job.Name))
+		}
+		if seen[job.Name] {
+			errs = append(errs, invalidf("<schema>", "",
+				"project.jobs: duplicate job name %q", job.Name))
+		}
+		seen[job.Name] = true
+		if !specmeta.IsCronExpression(job.Schedule) {
+			errs = append(errs, invalidf("<schema>", "",
+				"project.jobs[%d].schedule %q must be a five-field cron expression (minute hour day month weekday)", i, job.Schedule))
+		}
+	}
+	return errs
+}
+
+// validateEmailConfig checks the declared outbound-mail provider.
+func validateEmailConfig(p parser.ProjectConfig) []ValidationError {
+	var errs []ValidationError
+	e := p.Email
+	if e == nil {
+		return nil
+	}
+	if e.Provider != "" && !specmeta.IsEmailProvider(e.Provider) {
+		errs = append(errs, invalidf("<schema>", "",
+			"unknown email.provider %q; allowed: %s", e.Provider, strings.Join(specmeta.EmailProviders, ", ")))
+	}
 	return errs
 }
 
@@ -365,6 +409,27 @@ func (v *Validator) validateAuth() []ValidationError {
 	if auth.Type != "" && !specmeta.IsAuthType(auth.Type) {
 		errs = append(errs, invalidf("<schema>", "",
 			"unknown auth.type %q; allowed: %s", auth.Type, strings.Join(specmeta.AuthTypes, ", ")))
+	}
+
+	// OAuth providers run before the disabled-auth return: declaring providers
+	// on a none/unknown auth type is an authoring error, not a no-op.
+	if len(auth.Providers) > 0 {
+		if auth.Type != specmeta.AuthTypeJWT {
+			errs = append(errs, invalidf("<schema>", "",
+				"auth.providers requires auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
+		}
+		seen := make(map[string]bool, len(auth.Providers))
+		for _, provider := range auth.Providers {
+			if !specmeta.IsAuthProvider(provider) {
+				errs = append(errs, invalidf("<schema>", "",
+					"unknown auth.providers entry %q; allowed: %s", provider, strings.Join(specmeta.AuthProviders, ", ")))
+			}
+			if seen[provider] {
+				errs = append(errs, invalidf("<schema>", "",
+					"auth.providers: duplicate provider %q", provider))
+			}
+			seen[provider] = true
+		}
 	}
 
 	if !specmeta.IsAuthEnabled(auth.Type) {

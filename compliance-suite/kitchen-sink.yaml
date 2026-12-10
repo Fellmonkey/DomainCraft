@@ -14,6 +14,13 @@ project:
   deploy:
     domain: localhost
     port: 9000
+    target: fly
+  jobs:
+    - name: dailyDigest
+      schedule: "0 3 * * *"
+  email:
+    provider: smtp
+    from: "no-reply@test.local"
   multi_tenancy:
     enabled: true
     mode: column
@@ -34,6 +41,7 @@ auth:
   type: jwt
   entity: User
   roles: [Admin, Manager, Editor, User, Viewer]
+  providers: [google, github]
   endpoints:
     login: true
     register: true

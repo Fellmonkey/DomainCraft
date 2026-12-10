@@ -65,6 +65,11 @@ templates:
     when: hasAuth
     overwrite: false
   - for: project
+    source: templates/jobs.cs.tmpl
+    target: "src/Application/Jobs/Jobs.cs"
+    when: hasJobs
+    overwrite: false
+  - for: project
     source: templates/icache-service.cs.tmpl
     target: "src/Application/Caching/ICacheService.g.cs"
   - for: project

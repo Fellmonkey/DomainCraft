@@ -10,16 +10,37 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using {{ .Project.Name | pascalcase }}.Application.Services;
+{{- if .Project.HasJobs }}
+using {{ .Project.Name | pascalcase }}.Application.Jobs;
+{{- end }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence;
 {{- if $hasSeed }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence.Seeders;
 {{- end }}
 using {{ .Project.Name | pascalcase }}.WebApi.HealthChecks;
-{{- if and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr") }}
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
 using Hangfire;
+using Hangfire.Dashboard;
 {{- end }}
 
 namespace {{ .Project.Name | pascalcase }}.WebApi.Extensions;
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
+{{- $adminRole := "Admin" }}
+{{- if and .Project.Auth .Project.Auth.Roles }}{{ $adminRole = index .Project.Auth.Roles 0 }}{{ end }}
+
+/// <summary>
+/// Hangfire dashboard gate: the default local-requests filter makes the
+/// dashboard unreachable behind containers/proxies (RemoteIpAddress is
+/// never loopback there), so admission is by authenticated Admin role —
+/// unauthenticated requests get 401, other roles 403.
+/// </summary>
+public sealed class AdminDashboardAuthorizationFilter : IDashboardAuthorizationFilter
+{
+    public bool Authorize(DashboardContext context)
+        => context.GetHttpContext().User.Identity?.IsAuthenticated == true
+           && context.GetHttpContext().User.IsInRole("{{ $adminRole }}");
+}
+{{- end }}
 
 /// <summary>
 /// Builds the generated middleware pipeline, maps the API/health endpoints and
@@ -155,11 +176,18 @@ public static class ApplicationBuilderExtensions
             Predicate = _ => false
         });
 
-{{- if and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr") }}
-        // Hangfire dashboard + a periodic data-health/seed job (job only when seed data exists).
-        app.UseHangfireDashboard();
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
+        // Hangfire dashboard + recurring jobs: the seed check (only when seed data
+        // exists) and every job declared in project.jobs with its cron schedule.
+        app.UseHangfireDashboard("/hangfire", new DashboardOptions
+        {
+            Authorization = new[] { new AdminDashboardAuthorizationFilter() }
+        });
 {{- if $hasSeed }}
         RecurringJob.AddOrUpdate<DomainSeeder>("seed-check", seeder => seeder.SeedAsync(), Cron.Daily);
+{{- end }}
+{{- range .Project.Jobs }}
+        RecurringJob.AddOrUpdate<{{ .Name | pascalcase }}Job>("{{ .Name }}", job => job.ExecuteAsync(), "{{ .Schedule }}");
 {{- end }}
 {{- end }}
 
@@ -199,7 +227,18 @@ public static class ApplicationBuilderExtensions
                 }
                 else
                 {
-                    await dbContext.Database.EnsureCreatedAsync();
+                    // EnsureCreated() is a no-op when ANY table exists in the
+                    // database — including Hangfire's own schema, which the
+                    // recurring-job registration above installs before this
+                    // runs. Check the domain (public) schema instead and run
+                    // the create script explicitly when it is still empty.
+                    var domainTables = await dbContext.Database
+                        .SqlQueryRaw<long>("SELECT COUNT(*) AS \"Value\" FROM pg_tables WHERE schemaname = 'public'")
+                        .FirstAsync();
+                    if (domainTables == 0)
+                    {
+                        await dbContext.Database.ExecuteSqlRawAsync(dbContext.Database.GenerateCreateScript());
+                    }
                 }
 
                 // Run seeder (only when the domain declares seed data)

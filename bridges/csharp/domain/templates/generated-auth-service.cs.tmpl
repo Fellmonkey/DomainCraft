@@ -112,6 +112,24 @@ public partial class AuthService : IAuthService
     {
         return await _repository.GetByIdAsync(id, cancellationToken);
     }
+{{- if and .Project.Auth .Project.Auth.Providers }}
+
+    /// <summary>
+    /// Find-or-create for external (OAuth provider) sign-in. A new account goes
+    /// through RegisterAsync, so the OnBeforeRegister hook still applies; its
+    /// password is a random GUID hash input — unusable for password login.
+    /// </summary>
+    public async Task<{{ $auth }}> LoginOrRegisterExternalAsync(string email, CancellationToken cancellationToken = default)
+    {
+        var existing = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
+        if (existing != null)
+        {
+            return existing;
+        }
+
+        return await RegisterAsync(email, Guid.NewGuid().ToString("N"), cancellationToken);
+    }
+{{- end }}
 
     /// <summary>
     /// Bootstrap the first admin in one atomic operation: only succeeds while no

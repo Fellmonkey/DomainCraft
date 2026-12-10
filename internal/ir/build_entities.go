@@ -45,6 +45,26 @@ func applyProjectConfig(target *Project, p parser.ProjectConfig) {
 	target.RateLimit = convertRateLimitConfig(p.RateLimit)
 	target.Pagination = convertPaginationConfig(p.Pagination)
 	target.Infrastructure = convertInfrastructure(p.Infrastructure)
+	target.Jobs = convertJobs(p.Jobs)
+	target.Email = convertEmailConfig(p.Email)
+}
+
+func convertJobs(src []parser.JobConfig) []Job {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]Job, 0, len(src))
+	for _, j := range src {
+		out = append(out, Job{Name: j.Name, Schedule: j.Schedule})
+	}
+	return out
+}
+
+func convertEmailConfig(src *parser.EmailConfig) *EmailConfig {
+	if src == nil {
+		return nil
+	}
+	return &EmailConfig{Provider: src.Provider, From: src.From}
 }
 
 func convertCacheConfig(src *parser.CacheConfig) *CacheConfig {
@@ -73,7 +93,11 @@ func convertDeployConfig(src *parser.DeployConfig) *DeployConfig {
 	if src == nil {
 		return nil
 	}
-	return &DeployConfig{Domain: src.Domain, Port: src.Port}
+	target := src.Target
+	if target == "" {
+		target = specmeta.DefaultDeployTarget
+	}
+	return &DeployConfig{Domain: src.Domain, Port: src.Port, Target: target}
 }
 
 func convertVersioningConfig(src *parser.VersioningConfig) *VersioningConfig {
@@ -330,10 +354,21 @@ func convertAuth(source *parser.AuthConfig, schema *parser.ParsedSchema) *AuthCo
 	me := source.Endpoints.HasMe()
 	setup := source.Endpoints.HasSetup()
 
+	// Providers keep declaration order (a YAML list order is user intent, not
+	// map iteration); unknown wire names are dropped here — the validator
+	// rejects them before IR building in every pipeline entry point.
+	var providers []OAuthProvider
+	for _, name := range source.Providers {
+		if scheme := specmeta.AuthProviderScheme(name); scheme != "" {
+			providers = append(providers, OAuthProvider{Name: name, Scheme: scheme})
+		}
+	}
+
 	return &AuthConfig{
-		Type:   source.Type,
-		Entity: entity,
-		Roles:  append([]string(nil), source.Roles...),
+		Type:      source.Type,
+		Entity:    entity,
+		Roles:     append([]string(nil), source.Roles...),
+		Providers: providers,
 		Endpoints: AuthEndpoints{
 			HasLogin:    login,
 			HasRegister: register,

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-10T03:37:03Z",
+  "generated_at": "2026-12-10T13:31:13Z",
   "source": "https://api.nuget.org/v3-flatcontainer/{id}/index.json",
   "packages": {
     "Asp.Versioning.Mvc": [
@@ -9,6 +9,10 @@
     "Asp.Versioning.Mvc.ApiExplorer": [
       "8.1.1",
       "10.2.1"
+    ],
+    "AspNet.Security.OAuth.GitHub": [
+      "9.4.1",
+      "10.1.0"
     ],
     "AspNetCore.HealthChecks.NpgSql": [
       "9.0.0"
@@ -24,6 +28,10 @@
     ],
     "Hangfire.PostgreSql": [
       "1.21.1"
+    ],
+    "Microsoft.AspNetCore.Authentication.Google": [
+      "9.0.23",
+      "10.0.16"
     ],
     "Microsoft.AspNetCore.Authentication.JwtBearer": [
       "9.0.23",

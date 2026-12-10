@@ -96,6 +96,9 @@ const (
 	whenMockData    = "hasMockData"
 	whenAddon       = "hasAddon"
 	whenNotAddon    = "notHasAddon"
+	whenJobs        = "hasJobs"
+	whenEmail       = "hasEmailProvider"
+	whenDeploy      = "hasDeployTarget"
 )
 
 // whenSpec is one entry of the closed `when:` vocabulary. Validation and
@@ -140,6 +143,21 @@ var whenSpecs = map[string]whenSpec{
 			return len(c.Project.Addons) == 0
 		}
 		return !c.Project.HasAddon(strings.TrimSpace(name))
+	}},
+	whenJobs: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && c.Project.HasJobs()
+	}},
+	whenEmail: {colon: true, eval: func(c RenderContext, name string) bool {
+		if c.Project == nil || c.Project.Email == nil {
+			return false
+		}
+		return c.Project.Email.Provider == strings.TrimSpace(name)
+	}},
+	whenDeploy: {colon: true, eval: func(c RenderContext, name string) bool {
+		if c.Project == nil || c.Project.Deploy == nil {
+			return false
+		}
+		return c.Project.Deploy.Target == strings.TrimSpace(name)
 	}},
 }
 

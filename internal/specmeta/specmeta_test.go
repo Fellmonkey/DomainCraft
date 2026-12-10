@@ -835,6 +835,47 @@ func TestIsIdentifierRune(t *testing.T) {
 	}
 }
 
+func TestSaaSVocabulary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		got    bool
+		want   bool
+		input  string
+		helper string
+	}{
+		{"google provider", IsAuthProvider("google"), true, "google", "IsAuthProvider"},
+		{"github provider", IsAuthProvider("github"), true, "github", "IsAuthProvider"},
+		{"unknown provider", IsAuthProvider("gitlab"), false, "gitlab", "IsAuthProvider"},
+		{"empty provider", IsAuthProvider(""), false, "", "IsAuthProvider"},
+		{"smtp email", IsEmailProvider("smtp"), true, "smtp", "IsEmailProvider"},
+		{"log email", IsEmailProvider("log"), true, "log", "IsEmailProvider"},
+		{"unknown email", IsEmailProvider("sendgrid"), false, "sendgrid", "IsEmailProvider"},
+		{"fly target", IsDeployTarget("fly"), true, "fly", "IsDeployTarget"},
+		{"docker target", IsDeployTarget("docker"), true, "docker", "IsDeployTarget"},
+		{"unknown target", IsDeployTarget("heroku"), false, "heroku", "IsDeployTarget"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.got != tc.want {
+				t.Errorf("%s(%q) = %v, want %v", tc.helper, tc.input, tc.got, tc.want)
+			}
+		})
+	}
+	if got := AuthProviderScheme("github"); got != "GitHub" {
+		t.Errorf("AuthProviderScheme(github) = %q, want GitHub", got)
+	}
+	if got := AuthProviderScheme("gitlab"); got != "" {
+		t.Errorf("AuthProviderScheme(gitlab) = %q, want empty", got)
+	}
+	out := JSON()
+	for _, key := range []string{"authProviders", "emailProviders", "deployTargets"} {
+		if _, ok := out[key].([]string); !ok {
+			t.Errorf("JSON() missing %q list", key)
+		}
+	}
+}
+
 func TestJSONReturnsDefensiveCopies(t *testing.T) {
 	t.Parallel()
 	before := len(PrimitiveFieldTypes)

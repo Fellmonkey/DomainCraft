@@ -1,0 +1,118 @@
+# SaaS base: OAuth providers, declarative jobs/email, deploy presets
+
+Status: implemented on `feat/saas-base` (companion plan: `wasp-parity-plan.md`
+in the workspace docs, P1 items 7–8).
+
+Goal: a generated project can *start* as a SaaS product — social sign-in,
+scheduled work, outbound mail and a deployable preset — without hand-wiring
+each one per project.
+
+## Spec (`domain.yaml`)
+
+```yaml
+auth:
+  type: jwt
+  providers: [google, github]          # external OAuth alongside password login
+project:
+  jobs:                                # recurring jobs, five-field cron
+    - name: dailyDigest
+      schedule: "0 3 * * *"
+  email:
+    provider: smtp                     # log | smtp
+    from: "no-reply@example.com"
+  deploy:
+    target: fly                        # docker (default) | fly | railway | render
+```
+
+Credentials never live in `domain.yaml`: OAuth client id/secret and SMTP
+password come from bridge configuration (`Authentication:Google:*`,
+`Email:Smtp:*`) set via environment variables or user-secrets.
+
+## Core changes
+
+- `specmeta`: vocabularies `AuthProviders` (google/github with scheme names),
+  `EmailProviders` (log/smtp), `DeployTargets` (docker/fly/railway/render),
+  and one cron grammar (`IsCronExpression`: numbers, `*`, ranges, steps,
+  lists; named fields like `@daily` rejected so every bridge scheduler
+  accepts the same schedules).
+- `parser`: strict keys for `project.jobs[]` / `project.email` (unknown keys
+  are errors, like everywhere else), `auth.providers`, `deploy.target`
+  (parser default `docker`, consistent with `deploy.domain`/`port`).
+- `ir`: `AuthConfig.Providers []OAuthProvider{Name, Scheme}` in declaration
+  order, `Project.Jobs`, `Project.Email`, `DeployConfig.Target`.
+- `validator`: unknown/duplicate OAuth providers, providers without
+  `type: jwt`, non-identifier or duplicate job names, malformed cron,
+  unknown email provider / deploy target — all errors, checked before IR.
+- `renderer`: three new `when:` conditions — `hasJobs`,
+  `hasEmailProvider:<name>`, `hasDeployTarget:<name>`.
+- JSON Schema regenerated (`make regenerate-spec` core part); vocabulary
+  also exported through `specmeta.JSON()` for the Studio.
+
+## Bridges
+
+C# (`csharp-rest` chain):
+
+- OAuth: `.AddGoogle()` / `.AddGitHub()` (`user:email` scope) + cookie,
+  `GET /api/user/oauth/<provider>` challenge and `-callback` actions issuing
+  the same JWT as password login. New accounts are find-or-created through
+  `RegisterAsync` (default role, unusable random password), so the
+  `OnBeforeRegister` hook still applies. Empty credentials fall back to a
+  `not-configured` placeholder: scheme materialization must not fail every
+  request (TCK-caught, see regressions.tsv); the provider rejects the
+  placeholder at sign-in.
+- Jobs: declared jobs register with Hangfire (`RecurringJob.AddOrUpdate`
+  with the cron string) and enable the Hangfire server without the dapr
+  addon. Handlers are scaffolded once (`src/Application/Jobs/Jobs.cs`,
+  `overwrite: false`). The dashboard is Admin-gated (first declared role)
+  instead of local-only, which is unreachable from containers.
+  Schema init checks the public schema and runs the create script when it
+  is empty — Hangfire objects installed during pipeline setup otherwise
+  make `EnsureCreated` skip domain tables (TCK-caught).
+- Email: `provider: smtp` selects a generated `SmtpEmailService`
+  (`System.Net.Mail`, settings from `Email:Smtp:*`); `log` keeps the
+  existing logging implementation.
+- Deploy presets: `fly.toml` / `railway.toml` / `render.yaml` emitted for
+  the declared target; `docker` stays compose + Dockerfile.
+
+TypeScript (`ts-core`): `AuthProviders` const + `AuthProvider` type from the
+same provider list, so clients know which sign-in routes exist.
+
+## CLI: `domaincraft deploy`
+
+Runs the preset a project was generated with: `docker compose up -d --build`,
+`flyctl deploy`, or `railway up` in `--output`; the target is auto-detected
+from the generated preset files (`--target` overrides). Render has no CLI
+deploy (Blueprint sync), so the command prints the dashboard instructions.
+The exact command line is printed before execution (same policy as bridge
+migration commands); `--dry-run` prints without running.
+
+## Tests
+
+- Unit: specmeta vocabulary + cron grammar, parser strict keys, validator
+  invalid/valid SaaS blocks, IR reachability, WASM golden for the
+  `deploy.target` default.
+- A/B generation gate (`TestGenerateSaaSBlocksAB`): baseline model emits no
+  SaaS surface anywhere; full model emits the wired surface for C# and TS;
+  output is byte-identical across runs.
+- Regression guards in `compliance-suite/regressions.tsv` for the two
+  TCK-caught template bugs (OAuth placeholder, schema init vs Hangfire).
+- TCK: `kitchen-sink.yaml` declares all blocks; `suite.js` group
+  `15-saas-base` asserts provider redirects, callback 401, Admin-gated
+  recurring-jobs dashboard listing the declared job. Runs early (before the
+  rate-limit budget is spent). Full suite verified locally (docker + k6,
+  143/143 checks) and `dotnet build` of the generated full-blocks project.
+
+## Known limitations / follow-ups
+
+- OAuth callback returns the JWT as JSON (like password login); redirecting
+  it into an SPA via fragment/query is bridge UX work, left out here.
+- Real-provider sign-in needs real client credentials; TCK certifies the
+  redirect + failure paths with the placeholder, not a live Google flow.
+- Email `log` provider ignores `from` (logging implementation has no
+  sender); SMTP delivery itself is compile-certified, not sent in TCK
+  (no SMTP stub in the suite compose).
+- Job handlers exist only for bridges with a scheduler (C#/Hangfire today);
+  other bridges accept the spec and emit nothing for jobs.
+- Studio types (`domaincraft-studio`) and site docs (`domaincraft-site`)
+  are separate repositories: schema/spec updates and a WASM rebuild
+  (`make build-wasm-gui`) are follow-ups, not part of this change.

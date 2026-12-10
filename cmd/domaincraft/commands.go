@@ -6,6 +6,7 @@
 //	generate — parse and validate the model, build IR, render code via a bridge
 //	validate — validate domain.yaml without generating
 //	mcp      — serve domain tools over MCP (stdio) for AI agents
+//	deploy   — deploy a generated project (docker compose / fly / railway)
 //	bridges  — list known bridges with cache and update status
 //	update   — update the core to the latest GitHub release
 //
@@ -227,6 +228,7 @@ func newRootCommand() *cobra.Command {
 		newImportCmd(opts),
 		newGenerateCmd(opts),
 		newMCPCmd(opts),
+		newDeployCmd(opts),
 		newBridgesCmd(opts),
 		newUpdateCmd(),
 	} {

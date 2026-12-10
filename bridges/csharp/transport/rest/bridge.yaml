@@ -8,6 +8,8 @@ registry_url: "https://api.nuget.org/v3-flatcontainer/{id}/index.json"
 registry_packages:
   jwt_bearer: Microsoft.AspNetCore.Authentication.JwtBearer
   identity_model: Microsoft.IdentityModel.Tokens
+  oauth_google: Microsoft.AspNetCore.Authentication.Google
+  oauth_github: AspNet.Security.OAuth.GitHub
   swashbuckle: Swashbuckle.AspNetCore
   swashbuckle_annotations: Swashbuckle.AspNetCore.Annotations
   healthchecks_npgsql: AspNetCore.HealthChecks.NpgSql
@@ -95,6 +97,18 @@ templates:
   - for: project
     source: templates/k8s/ingress.yaml.tmpl
     target: "deploy/k8s/ingress.yaml"
+  - for: project
+    source: templates/deploy/fly.toml.tmpl
+    target: "fly.toml"
+    when: hasDeployTarget:fly
+  - for: project
+    source: templates/deploy/railway.toml.tmpl
+    target: "railway.toml"
+    when: hasDeployTarget:railway
+  - for: project
+    source: templates/deploy/render.yaml.tmpl
+    target: "render.yaml"
+    when: hasDeployTarget:render
   - for: project
     source: templates/webapi.csproj.tmpl
     target: "src/WebApi/WebApi.csproj"

@@ -221,6 +221,12 @@ export function runCertification() {
   // 2. Auth & JWT Security
   group('02-auth-and-jwt-security', testAuthAndJwtSecurity);
 
+  // 15. SaaS base (OAuth providers, declarative jobs, email provider).
+  // Runs right after auth, BEFORE the fixed-window rate-limit budget
+  // (400 req/60s) is spent: the OAuth start endpoints must redirect, and a
+  // 429 here would mask the redirect contract.
+  group('15-saas-base', testSaasBase);
+
   // 3. CRUD & Validation
   group('03-crud-and-validation', testCrudAndValidation);
 
@@ -1826,6 +1832,56 @@ function testDataContract() {
       });
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// 15. SaaS base: OAuth providers, declarative jobs, email provider
+// ---------------------------------------------------------------------------
+function testSaasBase() {
+  // OAuth start endpoints are anonymous and redirect the browser to the
+  // provider's authorization page (with whatever client credentials the
+  // deployment configured; empty in the suite environment).
+  let res = http.get(`${API_URL}/api/user/oauth/google`, { redirects: 0 });
+  check(res, {
+    'oauth/google start redirects to Google': (r) =>
+      r.status === 302 && (r.headers['Location'] || '').includes('accounts.google.com'),
+  });
+
+  res = http.get(`${API_URL}/api/user/oauth/github`, { redirects: 0 });
+  check(res, {
+    'oauth/github start redirects to GitHub': (r) =>
+      r.status === 302 && (r.headers['Location'] || '').includes('github.com/login/oauth/authorize'),
+  });
+
+  // The callback without a provider ticket is an authentication failure,
+  // not a crash and not a token.
+  res = http.get(`${API_URL}/api/user/oauth/google-callback`);
+  check(res, {
+    'oauth callback without ticket returns 401': (r) => r.status === 401,
+  });
+
+  // Declarative jobs from project.jobs are registered with the scheduler:
+  // the Hangfire recurring-jobs dashboard (Admin-only) lists the job id,
+  // and anonymous callers are refused.
+  res = http.get(`${API_URL}/hangfire/recurring`);
+  check(res, {
+    'hangfire dashboard anonymous returns 401': (r) => r.status === 401,
+  });
+
+  res = http.get(`${API_URL}/hangfire/recurring`, bareAuth(adminToken));
+  check(res, {
+    'hangfire recurring dashboard returns 200 for admin': (r) => r.status === 200,
+    'hangfire lists declared dailyDigest job': (r) => (r.body || '').includes('dailyDigest'),
+  });
+
+  // The smtp email provider is declared but unreachable in the suite
+  // environment (no SMTP server): startup and health must not depend on it.
+  // Delivery itself is certified at compile time (generated SmtpEmailService
+  // in the A/B generation tests), not over HTTP.
+  res = http.get(`${API_URL}/health/ready`);
+  check(res, {
+    'app healthy with smtp provider declared but unreachable': (r) => r.status === 200,
+  });
 }
 
 // Fallback — k6 requires at least this export.

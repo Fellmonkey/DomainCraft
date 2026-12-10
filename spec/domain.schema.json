@@ -10,6 +10,17 @@
           "description": "Entity with email+password fields (auto-detected if omitted)",
           "type": "string"
         },
+        "providers": {
+          "description": "External OAuth providers offered alongside jwt login (requires type: jwt)",
+          "items": {
+            "enum": [
+              "google",
+              "github"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
         "roles": {
           "items": {
             "type": "string"
@@ -113,9 +124,38 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "target": {
+          "description": "Deploy preset a bridge emits (default: docker = docker-compose + Dockerfile)",
+          "enum": [
+            "docker",
+            "fly",
+            "railway",
+            "render"
+          ],
+          "type": "string"
         }
       },
       "title": "DeployConfig",
+      "type": "object"
+    },
+    "EmailConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "Default sender address",
+          "type": "string"
+        },
+        "provider": {
+          "description": "Outbound mail provider: log (default, in-memory) or smtp",
+          "enum": [
+            "log",
+            "smtp"
+          ],
+          "type": "string"
+        }
+      },
+      "title": "EmailConfig",
       "type": "object"
     },
     "EntityDefinition": {
@@ -284,6 +324,25 @@
       "title": "InfrastructureConfig",
       "type": "object"
     },
+    "JobDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Handler name (identifier); bridges derive the handler type name from it",
+          "type": "string"
+        },
+        "schedule": {
+          "description": "Five-field cron expression: minute hour day-of-month month day-of-week",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "schedule"
+      ],
+      "title": "JobDefinition",
+      "type": "object"
+    },
     "MultiTenancy": {
       "additionalProperties": false,
       "properties": {
@@ -337,8 +396,18 @@
         "description": {
           "type": "string"
         },
+        "email": {
+          "$ref": "#/$defs/EmailConfig"
+        },
         "infrastructure": {
           "$ref": "#/$defs/InfrastructureConfig"
+        },
+        "jobs": {
+          "description": "Recurring background jobs: each declares a handler name and a five-field cron schedule.",
+          "items": {
+            "$ref": "#/$defs/JobDefinition"
+          },
+          "type": "array"
         },
         "multi_tenancy": {
           "$ref": "#/$defs/MultiTenancy"

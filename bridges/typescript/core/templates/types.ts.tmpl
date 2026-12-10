@@ -67,6 +67,13 @@ export interface AuthResponse {
   token: string;
 }
 {{ end }}
+{{ if .Project.Auth.Providers }}
+// External OAuth providers declared in auth.providers — sign-in starts at the
+// backend challenge route (api/{{ .Project.Auth.Entity | lower }}/oauth/<name>).
+export const AuthProviders = [{{ range $i, $p := .Project.Auth.Providers }}{{ if $i }}, {{ end }}"{{ $p.Name }}"{{ end }}] as const;
+
+export type AuthProvider = (typeof AuthProviders)[number];
+{{ end }}
 {{ if or .Project.Auth.Endpoints.HasRegister .Project.Auth.Endpoints.HasSetup }}
 // Shared by `register` and the one-shot bootstrap `setup`.
 export interface RegisterRequest {

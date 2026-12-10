@@ -8,6 +8,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
+{{- if and .Project.Auth .Project.Auth.Providers }}
+using Microsoft.AspNetCore.Authentication;
+{{- end }}
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Asp.Versioning;
@@ -134,6 +137,36 @@ public class {{ $authType }}Controller : ControllerBase
 {{- end }}
 {{- end }}
 
+{{- if and .Project.Auth .Project.Auth.Providers }}
+{{- range .Project.Auth.Providers }}
+
+    /// <summary>
+    /// Redirects the browser to the {{ .Scheme }} sign-in page; the provider
+    /// returns to the callback below, which issues the same JWT as password
+    /// login. Client credentials come from Authentication:{{ .Scheme }} config.
+    /// </summary>
+    [HttpGet("oauth/{{ .Name }}")]
+    [AllowAnonymous]
+    public IActionResult OAuth{{ .Scheme }}()
+        => Challenge(new AuthenticationProperties { RedirectUri = "/api/{{ $authType | lower }}/oauth/{{ .Name }}-callback" }, "{{ .Scheme }}");
+
+    [HttpGet("oauth/{{ .Name }}-callback")]
+    [AllowAnonymous]
+    public async Task<IActionResult> OAuth{{ .Scheme }}Callback()
+    {
+        var result = await HttpContext.AuthenticateAsync("{{ .Scheme }}");
+        if (!result.Succeeded)
+            return Unauthorized(new { message = "External authentication failed" });
+
+        var email = result.Principal?.FindFirstValue(ClaimTypes.Email);
+        if (string.IsNullOrEmpty(email))
+            return BadRequest(new { message = "External account has no email address" });
+
+        var entity = await _authService.LoginOrRegisterExternalAsync(email);
+        return Ok(new { token = GenerateJwtToken(entity) });
+    }
+{{- end }}
+{{- end }}
     private string GenerateJwtToken({{ $proj }}.Domain.Entities.{{ $authType }} entity)
     {
         var secret = _configuration["Jwt:Secret"] ?? throw new InvalidOperationException("JWT secret not configured");

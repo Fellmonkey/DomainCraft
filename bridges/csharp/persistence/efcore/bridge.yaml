@@ -60,6 +60,10 @@ templates:
     target: "src/Infrastructure/Email/DaprEmailService.g.cs"
     when: hasAddon:dapr
   - for: project
+    source: templates/SmtpEmailService.cs.tmpl
+    target: "src/Infrastructure/Email/SmtpEmailService.g.cs"
+    when: hasEmailProvider:smtp
+  - for: project
     source: templates/LocalFileStorageService.cs.tmpl
     target: "src/Infrastructure/Storage/LocalFileStorageService.g.cs"
     when: notHasAddon:dapr
