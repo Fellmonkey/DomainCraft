@@ -16,7 +16,7 @@ namespace {{ $proj }}.Application.Services;
 // Implement the hooks in src/Application/Services/{{ .Entity.Name }}Service.cs
 // (overwrite: false) to customize behavior without losing your changes.
 #nullable enable
-public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
+public abstract partial class {{ .Entity.Name }}ServiceBase : I{{ .Entity.Name }}Service
 {
     private readonly I{{ .Entity.Name }}Repository _repository;
     private readonly IServiceProvider _services;
@@ -28,7 +28,7 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
 
 {{- end }}
 {{- if and .HasEventSourced .HasCacheable }}
-    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services, IEventPublisher eventPublisher, ICacheService cache)
+    protected {{ .Entity.Name }}ServiceBase(I{{ .Entity.Name }}Repository repository, IServiceProvider services, IEventPublisher eventPublisher, ICacheService cache)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -36,21 +36,21 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
     }
 {{- else if .HasEventSourced }}
-    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services, IEventPublisher eventPublisher)
+    protected {{ .Entity.Name }}ServiceBase(I{{ .Entity.Name }}Repository repository, IServiceProvider services, IEventPublisher eventPublisher)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _eventPublisher = eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
     }
 {{- else if .HasCacheable }}
-    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services, ICacheService cache)
+    protected {{ .Entity.Name }}ServiceBase(I{{ .Entity.Name }}Repository repository, IServiceProvider services, ICacheService cache)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
     }
 {{- else }}
-    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services)
+    protected {{ .Entity.Name }}ServiceBase(I{{ .Entity.Name }}Repository repository, IServiceProvider services)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _services = services ?? throw new ArgumentNullException(nameof(services));

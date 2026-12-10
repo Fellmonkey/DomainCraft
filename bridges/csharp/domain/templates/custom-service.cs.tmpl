@@ -1,5 +1,12 @@
 {{- $proj := .Project.Name | pascalcase }}
 using {{ $proj }}.Application.Services;
+{{- if .HasCacheable }}
+using {{ $proj }}.Application.Caching;
+{{- end }}
+{{- if .HasEventSourced }}
+using {{ $proj }}.Application.Events;
+{{- end }}
+using {{ $proj }}.Application.Repositories;
 using {{ $proj }}.Domain.Entities;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -11,7 +18,7 @@ namespace {{ $proj }}.Application.Services;
 /// so you can safely add custom business logic here.
 /// </summary>
 /// <remarks>
-/// All hooks are overridable members on the generated partial
+/// All hooks are overridable members on the generated base class
 /// (src/Application/Generated/{{ .Entity.Name }}Service.g.cs). Override them here
 /// to add business logic without touching generated code.
 ///
@@ -25,8 +32,25 @@ namespace {{ $proj }}.Application.Services;
 ///
 /// Resolve any registered service inside a hook with Services.GetRequiredService<T>().
 /// </remarks>
-public partial class {{ .Entity.Name }}Service
+public partial class {{ .Entity.Name }}Service : {{ .Entity.Name }}ServiceBase
 {
+    // Forwarding constructor: the generated base owns all dependencies and
+    // hook plumbing; this class only adds overrides. Keep the signature in
+    // sync with the base if you add your own dependencies.
+{{- if and .HasEventSourced .HasCacheable }}
+    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services, IEventPublisher eventPublisher, ICacheService cache)
+        : base(repository, services, eventPublisher, cache) { }
+{{- else if .HasEventSourced }}
+    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services, IEventPublisher eventPublisher)
+        : base(repository, services, eventPublisher) { }
+{{- else if .HasCacheable }}
+    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services, ICacheService cache)
+        : base(repository, services, cache) { }
+{{- else }}
+    public {{ .Entity.Name }}Service(I{{ .Entity.Name }}Repository repository, IServiceProvider services)
+        : base(repository, services) { }
+{{- end }}
+
     // Runs before a new {{ .Entity.Name }} is saved. Return Fail("reason") to abort.
     // protected override async Task<HookResult> OnBeforeCreateAsync({{ .Entity.Name }} entity, CancellationToken ct)
     // {

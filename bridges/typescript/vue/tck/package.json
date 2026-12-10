@@ -1,0 +1,21 @@
+{
+  "name": "vue-rest-tck",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runtime TCK for vue-rest generated composables: hand-written oracle against kitchen-sink.yaml covering token lifecycle and optimistic rollback. The generated project lands in ./generated (tck.sh) before certify runs.",
+  "scripts": {
+    "test": "vitest run",
+    "certify": "vitest run"
+  },
+  "devDependencies": {
+    "@tanstack/vue-query": "^5.62.0",
+    "@types/node": "^22.0.0",
+    "@vue/test-utils": "^2.4.6",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0",
+    "vue": "^3.5.0",
+    "zod": "^3.24.0"
+  }
+}

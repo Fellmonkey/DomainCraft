@@ -42,6 +42,14 @@
       "script": "typecheck"
     },
     {
+      "id": "vue-rest-runtime",
+      "kind": "hermetic",
+      "enabled": true,
+      "bridge": "bridges/typescript/vue",
+      "tck_dir": "bridges/typescript/vue/tck",
+      "script": "certify"
+    },
+    {
       "id": "csharp-rest",
       "kind": "k6",
       "enabled": true,

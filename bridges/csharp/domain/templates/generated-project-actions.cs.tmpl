@@ -13,13 +13,13 @@ namespace {{ $proj }}.Application.Services;
 // Implement the hooks in src/Application/Services/ProjectActionService.cs
 // (overwrite: false) to customize behavior without losing your changes.
 #nullable enable
-public partial class ProjectActionService
+public abstract partial class ProjectActionServiceBase
 {
 {{- range .Project.Actions }}
 
-    /// <summary>Webhook action `{{ .Name }}` (domain.yaml actions.{{ .Name }}): hands the raw body to the developer hook.</summary>
-    public async Task<HookResult> {{ .Name | pascalcase }}Async(string rawBody, CancellationToken cancellationToken = default)
-        => await On{{ .Name | pascalcase }}Async(rawBody, cancellationToken);
+    /// <summary>Webhook action `{{ .Name }}` (domain.yaml actions.{{ .Name }}): hands the raw body and headers to the developer hook.</summary>
+    public async Task<HookResult> {{ .Name | pascalcase }}Async(string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken cancellationToken = default)
+        => await On{{ .Name | pascalcase }}Async(rawBody, headers, cancellationToken);
 
     /// <summary>
     /// Developer hook for the `{{ .Name }}` webhook. Verify the provider
@@ -27,7 +27,7 @@ public partial class ProjectActionService
     /// idempotent (persist the provider event id). The default implementation
     /// rejects with Fail("not implemented") until overridden.
     /// </summary>
-    protected virtual Task<HookResult> On{{ .Name | pascalcase }}Async(string rawBody, CancellationToken ct)
+    protected virtual Task<HookResult> On{{ .Name | pascalcase }}Async(string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct)
         => Task.FromResult(HookResult.Fail("Webhook {{ .Name }} is not implemented yet — override On{{ .Name | pascalcase }}Async in ProjectActionService.cs."));
 {{- end }}
 }

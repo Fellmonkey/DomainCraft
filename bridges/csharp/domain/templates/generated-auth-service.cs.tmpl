@@ -42,13 +42,13 @@ namespace {{ $proj }}.Application.Services;
 // Implement the hooks in src/Application/Services/AuthService.cs
 // (overwrite: false) to customize behavior without losing your changes.
 #nullable enable
-public partial class AuthService : IAuthService
+public abstract partial class AuthServiceBase : IAuthService
 {
     private readonly I{{ $auth }}Repository _repository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IServiceProvider _services;
 
-    public AuthService(I{{ $auth }}Repository repository, IPasswordHasher passwordHasher, IServiceProvider services)
+    protected AuthServiceBase(I{{ $auth }}Repository repository, IPasswordHasher passwordHasher, IServiceProvider services)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _passwordHasher = passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));

@@ -35,7 +35,8 @@ public class ProjectActionsController : ControllerBase
     {
         using var reader = new StreamReader(Request.Body);
         var rawBody = await reader.ReadToEndAsync();
-        var result = await _projectActions.{{ .Name | pascalcase }}Async(rawBody);
+        var headers = Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+        var result = await _projectActions.{{ .Name | pascalcase }}Async(rawBody, headers);
         if (!result.IsSuccess)
         {
             return BadRequest(new { message = result.Error ?? "Webhook rejected" });
