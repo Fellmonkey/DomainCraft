@@ -100,7 +100,7 @@ cmd/wasm-validator/api_test.go::TestWasmApiContracts	#review	WASM export refacto
 cmd/wasm-validator/api_test.go::TestResultCacheAlternatingInputs	#review	interleaved cached goValidate/goParseDomain calls returned a stale schema
 internal/specmeta/specmeta_test.go::TestSplitRespectingQuotesFastPathMatchesSlow	#review	modifier splitter fast path changed quote or bracket handling
 internal/renderer/memory_test.go::TestRenderMemoryMatchesDisk	#review	in-memory renderer produced files different from the CLI renderer
-internal/renderer/memory_test.go::TestRenderMemoryRejectsEscapingTarget	#review	a template target could escape the generated project root in browser generation
+internal/renderer/memory_test.go::TestRenderMemoryRejectsEscapingTarget	#review	a template target could escape the generated project root in browser generation; the containment later relied on Abs/getcwd again, which always errors in browser WASM (Studio generate failed every target) — lexical containment keeps the rejection without a host cwd
 cmd/wasm-validator/api_test.go::TestGenerateYAML	#review	goGenerate had no native contract test for generated files
 cmd/wasm-validator/api_test.go::TestGenerateYAMLRejectsInvalidModel	#review	goGenerate rendered files for a schema rejected by goValidate
 internal/bridgecontract/version_test.go::TestParseContractVersion	#review	contract gate extraction changed absent, zero or negative contract_version handling

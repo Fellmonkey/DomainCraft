@@ -11,7 +11,6 @@ import (
 	"sync"
 	"text/template"
 
-	"github.com/DomainCraft/DomainCraft/internal/fsutil"
 	"github.com/DomainCraft/DomainCraft/internal/ir"
 	"github.com/DomainCraft/DomainCraft/pkg/logger"
 )
@@ -172,14 +171,15 @@ func (r *Renderer) RenderMemory(project *ir.Project, pkgs map[string]string) ([]
 					if err != nil {
 						return nil, fmt.Errorf("render target path: %w", err)
 					}
-					// The same lexical containment rule as the disk renderer;
-					// a browser has no symlinks, but `..` and volume names must
-					// never escape the generated project root.
-					_, rel, err := fsutil.LocalPathWithin(".", rendered)
-					if err != nil || rel == "." {
+					// Lexical containment only: a browser has no symlinks and
+					// no working getcwd (js/wasm syscall), so the disk
+					// renderer's Abs-based LocalPathWithin always errors in
+					// the browser. `..` and absolute targets must never
+					// escape the generated project root.
+					rel := path.Clean(filepath.ToSlash(rendered))
+					if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || path.IsAbs(rel) {
 						return nil, fmt.Errorf("template target path escapes output directory: %s", rendered)
 					}
-					rel = filepath.ToSlash(rel)
 					if spec.IsCustom() {
 						if customTargets[rel] {
 							continue
