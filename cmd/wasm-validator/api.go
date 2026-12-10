@@ -6,15 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	domaincraft "github.com/DomainCraft/DomainCraft"
+	"github.com/DomainCraft/DomainCraft/internal/embeddedbridge"
 	"github.com/DomainCraft/DomainCraft/internal/importer"
 	"github.com/DomainCraft/DomainCraft/internal/ir"
 	"github.com/DomainCraft/DomainCraft/internal/lexer"
@@ -23,7 +21,6 @@ import (
 	"github.com/DomainCraft/DomainCraft/internal/seed"
 	"github.com/DomainCraft/DomainCraft/internal/specmeta"
 	"github.com/DomainCraft/DomainCraft/internal/validator"
-	"go.yaml.in/yaml/v3"
 )
 
 type validationError struct {
@@ -354,82 +351,11 @@ func mergeAdminFiles(main, admin []renderer.MemoryFile, warnings []string) ([]re
 }
 
 // embeddedBridgeChain resolves an extends chain entirely inside the embedded
-// bridge tree. No clone, cache or network access exists in the browser.
+// bridge tree. No clone, cache or network access exists in the browser. The
+// resolver lives in internal/embeddedbridge so the MCP server shares it
+// without importing the network-backed registry package into this binary.
 func embeddedBridgeChain(ref string) ([]string, error) {
-	if strings.TrimSpace(ref) == "" {
-		return nil, fmt.Errorf("no bridge provided")
-	}
-	seen := make(map[string]bool)
-	chain := make([]string, 0, 4)
-	for ref != "" {
-		dir, err := findEmbeddedBridge(ref)
-		if err != nil {
-			return nil, err
-		}
-		if seen[dir] {
-			return nil, fmt.Errorf("cyclic bridge chain at %q", ref)
-		}
-		seen[dir] = true
-		manifest, err := fs.ReadFile(domaincraft.Bridges, path.Join(dir, "bridge.yaml"))
-		if err != nil {
-			return nil, fmt.Errorf("read bridge %s: %w", dir, err)
-		}
-		var meta struct {
-			Extends string `yaml:"extends"`
-		}
-		if err := yaml.Unmarshal(manifest, &meta); err != nil {
-			return nil, fmt.Errorf("parse bridge %s: %w", dir, err)
-		}
-		chain = append(chain, dir)
-		ref = meta.Extends
-	}
-	slices.Reverse(chain)
-	return chain, nil
-}
-
-// findEmbeddedBridge resolves a registry ID (the bridge.yaml name) or a path
-// inside the embedded tree. Matching by name avoids importing the registry
-// package, which pulls the network-backed clone/update code into the WASM
-// binary.
-func findEmbeddedBridge(ref string) (string, error) {
-	clean := path.Clean(filepath.ToSlash(ref))
-	candidates := []string{path.Join("bridges", clean)}
-	if strings.HasPrefix(clean, "bridges/") {
-		candidates = append(candidates, clean)
-	}
-	for _, dir := range candidates {
-		if path.IsAbs(dir) || dir == ".." || strings.HasPrefix(dir, "../") {
-			continue
-		}
-		if _, err := fs.Stat(domaincraft.Bridges, path.Join(dir, "bridge.yaml")); err == nil {
-			return dir, nil
-		}
-	}
-	var found string
-	err := fs.WalkDir(domaincraft.Bridges, "bridges", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Name() != "bridge.yaml" {
-			return nil
-		}
-		data, err := fs.ReadFile(domaincraft.Bridges, p)
-		if err != nil {
-			return nil
-		}
-		var meta struct {
-			Name string `yaml:"name"`
-		}
-		if err := yaml.Unmarshal(data, &meta); err == nil && meta.Name == ref {
-			found = path.Dir(p)
-			return fs.SkipAll
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	if found == "" {
-		return "", fmt.Errorf("unknown bridge %q", ref)
-	}
-	return found, nil
+	return embeddedbridge.Chain(domaincraft.Bridges, ref)
 }
 
 // importResult is the JSON returned by window.goImportPrisma. Warnings is
