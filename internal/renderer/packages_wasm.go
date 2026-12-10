@@ -4,9 +4,11 @@ package renderer
 
 import "github.com/DomainCraft/DomainCraft/internal/ir"
 
-// resolvePackages is a no-op in the browser: NuGet resolution needs HTTP and a
-// filesystem cache. The caller passes package versions to RenderMemory, and
-// templates without version references render unchanged.
-func (r *Renderer) resolvePackages(_ *ir.Project) map[string]string {
-	return nil
+// resolvePackages in the browser cannot hit NuGet over the network, so the
+// disk-path resolver delegates to the pinned fallback versions embedded in
+// packages_fallback.json. Studio generation primarily goes through
+// RenderMemory with caller/fallback packages (cmd/wasm-validator); this
+// keeps the stub honest if disk Render is ever invoked under wasm.
+func (r *Renderer) resolvePackages(project *ir.Project) map[string]string {
+	return r.FallbackPackages(project)
 }

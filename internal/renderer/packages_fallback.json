@@ -1,0 +1,119 @@
+{
+  "generated_at": "2026-12-10T03:37:03Z",
+  "source": "https://api.nuget.org/v3-flatcontainer/{id}/index.json",
+  "packages": {
+    "Asp.Versioning.Mvc": [
+      "8.1.1",
+      "10.2.1"
+    ],
+    "Asp.Versioning.Mvc.ApiExplorer": [
+      "8.1.1",
+      "10.2.1"
+    ],
+    "AspNetCore.HealthChecks.NpgSql": [
+      "9.0.0"
+    ],
+    "BCrypt.Net-Next": [
+      "4.2.1"
+    ],
+    "Dapr.AspNetCore": [
+      "1.19.1"
+    ],
+    "Hangfire": [
+      "1.8.25"
+    ],
+    "Hangfire.PostgreSql": [
+      "1.21.1"
+    ],
+    "Microsoft.AspNetCore.Authentication.JwtBearer": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.AspNetCore.Mvc.Testing": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.EntityFrameworkCore": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.EntityFrameworkCore.Design": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.EntityFrameworkCore.InMemory": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.EntityFrameworkCore.Relational": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.Extensions.DependencyInjection.Abstractions": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.Extensions.Logging.Abstractions": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Microsoft.IdentityModel.Tokens": [
+      "8.25.0"
+    ],
+    "Microsoft.NET.Test.Sdk": [
+      "18.13.0"
+    ],
+    "Npgsql": [
+      "9.0.5",
+      "10.0.4"
+    ],
+    "Npgsql.EntityFrameworkCore.PostgreSQL": [
+      "9.0.4",
+      "10.0.4"
+    ],
+    "OpenTelemetry.Exporter.Jaeger": [
+      "1.5.1"
+    ],
+    "OpenTelemetry.Extensions.Hosting": [
+      "1.21.0"
+    ],
+    "OpenTelemetry.Instrumentation.AspNetCore": [
+      "1.21.0"
+    ],
+    "Serilog.AspNetCore": [
+      "9.0.0",
+      "10.0.0"
+    ],
+    "Serilog.Settings.Configuration": [
+      "9.0.0",
+      "10.0.1"
+    ],
+    "Serilog.Sinks.Console": [
+      "6.1.2"
+    ],
+    "Serilog.Sinks.Seq": [
+      "9.2.0"
+    ],
+    "Swashbuckle.AspNetCore": [
+      "9.0.6",
+      "10.3.1"
+    ],
+    "Swashbuckle.AspNetCore.Annotations": [
+      "9.0.6",
+      "10.3.1"
+    ],
+    "System.Text.Json": [
+      "9.0.23",
+      "10.0.16"
+    ],
+    "Testcontainers.PostgreSql": [
+      "4.17.0"
+    ],
+    "xunit": [
+      "2.9.3"
+    ],
+    "xunit.runner.visualstudio": [
+      "4.0.2"
+    ]
+  }
+}

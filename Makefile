@@ -115,6 +115,10 @@ cli-generate:
 cli-bridges:
 	@go run ./cmd/domaincraft bridges
 
+regenerate-packages-fallback:
+	@echo "Running: go run ./cmd/packages-fallback-gen"
+	@go run ./cmd/packages-fallback-gen
+
 regenerate-spec:
 	@echo "Running: go run ./cmd/schema-gen -o $(SPEC_OUTPUT)"
 	@go run ./cmd/schema-gen -o $(SPEC_OUTPUT)
