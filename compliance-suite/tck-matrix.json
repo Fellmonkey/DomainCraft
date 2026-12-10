@@ -34,6 +34,14 @@
       "script": "certify"
     },
     {
+      "id": "vue-rest",
+      "kind": "glue",
+      "enabled": true,
+      "bridge": "bridges/typescript/vue",
+      "output": "bridges/typescript/vue/tck/generated",
+      "script": "typecheck"
+    },
+    {
       "id": "csharp-rest",
       "kind": "k6",
       "enabled": true,
