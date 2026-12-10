@@ -31,12 +31,12 @@ public class {{ $job.Name | pascalcase }}Job
     }
 {{- if $job.OnEvent }}
 
-    public async Task ExecuteAsync(string payloadJson, CancellationToken cancellationToken = default)
+    public async Task ExecuteAsync({{ $job.OnEvent }}Event evt, CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation("Event job {{ $job.Name }} handling {{ $job.OnEvent }}: {Payload}", payloadJson);
-        // TODO: implement the work. payloadJson is the outbox payload (the
-        // aggregate id + FK fields as JSON). Resolve other services via
-        // constructor injection when you need repositories or IEmailService.
+        _logger.LogInformation("Event job {{ $job.Name }} handling {{ $job.OnEvent }} for aggregate {Id}", evt.Id);
+        // TODO: implement the work. evt is the typed outbox payload (aggregate
+        // id + FK fields). Resolve other services via constructor injection
+        // when you need repositories or IEmailService.
         await Task.CompletedTask;
     }
 {{- else }}

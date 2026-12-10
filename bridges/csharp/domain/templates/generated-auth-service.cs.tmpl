@@ -436,18 +436,18 @@ public abstract partial class AuthServiceBase : IAuthService
 
     private async Task WriteAuthOutboxAsync(string eventType, {{ $auth }} entity, CancellationToken cancellationToken)
     {
-        var payload = new Dictionary<string, object?>
+        object evt = new {{ $auth }}CreatedEvent
         {
-            ["id"] = entity.{{ $authPk }},
+            Id = entity.{{ $authPk }},
 {{- range $authEntity.Fields }}
 {{- if and .IsRelation (not .IsMany) }}
-            ["{{ .Name | camelcase }}"] = entity.{{ fkName .Name | pascalcase }},
+            {{ fkName .Name | pascalcase }} = entity.{{ fkName .Name | pascalcase }},
 {{- end }}
 {{- end }}
         };
         await Services.GetRequiredService<IOutboxWriter>().AddAsync(
             eventType, "{{ $auth }}", entity.{{ $authPk }}.ToString(),
-            System.Text.Json.JsonSerializer.Serialize(payload), cancellationToken);
+            System.Text.Json.JsonSerializer.Serialize(evt), cancellationToken);
     }
 {{- end }}
 }

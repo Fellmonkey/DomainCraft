@@ -55,11 +55,11 @@ public static class ApplicationBuilderExtensions
 {
     public static WebApplication UseWebApiPipeline(this WebApplication app)
     {
-        // Outermost: dual-writes the canonical fieldErrors shape (spec/errors.md)
-        // onto validation responses before compression/CORS wrap the final bytes.
-        app.UseMiddleware<ValidationProblemDetailsMiddleware>();
-
         app.UseResponseCompression();
+
+        // Inside compression on purpose: the middleware rewrites the plain
+        // validation JSON, and compression then encodes the rewritten body.
+        app.UseMiddleware<ValidationProblemDetailsMiddleware>();
 
         // Security headers (Security/1.3).
         app.Use(async (context, next) =>

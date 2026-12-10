@@ -5,6 +5,7 @@
  * </auto-generated>
  */
 {{- $proj := .Project.Name | pascalcase }}
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -52,13 +53,24 @@ public sealed class OutboxRelayJob
         {
             try
             {
-                await _publisher.PublishAsync(message.EventType, message, cancellationToken);
+                object payload = message.EventType switch
+                {
+{{- range .Project.EventsList }}
+                    "{{ .Name }}" => (object?)JsonSerializer.Deserialize<{{ .Name }}Event>(message.PayloadJson) ?? message,
+{{- end }}
+                    _ => message,
+                };
+                await _publisher.PublishAsync(message.EventType, payload, cancellationToken);
 {{- range .Project.Jobs }}
 {{- if .OnEvent }}
                 if (message.EventType == "{{ .OnEvent }}")
                 {
-                    var job = _services.GetRequiredService<{{ .Name | pascalcase }}Job>();
-                    await job.ExecuteAsync(message.PayloadJson, cancellationToken);
+                    var evt = JsonSerializer.Deserialize<{{ .OnEvent }}Event>(message.PayloadJson);
+                    if (evt != null)
+                    {
+                        var job = _services.GetRequiredService<{{ .Name | pascalcase }}Job>();
+                        await job.ExecuteAsync(evt, cancellationToken);
+                    }
                 }
 {{- end }}
 {{- end }}

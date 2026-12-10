@@ -423,9 +423,26 @@ public abstract partial class {{ .Entity.Name }}ServiceBase : I{{ .Entity.Name }
 {{- end }}
 {{- end }}
         };
+        object evt = eventType switch
+        {
+{{- $seenEvts := dict }}
+{{- range $evName := list (printf "%sCreated" .Entity.Name) (printf "%sUpdated" .Entity.Name) (printf "%sDeleted" .Entity.Name) }}
+{{- if and $.HasEventSourced (not (index $seenEvts $evName)) }}
+{{- $seenEvts = set $seenEvts $evName true }}
+            "{{ $evName }}" => new {{ $evName }}Event { {{ if $.PrimaryKey }}Id = entity.{{ $.PrimaryKey.Name | pascalcase }}{{ end }}{{ range $.Entity.Fields }}{{ if and .IsRelation (not .IsMany) }}, {{ fkName .Name | pascalcase }} = entity.{{ fkName .Name | pascalcase }}{{ end }}{{ end }} },
+{{- end }}
+{{- end }}
+{{- range .Entity.Actions }}{{- range .Emits }}
+{{- if not (index $seenEvts .) }}
+{{- $seenEvts = set $seenEvts . true }}
+            "{{ . }}" => new {{ . }}Event { {{ if $.PrimaryKey }}Id = entity.{{ $.PrimaryKey.Name | pascalcase }}{{ end }}{{ range $.Entity.Fields }}{{ if and .IsRelation (not .IsMany) }}, {{ fkName .Name | pascalcase }} = entity.{{ fkName .Name | pascalcase }}{{ end }}{{ end }} },
+{{- end }}
+{{- end }}{{ end }}
+            _ => payload,
+        };
         await Services.GetRequiredService<IOutboxWriter>().AddAsync(
             eventType, "{{ .Entity.Name }}", entity.{{ if .PrimaryKey }}{{ .PrimaryKey.Name | pascalcase }}{{ else }}Id{{ end }}.ToString(),
-            System.Text.Json.JsonSerializer.Serialize(payload), cancellationToken);
+            System.Text.Json.JsonSerializer.Serialize(evt), cancellationToken);
     }
 {{- end }}
 }

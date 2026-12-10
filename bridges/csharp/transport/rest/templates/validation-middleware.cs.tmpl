@@ -55,16 +55,21 @@ public sealed class ValidationProblemDetailsMiddleware
             return;
         }
 
-        buffer.Position = 0;
-        var body = await new StreamReader(buffer).ReadToEndAsync();
-        if (!TryAddFieldErrors(body, out var rewritten))
+        // Work on raw bytes: downstream compression may have gzipped the
+        // body into this buffer, and decoding it as text would corrupt it.
+        // Unparseable (e.g. compressed) bodies pass through byte-for-byte.
+        var bodyBytes = buffer.ToArray();
+        if (!TryAddFieldErrors(bodyBytes, out var rewrittenBytes))
         {
-            await originalBody.WriteAsync(Encoding.UTF8.GetBytes(body));
+            await originalBody.WriteAsync(bodyBytes);
             return;
         }
 
+        // The rewritten body is plain JSON: drop any stale framing headers
+        // the downstream pipeline set for the original payload.
         context.Response.ContentLength = null;
-        await originalBody.WriteAsync(Encoding.UTF8.GetBytes(rewritten));
+        context.Response.Headers.Remove("Content-Encoding");
+        await originalBody.WriteAsync(rewrittenBytes);
     }
 
     // "Price" -> "price", "Address.City" -> "address.city": lowercases the
@@ -83,7 +88,7 @@ public sealed class ValidationProblemDetailsMiddleware
         return string.Join(".", segments);
     }
 
-    private static bool TryAddFieldErrors(string body, out string rewritten)
+    private static bool TryAddFieldErrors(byte[] body, out byte[] rewritten)
     {
         rewritten = body;
         try
@@ -121,7 +126,7 @@ public sealed class ValidationProblemDetailsMiddleware
             }
 
             root["fieldErrors"] = fieldErrors;
-            rewritten = root.ToJsonString();
+            rewritten = Encoding.UTF8.GetBytes(root.ToJsonString());
             return true;
         }
         catch (Exception)

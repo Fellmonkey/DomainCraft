@@ -98,6 +98,10 @@ templates:
     source: templates/IOutboxWriter.cs.tmpl
     target: "src/Application/Events/IOutboxWriter.g.cs"
     when: hasOutbox
+  - for: event
+    source: templates/event-record.cs.tmpl
+    target: "src/Application/Events/{{ .Event.Name }}Event.g.cs"
+    when: hasEvents
   - for: project
     source: templates/domain.csproj.tmpl
     target: "src/Domain/Domain.csproj"
