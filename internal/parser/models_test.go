@@ -81,6 +81,91 @@ entities:
 	}
 }
 
+func TestParseActionsAndScope(t *testing.T) {
+	t.Parallel()
+	raw, err := ParseRawSchema([]byte(`project:
+  name: TenantApp
+auth:
+  type: jwt
+  entity: User
+  roles: [Admin, Member]
+actions:
+  stripeWebhook:
+    webhook: true
+    path: webhooks/stripe
+entities:
+  User:
+    fields:
+      id: uuid [primary]
+      email: string [required, email]
+      password: string [required, hidden]
+  Workspace:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+  Membership:
+    fields:
+      id: uuid [primary]
+      workspaceId: relation(Workspace) [required]
+      userId: relation(User) [required]
+      status: string [required, default:Active]
+  Project:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+      workspaceId: relation(Workspace) [required]
+    actions:
+      archive:
+        roles: [Admin]
+        input:
+          reason: string [optional, max:255]
+          notify: boolean [optional]
+    scope:
+      via: Membership
+      tenant: workspaceId
+      key: workspaceId
+      user: userId
+      active_field: status
+      active_value: Active
+`))
+	if err != nil {
+		t.Fatalf("ParseRawSchema() error = %v", err)
+	}
+	schema, err := New(raw).Parse()
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(schema.ProjectActions) != 1 || schema.ProjectActions[0].Name != "stripeWebhook" || !schema.ProjectActions[0].Webhook || schema.ProjectActions[0].Path != "webhooks/stripe" {
+		t.Fatalf("ProjectActions = %+v, want one stripeWebhook", schema.ProjectActions)
+	}
+	project := schema.Entities["Project"]
+	if len(project.Actions) != 1 || project.Actions[0].Name != "archive" || project.Actions[0].Method != "POST" {
+		t.Fatalf("Project.Actions = %+v, want one archive/POST", project.Actions)
+	}
+	if len(project.Actions[0].Input) != 2 || project.Actions[0].Input[0].Name != "reason" || project.Actions[0].Input[1].Name != "notify" {
+		t.Fatalf("action input order lost: %+v", project.Actions[0].Input)
+	}
+	if project.Scope == nil || project.Scope.Via != "Membership" || project.Scope.ActiveValue != "Active" {
+		t.Fatalf("Project.Scope = %+v, want Membership scope", project.Scope)
+	}
+}
+
+func TestParseActionsRejectUnknownKeys(t *testing.T) {
+	t.Parallel()
+	base := "project:\n  name: X\nentities:\n  Item:\n    fields:\n      id: uuid [primary]\n"
+	for name, snippet := range map[string]string{
+		"action key": "    actions:\n      cancel:\n        transactional: true\n",
+		"scope key":  "    scope:\n      via: Membership\n      bogus: 1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := ParseRawSchema([]byte(base + snippet)); err == nil {
+				t.Fatalf("expected unknown-key error, got nil")
+			}
+		})
+	}
+}
+
 func TestParseSaaSBlocksRejectUnknownKeys(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

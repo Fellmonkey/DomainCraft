@@ -1,5 +1,40 @@
 {
   "$defs": {
+    "ActionDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Input DTO fields, same definition strings as entity fields. Relation inputs are not supported — declare a scalar FK id field instead.",
+          "type": "object"
+        },
+        "method": {
+          "description": "HTTP method (default: POST)",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "type": "string"
+        },
+        "output": {
+          "description": "Response body: omitted = the entity, \"void\" = no body",
+          "type": "string"
+        },
+        "roles": {
+          "description": "Roles that may invoke the action (default: the entity update plan)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "ActionDefinition",
+      "type": "object"
+    },
     "AuthConfig": {
       "additionalProperties": false,
       "properties": {
@@ -168,8 +203,15 @@
     },
     "EntityDefinition": {
       "additionalProperties": false,
-      "description": "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description).",
+      "description": "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed, actions, scope. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description).",
       "properties": {
+        "actions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ActionDefinition"
+          },
+          "description": "Custom actions on one entity instance (POST /api/\u003centities\u003e/{id}/actions/\u003cname\u003e by default). Each value: method, roles, input (field definitions like entity fields), output (void or omitted = the entity).",
+          "type": "object"
+        },
         "features": {
           "items": {
             "enum": [
@@ -203,6 +245,9 @@
         },
         "permissions": {
           "$ref": "#/$defs/EntityPermissions"
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeDefinition"
         },
         "seed": {
           "items": {
@@ -446,6 +491,21 @@
       "title": "Project",
       "type": "object"
     },
+    "ProjectActionDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Route under api/ (e.g. webhooks/stripe)",
+          "type": "string"
+        },
+        "webhook": {
+          "description": "Anonymous raw-body receiver (required in v1)",
+          "type": "boolean"
+        }
+      },
+      "title": "ProjectActionDefinition",
+      "type": "object"
+    },
     "RateLimitConfig": {
       "additionalProperties": false,
       "properties": {
@@ -475,6 +535,37 @@
       "title": "RateLimitConfig",
       "type": "object"
     },
+    "ScopeDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "active_field": {
+          "description": "Optional status-like field on the via entity that must match active_value",
+          "type": "string"
+        },
+        "active_value": {
+          "description": "Required value of active_field (declare together with active_field)",
+          "type": "string"
+        },
+        "key": {
+          "description": "FK field on the via entity pointing at the tenant entity",
+          "type": "string"
+        },
+        "tenant": {
+          "description": "FK field on this entity pointing at the tenant entity (e.g. workspaceId)",
+          "type": "string"
+        },
+        "user": {
+          "description": "FK field on the via entity pointing at the auth entity",
+          "type": "string"
+        },
+        "via": {
+          "description": "Linking entity between user and tenant (e.g. Membership)",
+          "type": "string"
+        }
+      },
+      "title": "ScopeDefinition",
+      "type": "object"
+    },
     "VersioningConfig": {
       "additionalProperties": false,
       "properties": {
@@ -495,6 +586,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "properties": {
+    "actions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectActionDefinition"
+      },
+      "description": "Project-level actions (v1: webhook receivers, anonymous POST under api/\u003cpath\u003e with the raw body as input).",
+      "type": "object"
+    },
     "api_style": {
       "enum": [
         "rest",

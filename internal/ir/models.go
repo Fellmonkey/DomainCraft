@@ -43,10 +43,48 @@ type Project struct {
 	// declaration order. Bridges register each schedule with their scheduler
 	// and scaffold the handler class the developer implements.
 	Jobs []Job
+	// Actions are the top-level project actions (webhook receivers) in
+	// sorted-name order.
+	Actions []Action
 	// Email is the outbound-mail declaration from project.email, or nil when
 	// the block is absent (bridges then keep their default mail behavior).
 	Email *EmailConfig
 }
+
+// Action is one declared custom operation in IR: an entity action scoped
+// to one instance (Entity != "") or a project-level webhook receiver
+// (Entity == "", Webhook true, raw request body as input). Bridges render
+// routing, DTOs and the hook call; the implementation lives in the
+// developer-owned partial the bridge scaffolds.
+type Action struct {
+	Name    string   // declared action name (identifier)
+	Entity  string   // owning entity name; "" for project-level actions
+	Method  string   // HTTP method, upper-case (entity actions; default POST)
+	Roles   []string // explicit roles that may invoke; empty = entity update plan
+	Input   []Field  // declared input DTO fields in declaration order
+	Output  string   // "" = the owning entity, "void" = no response body
+	Webhook bool     // project actions only: anonymous raw-body receiver
+	Path    string   // project actions only: route under api/
+}
+
+// ScopeConfig is a membership-mediated read scope: a row is visible to a
+// non-privileged caller when a row of the Via entity links the caller
+// (User field, optionally restricted by ActiveField == ActiveValue) to
+// the row's Tenant field value via the Key field.
+type ScopeConfig struct {
+	Via         string // linking entity (e.g. Membership)
+	Tenant      string // FK field on the scoped entity (e.g. workspaceId)
+	Key         string // FK field on Via pointing at the tenant entity
+	User        string // FK field on Via pointing at the auth entity
+	ActiveField string // optional status-like field on Via
+	ActiveValue string // required value of ActiveField when set
+}
+
+// HasScope reports whether the entity declares a read scope.
+func (e *Entity) HasScope() bool { return e.Scope != nil }
+
+// HasActions reports whether the entity declares custom actions.
+func (e *Entity) HasActions() bool { return len(e.Actions) > 0 }
 
 // Job is one recurring background job in IR.
 type Job struct {
@@ -225,6 +263,8 @@ type Entity struct {
 	Indexes      []Index
 	Seed         []map[string]any
 	Permissions  *Permissions
+	Actions      []Action     // custom entity actions in sorted-name order
+	Scope        *ScopeConfig // membership-mediated read scope, if declared
 }
 
 // Field represents a field in IR.

@@ -107,6 +107,19 @@ var DeployTargets = []string{DefaultDeployTarget, "fly", "railway", "render"}
 // for strict decoding and for the error message, so both stay in sync.
 var JobKeys = []string{"name", "schedule"}
 
+// ActionKeys lists the accepted keys of an entity custom action
+// (entities.<E>.actions.<name>). Project-level webhook actions use
+// ProjectActionKeys instead.
+var ActionKeys = []string{"method", "roles", "input", "output"}
+
+// ProjectActionKeys lists the accepted keys of a top-level project action
+// (webhook receivers). v1 supports webhook actions only.
+var ProjectActionKeys = []string{"webhook", "path"}
+
+// ScopeKeys lists the accepted keys of an entity read-scope declaration
+// (entities.<E>.scope): membership-mediated tenant visibility for reads.
+var ScopeKeys = []string{"via", "tenant", "key", "user", "active_field", "active_value"}
+
 // Features lists the entity features the core injects fields for.
 var Features = []string{"audit", "audit_log", "soft_delete", "optimistic_lock", "event_sourced", "cacheable"}
 

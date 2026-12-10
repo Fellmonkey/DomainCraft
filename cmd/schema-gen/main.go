@@ -63,6 +63,11 @@ func buildSchema() map[string]any {
 				"type":                 "object",
 				"additionalProperties": map[string]any{"$ref": "#/$defs/EntityDefinition"},
 			},
+			"actions": map[string]any{
+				"type":                 "object",
+				"description":          "Project-level actions (v1: webhook receivers, anonymous POST under api/<path> with the raw body as input).",
+				"additionalProperties": map[string]any{"$ref": "#/$defs/ProjectActionDefinition"},
+			},
 		},
 		"required": []string{"project", "entities"},
 		"$defs":    schemaDefs(),
@@ -181,7 +186,37 @@ func schemaDefs() map[string]any {
 				"type":  "array",
 				"items": map[string]any{"type": "object", "additionalProperties": true},
 			},
-		}, []string{"fields"}, "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description)."),
+			"actions": map[string]any{
+				"type":                 "object",
+				"description":          "Custom actions on one entity instance (POST /api/<entities>/{id}/actions/<name> by default). Each value: method, roles, input (field definitions like entity fields), output (void or omitted = the entity).",
+				"additionalProperties": map[string]any{"$ref": "#/$defs/ActionDefinition"},
+			},
+			"scope": map[string]any{
+				"$ref": "#/$defs/ScopeDefinition",
+			},
+		}, []string{"fields"}, "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed, actions, scope. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description)."),
+		"ActionDefinition": objectDef("ActionDefinition", map[string]any{
+			"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "PATCH", "DELETE"}, "description": "HTTP method (default: POST)"},
+			"roles":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Roles that may invoke the action (default: the entity update plan)"},
+			"input": map[string]any{
+				"type":                 "object",
+				"description":          "Input DTO fields, same definition strings as entity fields. Relation inputs are not supported — declare a scalar FK id field instead.",
+				"additionalProperties": map[string]any{"type": "string"},
+			},
+			"output": map[string]any{"type": "string", "description": "Response body: omitted = the entity, \"void\" = no body"},
+		}, nil, ""),
+		"ProjectActionDefinition": objectDef("ProjectActionDefinition", map[string]any{
+			"webhook": map[string]any{"type": "boolean", "description": "Anonymous raw-body receiver (required in v1)"},
+			"path":    map[string]any{"type": "string", "description": "Route under api/ (e.g. webhooks/stripe)"},
+		}, nil, ""),
+		"ScopeDefinition": objectDef("ScopeDefinition", map[string]any{
+			"via":          map[string]any{"type": "string", "description": "Linking entity between user and tenant (e.g. Membership)"},
+			"tenant":       map[string]any{"type": "string", "description": "FK field on this entity pointing at the tenant entity (e.g. workspaceId)"},
+			"key":          map[string]any{"type": "string", "description": "FK field on the via entity pointing at the tenant entity"},
+			"user":         map[string]any{"type": "string", "description": "FK field on the via entity pointing at the auth entity"},
+			"active_field": map[string]any{"type": "string", "description": "Optional status-like field on the via entity that must match active_value"},
+			"active_value": map[string]any{"type": "string", "description": "Required value of active_field (declare together with active_field)"},
+		}, nil, ""),
 		"IndexDefinition": objectDef("IndexDefinition", map[string]any{
 			"fields": map[string]any{
 				"type":  "array",

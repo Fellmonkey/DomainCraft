@@ -99,6 +99,7 @@ const (
 	whenJobs        = "hasJobs"
 	whenEmail       = "hasEmailProvider"
 	whenDeploy      = "hasDeployTarget"
+	whenProjActions = "hasProjectActions"
 )
 
 // whenSpec is one entry of the closed `when:` vocabulary. Validation and
@@ -158,6 +159,9 @@ var whenSpecs = map[string]whenSpec{
 			return false
 		}
 		return c.Project.Deploy.Target == strings.TrimSpace(name)
+	}},
+	whenProjActions: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && len(c.Project.Actions) > 0
 	}},
 }
 

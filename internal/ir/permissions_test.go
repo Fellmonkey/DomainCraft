@@ -1,48 +1,56 @@
 package ir
 
-import (
-	"reflect"
-	"testing"
-)
+import "testing"
 
-func TestPermissionsPlanDecomposesTokensViaSpecmeta(t *testing.T) {
+// OwnerFields is the single source of truth for @Owner SQL-pushdown
+// columns: uuid FKs to the auth entity, the auth entity's own uuid PK,
+// and the audit-log createdBy column — nothing else qualifies.
+func TestOwnerFields(t *testing.T) {
 	t.Parallel()
-	perms := &Permissions{
-		Read:   []string{"*", "@Owner", "Admin", ""},
-		Create: []string{"@Owner"},
-		Update: []string{"Editor"},
-		Delete: []string{"*"},
+	project := &Project{
+		Auth: &AuthConfig{Type: "jwt", Entity: "User"},
 	}
-	cases := []struct {
-		name string
-		op   string
-		want *PermissionPlan
-	}{
-		{
-			name: "wildcard owner token and explicit role",
-			op:   "read",
-			want: &PermissionPlan{Operation: "read", IsPublic: true, HasOwner: true, Roles: []string{"Admin", ""}},
+	projectEntity := &Entity{
+		Name: "Project",
+		Fields: []Field{
+			{Name: "id", DatabaseType: "uuid", IsPrimary: true},
+			{Name: "ownerId", DatabaseType: "uuid", IsRelation: true, RelationTarget: "User"},
+			{Name: "reviewerId", DatabaseType: "uuid", IsRelation: true, RelationTarget: "User"},
+			{Name: "categoryId", DatabaseType: "uuid", IsRelation: true, RelationTarget: "Category"},
+			{Name: "assignees", DatabaseType: "uuid", IsRelation: true, IsMany: true, RelationTarget: "User"},
+			{Name: "createdBy", DatabaseType: "uuid"},
+			{Name: "title", DatabaseType: "string"},
 		},
-		{name: "owner token only", op: "create", want: &PermissionPlan{Operation: "create", HasOwner: true}},
-		{name: "explicit roles only", op: "update", want: &PermissionPlan{Operation: "update", Roles: []string{"Editor"}}},
-		{name: "wildcard only", op: "delete", want: &PermissionPlan{Operation: "delete", IsPublic: true}},
-		{name: "unknown operation", op: "patch", want: nil},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			got := perms.Plan(c.op)
-			if !reflect.DeepEqual(got, c.want) {
-				t.Errorf("Plan(%q) = %#v, want %#v", c.op, got, c.want)
-			}
-		})
+	got := project.OwnerFields(projectEntity)
+	names := make([]string, 0, len(got))
+	for _, f := range got {
+		names = append(names, f.Name)
 	}
-}
+	want := []string{"ownerId", "reviewerId", "createdBy"}
+	if len(names) != len(want) {
+		t.Fatalf("OwnerFields(Project) = %v, want %v", names, want)
+	}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("OwnerFields(Project) = %v, want %v", names, want)
+		}
+	}
 
-func TestPermissionsPlanNilReceiver(t *testing.T) {
-	t.Parallel()
-	var perms *Permissions
-	if got := perms.Plan("read"); got != nil {
-		t.Errorf("nil Plan(read) = %#v, want nil", got)
+	authEntity := &Entity{
+		Name: "User",
+		Fields: []Field{
+			{Name: "id", DatabaseType: "uuid", IsPrimary: true},
+			{Name: "email", DatabaseType: "string"},
+		},
+	}
+	got = project.OwnerFields(authEntity)
+	if len(got) != 1 || got[0].Name != "id" {
+		t.Fatalf("OwnerFields(User) = %v, want [id]", got)
+	}
+
+	noAuth := &Project{Auth: &AuthConfig{Type: "none", Entity: "User"}}
+	if got := noAuth.OwnerFields(projectEntity); got != nil {
+		t.Fatalf("OwnerFields with auth disabled = %v, want nil", got)
 	}
 }

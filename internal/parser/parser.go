@@ -31,6 +31,8 @@ type ParsedSchema struct {
 	Entities    map[string]*ParsedEntity
 	Enums       map[string][]string
 	EntityOrder []string // entity order for deterministic generation
+	// ProjectActions are the top-level webhook actions in sorted-name order.
+	ProjectActions []ParsedAction
 }
 
 // ParsedEntity represents a fully parsed entity
@@ -44,6 +46,32 @@ type ParsedEntity struct {
 	Indexes     []*ParsedIndex
 	Permissions *ParsedPermissions
 	Seed        []map[string]any
+	Actions     []ParsedAction // custom entity actions in sorted-name order
+	Scope       *ParsedScope   // membership-mediated read visibility, if declared
+}
+
+// ParsedAction is one parsed custom action. For entity actions Input holds
+// the declared DTO fields in declaration order; for project webhook actions
+// Input is empty and the raw request body is the input.
+type ParsedAction struct {
+	Name    string
+	Method  string // normalized upper-case HTTP method (entity actions, default POST)
+	Roles   []string
+	Input   []*ParsedField
+	Output  string // "" = the owning entity, "void" = no body (entity actions)
+	Webhook bool   // project actions only
+	Path    string // project actions only: route under api/
+}
+
+// ParsedScope is the parsed entity read-scope declaration. Resolution of
+// the referenced entities/fields happens in the validator.
+type ParsedScope struct {
+	Via         string
+	Tenant      string
+	Key         string
+	User        string
+	ActiveField string
+	ActiveValue string
 }
 
 // ParsedField represents a fully parsed field
@@ -129,6 +157,19 @@ func (p *Parser) Parse() (*ParsedSchema, error) {
 		schema.EntityOrder = append(schema.EntityOrder, entityName)
 	}
 
+	// Project-level webhook actions, in sorted-name order for determinism.
+	for _, actionName := range slices.Sorted(maps.Keys(p.raw.Actions)) {
+		raw := p.raw.Actions[actionName]
+		if raw == nil {
+			continue
+		}
+		schema.ProjectActions = append(schema.ProjectActions, ParsedAction{
+			Name:    actionName,
+			Webhook: raw.Webhook,
+			Path:    raw.Path,
+		})
+	}
+
 	return schema, nil
 }
 
@@ -203,7 +244,50 @@ func (p *Parser) parseEntity(name string, raw RawEntity) (*ParsedEntity, error) 
 	// Seed data
 	entity.Seed = raw.Seed
 
+	// Custom actions, in sorted-name order (maps carry no declaration order;
+	// input fields keep theirs via RawAction.InputOrder).
+	for _, actionName := range slices.Sorted(maps.Keys(raw.Actions)) {
+		rawAction := raw.Actions[actionName]
+		if rawAction == nil {
+			continue
+		}
+		action := ParsedAction{
+			Name:   actionName,
+			Method: normalizeActionMethod(rawAction.Method),
+			Roles:  append([]string(nil), rawAction.Roles...),
+			Output: rawAction.Output,
+		}
+		for _, inputName := range rawAction.InputOrder {
+			inputField, err := ParseField(inputName, rawAction.Input[inputName])
+			if err != nil {
+				return nil, fmt.Errorf("action %q input field %q: %w", actionName, inputName, err)
+			}
+			action.Input = append(action.Input, inputField)
+		}
+		entity.Actions = append(entity.Actions, action)
+	}
+	if raw.Scope != nil {
+		entity.Scope = &ParsedScope{
+			Via:         raw.Scope.Via,
+			Tenant:      raw.Scope.Tenant,
+			Key:         raw.Scope.Key,
+			User:        raw.Scope.User,
+			ActiveField: raw.Scope.ActiveField,
+			ActiveValue: raw.Scope.ActiveValue,
+		}
+	}
+
 	return entity, nil
+}
+
+// normalizeActionMethod upper-cases the declared HTTP method and applies
+// the POST default for entity actions.
+func normalizeActionMethod(method string) string {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		return "POST"
+	}
+	return method
 }
 
 // ParseField parses a single field definition and applies the parser's semantic

@@ -3,6 +3,8 @@ package ir
 import (
 	"slices"
 	"strings"
+
+	"github.com/DomainCraft/DomainCraft/pkg/textutil"
 )
 
 // Endpoint describes one HTTP endpoint in the standard REST contract that the
@@ -30,12 +32,22 @@ type Endpoint struct {
 	// Anonymous is true for project-level endpoints that need no credentials
 	// (auth login/register/setup). Entity endpoints always carry an Auth plan.
 	Anonymous bool
+	// CustomAuth is true when the endpoint's Auth plan comes from the
+	// action's own declared roles rather than an entity CRUD plan; policy
+	// names for such endpoints are per-action (see AuthPolicy).
+	CustomAuth bool
 }
 
 // AuthPolicy returns the authorization policy name for the endpoint's operation
 // (Read/Create/Update/Delete), matching the policy names a bridge registers for
 // `[Authorize(Policy = ...)]`-style checks.
 func (e Endpoint) AuthPolicy() string {
+	if strings.HasPrefix(e.Operation, "action:") && e.CustomAuth {
+		return "Action" + textutil.PascalCase(strings.TrimPrefix(e.Operation, "action:"))
+	}
+	if strings.HasPrefix(e.Operation, "action:") {
+		return "Update"
+	}
 	switch e.Operation {
 	case "list", "get":
 		return "Read"
@@ -97,7 +109,51 @@ func (e Entity) Endpoints() []Endpoint {
 			Concurrency:   d.concurrent && e.HasOptimisticLock(),
 		})
 	}
+
+	// Custom actions ride the same contract: POST /{id}/actions/<name> by
+	// default; the authorization plan comes from the action's declared
+	// roles, falling back to the entity's update plan.
+	for _, action := range e.Actions {
+		plan := e.PermissionPlan("update")
+		customAuth := false
+		if len(action.Roles) > 0 {
+			plan = &PermissionPlan{Operation: "update", Roles: slices.Clone(action.Roles)}
+			customAuth = true
+		}
+		success := 200
+		if action.Output == "void" {
+			success = 204
+		}
+		eps = append(eps, Endpoint{
+			Method:        action.Method,
+			Path:          base + "/{id}/actions/" + action.Name,
+			Operation:     "action:" + action.Name,
+			HasBody:       len(action.Input) > 0,
+			SuccessStatus: success,
+			ErrorStatuses: []int{400, 401, 403, 404, 429},
+			Auth:          plan,
+			CustomAuth:    customAuth,
+		})
+	}
 	return eps
+}
+
+// ProjectActionEndpoints returns the endpoint contract for top-level
+// project actions (webhook receivers): anonymous POSTs under api/<path>.
+func (p *Project) ProjectActionEndpoints() []Endpoint {
+	var endpoints []Endpoint
+	for _, action := range p.Actions {
+		endpoints = append(endpoints, Endpoint{
+			Method:        "POST",
+			Path:          "api/" + action.Path,
+			Operation:     "action:" + action.Name,
+			HasBody:       true,
+			SuccessStatus: 202,
+			ErrorStatuses: []int{400, 401, 429},
+			Anonymous:     true,
+		})
+	}
+	return endpoints
 }
 
 // AuthEndpoints returns the project-level auth endpoint contract (login /
