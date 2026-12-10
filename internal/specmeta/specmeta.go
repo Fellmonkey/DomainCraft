@@ -96,10 +96,11 @@ const (
 // EmailProviders lists the supported project.email providers.
 var EmailProviders = []string{EmailProviderLog, EmailProviderSMTP}
 
-// DeployTargets lists the supported project.deploy.target presets. "docker"
-// is the historical default: docker-compose + Dockerfile, no cloud preset.
+// DefaultDeployTarget is the default project.deploy.target preset: "docker"
+// (docker-compose + Dockerfile, no cloud preset file).
 const DefaultDeployTarget = "docker"
 
+// DeployTargets lists the supported project.deploy.target presets.
 var DeployTargets = []string{DefaultDeployTarget, "fly", "railway", "render"}
 
 // JobKeys lists the accepted keys of a project.jobs entry. The parser uses it

@@ -27,8 +27,8 @@ func IsCronExpression(expr string) bool {
 	return true
 }
 
-func isCronField(field string, min, max int) bool {
-	for _, part := range strings.Split(field, ",") {
+func isCronField(field string, fieldMin, fieldMax int) bool {
+	for part := range strings.SplitSeq(field, ",") {
 		if part == "" {
 			return false
 		}
@@ -44,12 +44,12 @@ func isCronField(field string, min, max int) bool {
 		}
 		lo, hi, hasRange := strings.Cut(base, "-")
 		if !hasRange {
-			if !isCronNumber(lo, min, max) {
+			if !isCronNumber(lo, fieldMin, fieldMax) {
 				return false
 			}
 			continue
 		}
-		if !isCronNumber(lo, min, max) || !isCronNumber(hi, min, max) {
+		if !isCronNumber(lo, fieldMin, fieldMax) || !isCronNumber(hi, fieldMin, fieldMax) {
 			return false
 		}
 		loN, _ := strconv.Atoi(lo)
@@ -61,7 +61,7 @@ func isCronField(field string, min, max int) bool {
 	return true
 }
 
-func isCronNumber(s string, min, max int) bool {
+func isCronNumber(s string, loBound, hiBound int) bool {
 	if s == "" {
 		return false
 	}
@@ -71,5 +71,5 @@ func isCronNumber(s string, min, max int) bool {
 		}
 	}
 	n, err := strconv.Atoi(s)
-	return err == nil && n >= min && n <= max
+	return err == nil && n >= loBound && n <= hiBound
 }
