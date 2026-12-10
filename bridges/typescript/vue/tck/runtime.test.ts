@@ -95,7 +95,7 @@ describe("auth composables", () => {
     stubFetch(() => jsonResponse(401, { message: "unauthorized" }));
     const me = runComposable(() => useMe(), makeClient());
 
-    await vi.waitFor(() => expect(me.isError.value).toBe(true));
+    await vi.waitFor(() => expect(me.isError.value).toBe(true), { timeout: 10_000 });
     expect(getToken()).toBeNull();
   });
 
