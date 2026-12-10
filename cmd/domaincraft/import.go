@@ -44,7 +44,7 @@ func newImportCmd(opts *cliOptions) *cobra.Command {
 			if inputFlag == "-" {
 				data, err = io.ReadAll(cmd.InOrStdin())
 			} else {
-				data, err = os.ReadFile(inputFlag)
+				data, err = os.ReadFile(inputFlag) //nolint:gosec // path is the CLI user's own --input argument
 			}
 			if err != nil {
 				return fmt.Errorf("read import input: %w", err)
@@ -72,7 +72,7 @@ func newImportCmd(opts *cliOptions) *cobra.Command {
 				log.Warn("%s", w)
 			}
 			if dir := filepath.Dir(output); dir != "." {
-				if err := os.MkdirAll(dir, 0o755); err != nil {
+				if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // generated project dirs must stay world-readable
 					return fmt.Errorf("create parent of %s: %w", output, err)
 				}
 			}
@@ -102,7 +102,14 @@ func defaultImportProjectName(input string) string {
 	base = strings.TrimSuffix(base, filepath.Ext(base))
 	base = strings.TrimSuffix(base, ".schema")
 	parts := strings.FieldsFunc(base, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+		switch {
+		case r >= 'a' && r <= 'z',
+			r >= 'A' && r <= 'Z',
+			r >= '0' && r <= '9':
+			return false
+		default:
+			return true
+		}
 	})
 	var words []string
 	for _, p := range parts {

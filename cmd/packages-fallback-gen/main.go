@@ -57,7 +57,7 @@ func main() {
 	merged := make(map[string]string)
 	registryURL := ""
 	for i, dir := range csharpChain {
-		data, err := os.ReadFile(filepath.Join(*root, dir, "bridge.yaml"))
+		data, err := os.ReadFile(filepath.Join(*root, dir, "bridge.yaml")) //nolint:gosec // maintainer tool; dir is a fixed repo-relative chain under --root
 		if err != nil {
 			fatalf("read %s: %v", dir, err)
 		}
@@ -72,14 +72,14 @@ func main() {
 	}
 	if registryURL == "" {
 		// Mirror the renderer: adapter first, then any base with a URL.
-		for i := len(csharpChain) - 1; i >= 0; i-- {
-			data, err := os.ReadFile(filepath.Join(*root, csharpChain[i], "bridge.yaml"))
+		for _, dir := range slices.Backward(csharpChain) {
+			data, err := os.ReadFile(filepath.Join(*root, dir, "bridge.yaml")) //nolint:gosec // maintainer tool; dir is a fixed repo-relative chain under --root
 			if err != nil {
-				fatalf("read %s: %v", csharpChain[i], err)
+				fatalf("read %s: %v", dir, err)
 			}
 			var m bridgeManifest
 			if err := yaml.Unmarshal(data, &m); err != nil {
-				fatalf("parse %s/bridge.yaml: %v", csharpChain[i], err)
+				fatalf("parse %s/bridge.yaml: %v", dir, err)
 			}
 			if m.RegistryURL != "" {
 				registryURL = m.RegistryURL
@@ -139,7 +139,7 @@ func main() {
 		fatalf("marshal: %v", err)
 	}
 	outPath := filepath.Join(*root, *out)
-	if err := os.WriteFile(outPath, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(outPath, append(data, '\n'), 0o644); err != nil { //nolint:gosec // checked-in generated JSON uses the repo's 0644 convention
 		fatalf("write %s: %v", outPath, err)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%d packages)\n", outPath, len(pkgs))
