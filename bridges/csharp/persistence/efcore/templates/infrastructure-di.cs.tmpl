@@ -20,6 +20,10 @@ using {{ $proj }}.Infrastructure.Repositories;
 using {{ $proj }}.Infrastructure.Security;
 {{- end }}
 using {{ $proj }}.Infrastructure.Storage;
+{{- if .Project.HasOutbox }}
+using {{ $proj }}.Infrastructure.Outbox;
+using {{ $proj }}.Infrastructure.Persistence;
+{{- end }}
 
 namespace {{ $proj }}.Infrastructure;
 
@@ -55,6 +59,12 @@ public static class DependencyInjection
         services.AddScoped<IEmailService, InMemoryEmailService>();
         services.AddSingleton<IStorageService, LocalFileStorageService>();
         services.AddSingleton<ICacheService, InMemoryCacheService>();
+{{- end }}
+{{- if .Project.HasOutbox }}
+        // Transactional outbox (events.outbox): unit of work + writer over the
+        // scoped DbContext; the relay job is registered with Hangfire in WebApi.
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IOutboxWriter, OutboxWriter>();
 {{- end }}
 
         return services;

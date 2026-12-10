@@ -14,18 +14,21 @@ using {{ .Project.Name | pascalcase }}.Application.Services;
 using {{ .Project.Name | pascalcase }}.Application.Jobs;
 {{- end }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence;
+{{- if .Project.HasOutbox }}
+using {{ .Project.Name | pascalcase }}.Infrastructure.Outbox;
+{{- end }}
 using {{ .Project.Name | pascalcase }}.WebApi.Middleware;
 {{- if $hasSeed }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence.Seeders;
 {{- end }}
 using {{ .Project.Name | pascalcase }}.WebApi.HealthChecks;
-{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) (.Project.HasOutbox) }}
 using Hangfire;
 using Hangfire.Dashboard;
 {{- end }}
 
 namespace {{ .Project.Name | pascalcase }}.WebApi.Extensions;
-{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) (.Project.HasOutbox) }}
 {{- $adminRole := "Admin" }}
 {{- if and .Project.Auth .Project.Auth.Roles }}{{ $adminRole = index .Project.Auth.Roles 0 }}{{ end }}
 
@@ -181,7 +184,7 @@ public static class ApplicationBuilderExtensions
             Predicate = _ => false
         });
 
-{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) (.Project.HasOutbox) }}
         // Hangfire dashboard + recurring jobs: the seed check (only when seed data
         // exists) and every job declared in project.jobs with its cron schedule.
         app.UseHangfireDashboard("/hangfire", new DashboardOptions
@@ -192,7 +195,12 @@ public static class ApplicationBuilderExtensions
         RecurringJob.AddOrUpdate<DomainSeeder>("seed-check", seeder => seeder.SeedAsync(), Cron.Daily);
 {{- end }}
 {{- range .Project.Jobs }}
+{{- if .Schedule }}
         RecurringJob.AddOrUpdate<{{ .Name | pascalcase }}Job>("{{ .Name }}", job => job.ExecuteAsync(), "{{ .Schedule }}");
+{{- end }}
+{{- end }}
+{{- if $.Project.HasOutbox }}
+        RecurringJob.AddOrUpdate<OutboxRelayJob>("outbox-relay", job => job.ExecuteAsync(), Cron.Minutely());
 {{- end }}
 {{- end }}
 

@@ -153,9 +153,26 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
 {{- range .Entity.Actions }}
     public async Task<{{ if eq .Output "void" }}void{{ else }}{{ $.Entity.Name }}{{ end }}> {{ .Name | pascalcase }}Async({{ $.Entity.Name }} entity, {{ $.Entity.Name }}{{ .Name | pascalcase }}Request input, CancellationToken cancellationToken = default)
     {
+{{- if and $.Project.HasOutbox (gt (len .Emits) 0) }}
+        await BeginOutboxTransactionAsync(cancellationToken);
+        try
+        {
+{{- end }}
         EnsureSuccess(await On{{ .Name | pascalcase }}Async(entity, input, cancellationToken));
         _repository.Update(entity);
         await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox (gt (len .Emits) 0) }}
+{{- range .Emits }}
+            await WriteOutboxAsync("{{ . }}", entity, cancellationToken);
+{{- end }}
+            await CommitOutboxTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            await RollbackOutboxTransactionAsync(cancellationToken);
+            throw;
+        }
+{{- end }}
         await OnAfter{{ .Name | pascalcase }}Async(entity, input, cancellationToken);
 {{- if ne .Output "void" }}
         return entity;
@@ -191,16 +208,31 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
 
         if (!overrideResult.IsHandled)
         {
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await BeginOutboxTransactionAsync(cancellationToken);
+            try
+            {
+{{- end }}
             EnsureSuccess(await OnBeforeCreateAsync(entity, cancellationToken));
             await _repository.AddAsync(entity, cancellationToken);
             await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await WriteOutboxAsync("{{ .Entity.Name }}Created", entity, cancellationToken);
+            await CommitOutboxTransactionAsync(cancellationToken);
+            }
+            catch
+            {
+                await RollbackOutboxTransactionAsync(cancellationToken);
+                throw;
+            }
+{{- end }}
         }
 
         await OnAfterCreateAsync(entity, cancellationToken);
 {{- if .HasCacheable }}
         await _cache.RemoveAsync("{{ .Entity.Name }}:by-id:" + entity.{{ .PrimaryKey.Name | pascalcase }}, cancellationToken);
 {{- end }}
-{{- if .HasEventSourced }}
+{{- if and .HasEventSourced (not $.Project.HasOutbox) }}
         if (!overrideResult.IsHandled)
         {
             await _eventPublisher.PublishAsync("{{ .Entity.Name }}Created", entity, cancellationToken);
@@ -221,6 +253,11 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
 
         if (!overrideResult.IsHandled)
         {
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await BeginOutboxTransactionAsync(cancellationToken);
+            try
+            {
+{{- end }}
             OriginalState = await _repository.GetOriginalAsync(id, cancellationToken);
             EnsureSuccess(await OnBeforeUpdateAsync(entity, cancellationToken));
             _repository.Update(entity);
@@ -231,13 +268,23 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
             entity.Version++;
 {{- end }}
             await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await WriteOutboxAsync("{{ .Entity.Name }}Updated", entity, cancellationToken);
+            await CommitOutboxTransactionAsync(cancellationToken);
+            }
+            catch
+            {
+                await RollbackOutboxTransactionAsync(cancellationToken);
+                throw;
+            }
+{{- end }}
         }
 
         await OnAfterUpdateAsync(entity, cancellationToken);
 {{- if .HasCacheable }}
         await _cache.RemoveAsync("{{ .Entity.Name }}:by-id:" + id, cancellationToken);
 {{- end }}
-{{- if .HasEventSourced }}
+{{- if and .HasEventSourced (not $.Project.HasOutbox) }}
         if (!overrideResult.IsHandled)
         {
             await _eventPublisher.PublishAsync("{{ .Entity.Name }}Updated", entity, cancellationToken);
@@ -258,6 +305,11 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
 
         if (!overrideResult.IsHandled)
         {
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await BeginOutboxTransactionAsync(cancellationToken);
+            try
+            {
+{{- end }}
             OriginalState = await _repository.GetOriginalAsync(id, cancellationToken);
             EnsureSuccess(await OnBeforeUpdateAsync(entity, cancellationToken));
 {{- if .HasCacheable }}
@@ -275,6 +327,16 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
             entity.Version++;
 {{- end }}
             await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await WriteOutboxAsync("{{ .Entity.Name }}Updated", entity, cancellationToken);
+            await CommitOutboxTransactionAsync(cancellationToken);
+            }
+            catch
+            {
+                await RollbackOutboxTransactionAsync(cancellationToken);
+                throw;
+            }
+{{- end }}
         }
 
         await OnAfterUpdateAsync(entity, cancellationToken);
@@ -297,6 +359,11 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
 
         if (!overrideResult.IsHandled)
         {
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await BeginOutboxTransactionAsync(cancellationToken);
+            try
+            {
+{{- end }}
             EnsureSuccess(await OnBeforeDeleteAsync(existing, cancellationToken));
 {{- if .HasSoftDelete }}
             existing.DeletedAt = DateTime.UtcNow;
@@ -305,13 +372,23 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
             _repository.Delete(existing);
 {{- end }}
             await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox .HasEventSourced }}
+            await WriteOutboxAsync("{{ .Entity.Name }}Deleted", existing, cancellationToken);
+            await CommitOutboxTransactionAsync(cancellationToken);
+            }
+            catch
+            {
+                await RollbackOutboxTransactionAsync(cancellationToken);
+                throw;
+            }
+{{- end }}
         }
 
         await OnAfterDeleteAsync(existing, cancellationToken);
 {{- if .HasCacheable }}
         await _cache.RemoveAsync("{{ .Entity.Name }}:by-id:" + id, cancellationToken);
 {{- end }}
-{{- if .HasEventSourced }}
+{{- if and .HasEventSourced (not $.Project.HasOutbox) }}
         if (!overrideResult.IsHandled)
         {
             await _eventPublisher.PublishAsync("{{ .Entity.Name }}Deleted", existing, cancellationToken);
@@ -319,4 +396,36 @@ public partial class {{ .Entity.Name }}Service : I{{ .Entity.Name }}Service
 {{- end }}
         return true;
     }
+{{- if $.Project.HasOutbox }}
+
+    // --- transactional outbox helpers (domain.yaml events.outbox) ---
+    // The unit of work shares this scope's DbContext with every repository,
+    // so the business change and its outbox rows commit atomically.
+    private async Task BeginOutboxTransactionAsync(CancellationToken cancellationToken)
+        => await Services.GetRequiredService<IUnitOfWork>().BeginAsync(cancellationToken);
+
+    private async Task CommitOutboxTransactionAsync(CancellationToken cancellationToken)
+        => await Services.GetRequiredService<IUnitOfWork>().CommitAsync(cancellationToken);
+
+    private async Task RollbackOutboxTransactionAsync(CancellationToken cancellationToken)
+        => await Services.GetRequiredService<IUnitOfWork>().RollbackAsync(cancellationToken);
+
+    private async Task WriteOutboxAsync(string eventType, {{ .Entity.Name }} entity, CancellationToken cancellationToken)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+{{- if .PrimaryKey }}
+            ["id"] = entity.{{ .PrimaryKey.Name | pascalcase }},
+{{- end }}
+{{- range .Entity.Fields }}
+{{- if and .IsRelation (not .IsMany) }}
+            ["{{ .Name | camelcase }}"] = entity.{{ fkName .Name | pascalcase }},
+{{- end }}
+{{- end }}
+        };
+        await Services.GetRequiredService<IOutboxWriter>().AddAsync(
+            eventType, "{{ .Entity.Name }}", entity.{{ if .PrimaryKey }}{{ .PrimaryKey.Name | pascalcase }}{{ else }}Id{{ end }}.ToString(),
+            System.Text.Json.JsonSerializer.Serialize(payload), cancellationToken);
+    }
+{{- end }}
 }

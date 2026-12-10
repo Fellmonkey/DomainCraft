@@ -1,0 +1,20 @@
+{
+  "name": "{{ kebabcase .Project.Name }}-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tanstack/vue-query": "^5.62.0",
+    "zod": "^3.23.0"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "vue": "^3.5.0"
+  }
+}

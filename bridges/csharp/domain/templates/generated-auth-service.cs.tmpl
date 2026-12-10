@@ -5,6 +5,7 @@
 {{- $authPkType := "Guid" }}
 {{- $roleProp := "" }}
 {{- $confirmedProp := "" }}
+{{- $authEventSourced := false }}
 
 {{- $firstRole := "" }}
 {{- range .Project.Auth.Roles }}
@@ -17,6 +18,7 @@
 {{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "role") }}{{ $roleProp = .Name | pascalcase }}{{ end }}
 {{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "emailconfirmed") }}{{ $confirmedProp = .Name | pascalcase }}{{ end }}
 {{- end }}
+{{- range $fname, $ftrue := $authEntity.Features }}{{- if and (eq $fname "event_sourced") $ftrue }}{{ $authEventSourced = true }}{{ end }}{{- end }}
 {{- end }}
 using {{ $proj }}.Application.Repositories;
 using {{ $proj }}.Application.Security;
@@ -24,6 +26,9 @@ using {{ $proj }}.Application.Services;
 using {{ $proj }}.Domain.Entities;
 using {{ $proj }}.Domain.Shared;
 using Microsoft.Extensions.DependencyInjection;
+{{- if .Project.HasOutbox }}
+using {{ $proj }}.Application.Events;
+{{- end }}
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
 using {{ $proj }}.Application.Email;
 using Microsoft.Extensions.Configuration;
@@ -112,6 +117,12 @@ public partial class AuthService : IAuthService
 {{- end }}
         };
 
+{{- if and $.Project.HasOutbox $authEventSourced }}
+        var unitOfWork = Services.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+{{- end }}
         var hookResult = await OnBeforeRegisterAsync(entity, cancellationToken);
         if (hookResult.IsSuccess is false)
         {
@@ -119,6 +130,16 @@ public partial class AuthService : IAuthService
         }
         await _repository.AddAsync(entity, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox $authEventSourced }}
+            await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+{{- end }}
         return entity;
     }
 
@@ -195,6 +216,12 @@ public partial class AuthService : IAuthService
 {{- end }}
         };
 
+{{- if and $.Project.HasOutbox $authEventSourced }}
+        var unitOfWork = Services.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+{{- end }}
         var hookResult = await OnBeforeRegisterAsync(entity, cancellationToken);
         if (hookResult.IsSuccess is false)
         {
@@ -202,6 +229,16 @@ public partial class AuthService : IAuthService
         }
         await _repository.AddAsync(entity, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox $authEventSourced }}
+            await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+{{- end }}
         return entity;
     }
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
@@ -393,6 +430,24 @@ public partial class AuthService : IAuthService
         {
             // Swallowed on purpose — see the comment above.
         }
+    }
+{{- end }}
+{{- if and $.Project.HasOutbox $authEventSourced }}
+
+    private async Task WriteAuthOutboxAsync(string eventType, {{ $auth }} entity, CancellationToken cancellationToken)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["id"] = entity.{{ $authPk }},
+{{- range $authEntity.Fields }}
+{{- if and .IsRelation (not .IsMany) }}
+            ["{{ .Name | camelcase }}"] = entity.{{ fkName .Name | pascalcase }},
+{{- end }}
+{{- end }}
+        };
+        await Services.GetRequiredService<IOutboxWriter>().AddAsync(
+            eventType, "{{ $auth }}", entity.{{ $authPk }}.ToString(),
+            System.Text.Json.JsonSerializer.Serialize(payload), cancellationToken);
     }
 {{- end }}
 }

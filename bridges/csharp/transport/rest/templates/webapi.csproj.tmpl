@@ -42,7 +42,7 @@
 {{- if .Project.HasAddon "dapr" }}
     <PackageReference Include="Dapr.AspNetCore" Version="{{ index .Packages "dapr" }}" />
 {{- end }}
-{{- if or (.Project.HasAddon "dapr") (.Project.HasJobs) }}
+{{- if or (.Project.HasAddon "dapr") (.Project.HasJobs) (.Project.HasOutbox) }}
     <PackageReference Include="Hangfire" Version="{{ index .Packages "hangfire" }}" />
     <PackageReference Include="Hangfire.PostgreSql" Version="{{ index .Packages "hangfire_postgresql" }}" />
 {{- end }}

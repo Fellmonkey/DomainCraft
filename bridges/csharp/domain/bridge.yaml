@@ -91,6 +91,14 @@ templates:
     source: templates/IEventPublisher.cs.tmpl
     target: "src/Application/Events/IEventPublisher.g.cs"
   - for: project
+    source: templates/IUnitOfWork.cs.tmpl
+    target: "src/Application/Events/IUnitOfWork.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/IOutboxWriter.cs.tmpl
+    target: "src/Application/Events/IOutboxWriter.g.cs"
+    when: hasOutbox
+  - for: project
     source: templates/domain.csproj.tmpl
     target: "src/Domain/Domain.csproj"
   - for: project

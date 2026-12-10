@@ -76,6 +76,22 @@ templates:
     target: "src/Infrastructure/Events/InMemoryEventPublisher.g.cs"
     when: notHasAddon:dapr
   - for: project
+    source: templates/unit-of-work.cs.tmpl
+    target: "src/Infrastructure/Persistence/UnitOfWork.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/outbox-message.cs.tmpl
+    target: "src/Infrastructure/Persistence/OutboxMessage.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/outbox-writer.cs.tmpl
+    target: "src/Infrastructure/Outbox/OutboxWriter.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/outbox-relay.cs.tmpl
+    target: "src/Infrastructure/Outbox/OutboxRelayJob.g.cs"
+    when: hasOutbox
+  - for: project
     source: templates/DaprEventPublisher.cs.tmpl
     target: "src/Infrastructure/Events/DaprEventPublisher.g.cs"
     when: hasAddon:dapr

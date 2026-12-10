@@ -27,6 +27,10 @@ public class DomainDbContext : DbContext
     /// </summary>
     public DbSet<{{ .Name }}> {{ .NamePlural }} { get; set; } = default!;
 {{- end }}
+{{- if .Project.HasOutbox }}
+    /// <summary>Transactional outbox (domain.yaml events.outbox)</summary>
+    public DbSet<OutboxMessage> OutboxMessages { get; set; } = default!;
+{{- end }}
     #endregion
 
     /// <summary>
