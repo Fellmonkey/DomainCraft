@@ -1,0 +1,20 @@
+# DomainCraft deploy preset: project.deploy.target = render
+# Connect this repo in render.com (New > Blueprint) — Render reads this file.
+# Set the sync:false secrets in the dashboard before the first deploy:
+#   ConnectionStrings__PostgreSQL, Jwt__Secret,
+#   Authentication__Google__ClientId/ClientSecret (when providers are declared)
+services:
+  - type: web
+    name: {{ .Project.Name | lower }}
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerCommand: ""
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://+:{{ .Project.Deploy.Port }}
+      - key: ConnectionStrings__PostgreSQL
+        sync: false
+      - key: Jwt__Secret
+        generateValue: true

@@ -41,6 +41,45 @@ type ProjectConfig struct {
 	// cache, secrets store) that addons such as Dapr wire up at runtime. Kept
 	// purely declarative and provider-agnostic — no specific library/cloud terms.
 	Infrastructure *InfrastructureConfig `yaml:"infrastructure" json:"infrastructure,omitempty"`
+	// Jobs declares recurring background jobs (name + cron schedule). Bridges
+	// register each schedule with their scheduler and scaffold the handler.
+	Jobs []JobConfig `yaml:"jobs" json:"jobs,omitempty"`
+	// Email declares the outbound mail provider ("log" drop or "smtp").
+	Email *EmailConfig `yaml:"email" json:"email,omitempty"`
+}
+
+// JobConfig is one recurring job declared in project.jobs.
+type JobConfig struct {
+	Name     string `yaml:"name" json:"name"`
+	Schedule string `yaml:"schedule" json:"schedule"`
+}
+
+type jobConfigAlias JobConfig
+
+// UnmarshalYAML rejects unknown job keys instead of silently ignoring them.
+func (j *JobConfig) UnmarshalYAML(value *yaml.Node) error {
+	reject := func(key string, _ int) error {
+		return fmt.Errorf("unknown job key %q; valid keys: %s", key, strings.Join(specmeta.JobKeys, ", "))
+	}
+	return decodeStrict(value, (*jobConfigAlias)(j), specmeta.JobKeys, reject)
+}
+
+// EmailConfig declares outbound email in core terms (provider + sender). The
+// concrete transport (SMTP host, credentials) stays in bridge configuration,
+// never in domain.yaml.
+type EmailConfig struct {
+	Provider string `yaml:"provider" json:"provider,omitempty"`
+	From     string `yaml:"from" json:"from,omitempty"`
+}
+
+type emailConfigAlias EmailConfig
+
+// UnmarshalYAML rejects unknown email keys instead of silently ignoring them.
+func (e *EmailConfig) UnmarshalYAML(value *yaml.Node) error {
+	reject := func(key string, _ int) error {
+		return fmt.Errorf("unknown email key %q; valid keys: provider, from", key)
+	}
+	return decodeStrict(value, (*emailConfigAlias)(e), []string{"provider", "from"}, reject)
 }
 
 // InfrastructureConfig declares the provider-agnostic infrastructure backing a
@@ -59,6 +98,9 @@ type AuthConfig struct {
 	Entity    string        `yaml:"entity" json:"entity,omitempty"`
 	Roles     []string      `yaml:"roles" json:"roles,omitempty"`
 	Endpoints AuthEndpoints `yaml:"endpoints" json:"endpoints"`
+	// Providers lists external OAuth providers ("google", "github") offered
+	// alongside the local jwt login. Only meaningful with type: jwt.
+	Providers []string `yaml:"providers" json:"providers,omitempty"`
 }
 
 // AuthEndpoints controls which auth endpoints are generated.
@@ -85,6 +127,9 @@ func (e AuthEndpoints) HasSetup() bool { return e.Setup == nil || *e.Setup }
 type DeployConfig struct {
 	Domain string `yaml:"domain" json:"domain,omitempty"`
 	Port   int    `yaml:"port" json:"port,omitempty"`
+	// Target selects the deploy preset a bridge emits: docker (default,
+	// docker-compose + Dockerfile), fly, railway or render.
+	Target string `yaml:"target" json:"target,omitempty"`
 	// portSet records whether "port" was present in YAML. An explicit 0 is a
 	// value, not a missing key, so ParseRawSchema must not default it to 8080.
 	portSet bool
@@ -259,7 +304,7 @@ type deployConfigAlias DeployConfig
 // through an alias so yaml.v3 does not call this method recursively.
 func (d *DeployConfig) UnmarshalYAML(value *yaml.Node) error {
 	return unmarshalYAMLWithPresence(value, (*deployConfigAlias)(d), "DeployConfig",
-		[]string{"domain", "port"},
+		[]string{"domain", "port", "target"},
 		map[string]func(){"port": func() { d.portSet = true }})
 }
 
@@ -542,6 +587,9 @@ func parseRawSchema(reader io.Reader) (*RawSchema, error) {
 	}
 	if schema.Project.Deploy.Domain == "" {
 		schema.Project.Deploy.Domain = "localhost"
+	}
+	if schema.Project.Deploy.Target == "" {
+		schema.Project.Deploy.Target = specmeta.DefaultDeployTarget
 	}
 
 	// Versioning defaults — enabled with default version "1.0".

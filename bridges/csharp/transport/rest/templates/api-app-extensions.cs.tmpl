@@ -10,12 +10,15 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using {{ .Project.Name | pascalcase }}.Application.Services;
+{{- if .Project.HasJobs }}
+using {{ .Project.Name | pascalcase }}.Application.Jobs;
+{{- end }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence;
 {{- if $hasSeed }}
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence.Seeders;
 {{- end }}
 using {{ .Project.Name | pascalcase }}.WebApi.HealthChecks;
-{{- if and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr") }}
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
 using Hangfire;
 {{- end }}
 
@@ -155,11 +158,15 @@ public static class ApplicationBuilderExtensions
             Predicate = _ => false
         });
 
-{{- if and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr") }}
-        // Hangfire dashboard + a periodic data-health/seed job (job only when seed data exists).
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
+        // Hangfire dashboard + recurring jobs: the seed check (only when seed data
+        // exists) and every job declared in project.jobs with its cron schedule.
         app.UseHangfireDashboard();
 {{- if $hasSeed }}
         RecurringJob.AddOrUpdate<DomainSeeder>("seed-check", seeder => seeder.SeedAsync(), Cron.Daily);
+{{- end }}
+{{- range .Project.Jobs }}
+        RecurringJob.AddOrUpdate<{{ .Name | pascalcase }}Job>("{{ .Name }}", job => job.ExecuteAsync(), "{{ .Schedule }}");
 {{- end }}
 {{- end }}
 

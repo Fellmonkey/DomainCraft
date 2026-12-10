@@ -1,0 +1,20 @@
+# DomainCraft deploy preset: project.deploy.target = fly
+# One-time:  fly apps create {{ .Project.Name | lower }}
+# Secrets:   fly secrets set ConnectionStrings__PostgreSQL='...' Jwt__Secret='...' Authentication__Google__ClientId='...' Authentication__Google__ClientSecret='...'
+# Deploy:    fly deploy
+app = "{{ .Project.Name | lower }}"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[http_service]
+  internal_port = {{ .Project.Deploy.Port }}
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

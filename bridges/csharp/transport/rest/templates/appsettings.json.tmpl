@@ -23,6 +23,30 @@
     "SchemaMode": "ensureCreated"
   },
   "AllowedHosts": "*"
+{{- if and .Project.Auth .Project.Auth.Providers }},
+  "Authentication": {
+{{- range $i, $provider := .Project.Auth.Providers }}
+{{- if $i }},
+{{- end }}
+    "{{ $provider.Scheme }}": {
+      "ClientId": "",
+      "ClientSecret": ""
+    }
+{{- end }}
+  }
+{{- end }}
+{{- if and .Project.Email (eq .Project.Email.Provider "smtp") }},
+  "Email": {
+    "From": "{{ if .Project.Email.From }}{{ .Project.Email.From }}{{ else }}no-reply@localhost{{ end }}",
+    "Smtp": {
+      "Host": "localhost",
+      "Port": 587,
+      "UserName": "",
+      "Password": "",
+      "EnableSsl": true
+    }
+  }
+{{- end }}
 {{- if and .Project.CORS .Project.CORS.Enabled .Project.CORS.Origins }},
   "Cors": {
     "AllowedOrigins": [

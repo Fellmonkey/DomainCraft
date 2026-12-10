@@ -1097,6 +1097,64 @@ func TestBuildPreservesZeroValuedProjectBlocks(t *testing.T) {
 	}
 }
 
+func TestBuildSaaSBlocksReachIR(t *testing.T) {
+	t.Parallel()
+	schema := &parser.ParsedSchema{
+		Project: parser.ProjectConfig{
+			Name:  "Test",
+			Deploy: &parser.DeployConfig{Target: "fly"},
+			Jobs: []parser.JobConfig{
+				{Name: "dailyDigest", Schedule: "0 3 * * *"},
+			},
+			Email: &parser.EmailConfig{Provider: "smtp", From: "no-reply@example.com"},
+		},
+		Database: "postgresql",
+		Auth: &parser.AuthConfig{
+			Type:      "jwt",
+			Entity:    "User",
+			Roles:     []string{"Admin", "User"},
+			Providers: []string{"github", "google", "gitlab"},
+		},
+		EntityOrder: []string{"User"},
+		Entities: map[string]*parser.ParsedEntity{
+			"User": {
+				Name:        "User",
+				NamePlural:  "Users",
+				FieldOrder:  []string{"id", "email", "password"},
+				Fields: map[string]*parser.ParsedField{
+					"id":       testutil.MustParsedField(t, "id", "uuid [primary]"),
+					"email":    testutil.MustParsedField(t, "email", "string [required]"),
+					"password": testutil.MustParsedField(t, "password", "string [required]"),
+				},
+			},
+		},
+	}
+
+	project, err := Build(schema)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	// Declaration order is preserved; the unknown wire name is dropped by the
+	// IR builder (the validator rejects it earlier in the pipeline).
+	if len(project.Auth.Providers) != 2 ||
+		project.Auth.Providers[0] != (OAuthProvider{Name: "github", Scheme: "GitHub"}) ||
+		project.Auth.Providers[1] != (OAuthProvider{Name: "google", Scheme: "Google"}) {
+		t.Errorf("Auth.Providers = %+v, want github/GitHub then google/Google", project.Auth.Providers)
+	}
+	if !project.Auth.HasProvider("google") || project.Auth.HasProvider("gitlab") {
+		t.Errorf("HasProvider mismatch: %+v", project.Auth.Providers)
+	}
+	if !project.HasJobs() || project.Jobs[0].Name != "dailyDigest" || project.Jobs[0].Schedule != "0 3 * * *" {
+		t.Errorf("Jobs = %+v, want dailyDigest", project.Jobs)
+	}
+	if project.Email == nil || project.Email.Provider != "smtp" || project.Email.From != "no-reply@example.com" {
+		t.Errorf("Email = %+v, want smtp sender", project.Email)
+	}
+	if project.Deploy == nil || project.Deploy.Target != "fly" {
+		t.Errorf("Deploy = %+v, want fly target", project.Deploy)
+	}
+}
+
 func TestBuildDetachesSeedFromParsedSchema(t *testing.T) {
 	t.Parallel()
 	seedRow := map[string]any{"id": "11111111-1111-4111-8111-111111111111"}

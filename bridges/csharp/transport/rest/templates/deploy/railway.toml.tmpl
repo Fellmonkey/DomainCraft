@@ -1,0 +1,14 @@
+# DomainCraft deploy preset: project.deploy.target = railway
+# One-time:  railway init (link this repo), set variables in the dashboard
+#            (Jwt__Secret, Authentication__Google__ClientId, ...) and attach
+#            a PostgreSQL service; its DATABASE_URL is injected automatically.
+# Deploy:    railway up
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/health"
+sleepApplication = true
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3

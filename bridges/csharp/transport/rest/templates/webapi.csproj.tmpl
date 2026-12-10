@@ -25,6 +25,13 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="{{ index .Packages "jwt_bearer" }}" />
     <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="{{ index .Packages "identity_model" }}" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="{{ index .Packages "identity_model" }}" />
+{{- range .Project.Auth.Providers }}
+{{- if eq .Name "google" }}
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="{{ index $.Packages "oauth_google" }}" />
+{{- else if eq .Name "github" }}
+    <PackageReference Include="AspNet.Security.OAuth.GitHub" Version="{{ index $.Packages "oauth_github" }}" />
+{{- end }}
+{{- end }}
 {{- end }}
     <PackageReference Include="Swashbuckle.AspNetCore" Version="{{ index .Packages "swashbuckle" }}" />
     <PackageReference Include="Swashbuckle.AspNetCore.Annotations" Version="{{ index .Packages "swashbuckle_annotations" }}" />
@@ -34,6 +41,8 @@
     <PackageReference Include="Asp.Versioning.Mvc.ApiExplorer" Version="{{ index .Packages "versioning_api_explorer" }}" />
 {{- if .Project.HasAddon "dapr" }}
     <PackageReference Include="Dapr.AspNetCore" Version="{{ index .Packages "dapr" }}" />
+{{- end }}
+{{- if or (.Project.HasAddon "dapr") (.Project.HasJobs) }}
     <PackageReference Include="Hangfire" Version="{{ index .Packages "hangfire" }}" />
     <PackageReference Include="Hangfire.PostgreSql" Version="{{ index .Packages "hangfire_postgresql" }}" />
 {{- end }}

@@ -37,4 +37,14 @@ public interface IAuthService
     /// (or the first declared role) in a single transaction.
     /// </summary>
     Task<{{ $auth }}?> SetupFirstAdminAsync(string email, string password, CancellationToken cancellationToken = default);
+{{- if and .Project.Auth .Project.Auth.Providers }}
+
+    /// <summary>
+    /// Find-or-create for external (OAuth provider) sign-in: returns the account
+    /// with this email when one exists, otherwise creates it with the default
+    /// role and an unusable random password (the account signs in via its
+    /// provider only; password login keeps working for local accounts).
+    /// </summary>
+    Task<{{ $auth }}> LoginOrRegisterExternalAsync(string email, CancellationToken cancellationToken = default);
+{{- end }}
 }

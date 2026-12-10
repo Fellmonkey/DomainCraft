@@ -39,7 +39,29 @@ type Project struct {
 	// project.infrastructure (queue / cache / secrets). It is the input that
 	// addon bridges like Dapr consume to emit concrete component manifests.
 	Infrastructure *Infrastructure
+	// Jobs are the recurring background jobs declared in project.jobs, in
+	// declaration order. Bridges register each schedule with their scheduler
+	// and scaffold the handler class the developer implements.
+	Jobs []Job
+	// Email is the outbound-mail declaration from project.email, or nil when
+	// the block is absent (bridges then keep their default mail behavior).
+	Email *EmailConfig
 }
+
+// Job is one recurring background job in IR.
+type Job struct {
+	Name     string // declared job name (identifier); bridges derive the handler type name
+	Schedule string // five-field cron expression, validated by specmeta grammar
+}
+
+// EmailConfig is the outbound-mail declaration in IR.
+type EmailConfig struct {
+	Provider string // log | smtp
+	From     string // default sender address, "" when undeclared
+}
+
+// HasJobs returns true when the project declares at least one recurring job.
+func (p *Project) HasJobs() bool { return len(p.Jobs) > 0 }
 
 // Infrastructure represents the project's backing services in IR.
 type Infrastructure struct {
@@ -82,6 +104,28 @@ type AuthConfig struct {
 	Entity    string // resolved entity name
 	Roles     []string
 	Endpoints AuthEndpoints
+	// Providers are the external OAuth providers declared in auth.providers,
+	// in declaration order. Empty for plain jwt login.
+	Providers []OAuthProvider
+}
+
+// OAuthProvider is one external sign-in provider in IR.
+type OAuthProvider struct {
+	Name   string // wire name from domain.yaml ("google", "github")
+	Scheme string // authentication scheme name a bridge registers ("Google", "GitHub")
+}
+
+// HasProvider reports whether the named wire provider is declared.
+func (a *AuthConfig) HasProvider(name string) bool {
+	if a == nil {
+		return false
+	}
+	for _, p := range a.Providers {
+		if p.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // AuthEndpoints controls which auth endpoints are generated.
@@ -131,6 +175,7 @@ type CORSConfig struct {
 type DeployConfig struct {
 	Domain string // API domain (e.g. "localhost", "api.example.com")
 	Port   int    // exposed port (default: 8080)
+	Target string // deploy preset: docker (default) | fly | railway | render
 }
 
 // VersioningConfig controls API versioning and the default version string.

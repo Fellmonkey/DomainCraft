@@ -41,6 +41,13 @@ public static class DependencyInjection
         services.AddScoped<IEmailService, DaprEmailService>();
         services.AddScoped<IStorageService, DaprStorageService>();
         services.AddScoped<ICacheService, DaprCacheService>();
+{{- else if and .Project.Email (eq .Project.Email.Provider "smtp") }}
+        // project.email.provider: smtp — real delivery through the configured
+        // SMTP server (Email:Smtp:* configuration, secrets via env/user-secrets).
+        services.AddScoped<IEventPublisher, InMemoryEventPublisher>();
+        services.AddScoped<IEmailService, SmtpEmailService>();
+        services.AddSingleton<IStorageService, LocalFileStorageService>();
+        services.AddSingleton<ICacheService, InMemoryCacheService>();
 {{- else }}
         // Default — lightweight in-process event publishing, email logging and
         // local-folder storage.

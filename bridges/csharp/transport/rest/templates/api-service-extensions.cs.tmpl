@@ -20,6 +20,9 @@ using System.IO.Compression;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using {{ .Project.Name | pascalcase }}.Application;
+{{- if .Project.HasJobs }}
+using {{ .Project.Name | pascalcase }}.Application.Jobs;
+{{- end }}
 using {{ .Project.Name | pascalcase }}.Domain.Shared;
 using {{ .Project.Name | pascalcase }}.Infrastructure;
 using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence;
@@ -28,10 +31,10 @@ using {{ .Project.Name | pascalcase }}.Infrastructure.Persistence.Seeders;
 {{- end }}
 {{- if .Project.HasAddon "dapr" }}
 using Dapr.Client;
-{{- if gt (len .Project.Entities) 0 }}
+{{- end }}
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
 using Hangfire;
 using Hangfire.PostgreSql;
-{{- end }}
 {{- end }}
 
 namespace {{ .Project.Name | pascalcase }}.WebApi.Extensions;
@@ -185,7 +188,25 @@ public static class ServiceCollectionExtensions
                         return Task.CompletedTask;
                     },
                 };
-            });
+            }){{- if and .Project.Auth .Project.Auth.Providers }}
+            {{- range .Project.Auth.Providers }}
+            {{- if eq .Name "google" }}
+            .AddGoogle(options =>
+            {
+                options.ClientId = configuration["Authentication:Google:ClientId"] ?? throw new InvalidOperationException("Google ClientId not configured (Authentication:Google:ClientId)");
+                options.ClientSecret = configuration["Authentication:Google:ClientSecret"] ?? throw new InvalidOperationException("Google ClientSecret not configured (Authentication:Google:ClientSecret)");
+            })
+            {{- else if eq .Name "github" }}
+            .AddGitHub(options =>
+            {
+                options.ClientId = configuration["Authentication:GitHub:ClientId"] ?? throw new InvalidOperationException("GitHub ClientId not configured (Authentication:GitHub:ClientId)");
+                options.ClientSecret = configuration["Authentication:GitHub:ClientSecret"] ?? throw new InvalidOperationException("GitHub ClientSecret not configured (Authentication:GitHub:ClientSecret)");
+                options.Scope.Add("user:email");
+            })
+            {{- end }}
+            {{- end }}
+            .AddCookie();
+            {{- end }}
 
         // Authorization
         services.AddAuthorization(options =>
@@ -225,10 +246,10 @@ public static class ServiceCollectionExtensions
         services.AddDaprClient();
 {{- end }}
 
-{{- if and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr") }}
-        // Background processing (Hangfire) — the recurring seed/health job is stored in
-        // the same PostgreSQL database. Jobs are lightweight and durable; swap for a
-        // distributed worker (e.g. via Dapr actors) as the workload grows.
+{{- if or (and (gt (len .Project.Entities) 0) (.Project.HasAddon "dapr")) (.Project.HasJobs) }}
+        // Background processing (Hangfire) — enabled by declared project.jobs or
+        // the dapr addon. Recurring schedules from domain.yaml are registered in
+        // MapWebApiEndpoints; handlers live in src/Application/Jobs/Jobs.cs.
         services.AddHangfire(config => config
             .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
             .UseSimpleAssemblyNameTypeSerializer()
@@ -236,6 +257,9 @@ public static class ServiceCollectionExtensions
             .UsePostgreSqlStorage(options =>
                 options.UseNpgsqlConnection(configuration.GetConnectionString("PostgreSQL") ?? "")));
         services.AddHangfireServer();
+{{- range .Project.Jobs }}
+        services.AddScoped<{{ .Name | pascalcase }}Job>();
+{{- end }}
 {{- end }}
 
 {{- if .Project.HasVersioning }}

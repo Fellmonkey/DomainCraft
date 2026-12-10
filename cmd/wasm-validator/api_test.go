@@ -387,7 +387,7 @@ func TestWasmApiContracts(t *testing.T) {
 		{
 			name: "goParseDomain",
 			got:  ParseDomainYAML("project:\n  name: Bench\nentities: {}\n"),
-			want: `{"project":{"name":"Bench","deploy":{"domain":"localhost","port":8080},"versioning":{"enabled":true,"default_version":"1.0"},"rate_limit":{"enabled":true,"policy":"fixed","permit_limit":100,"window_seconds":60},"pagination":{"default_page_size":20,"max_page_size":200}},"database":"postgresql","auth":{"type":"none","endpoints":{"login":null,"register":null,"me":null,"setup":null}},"apiStyle":"rest","entities":{}}`,
+			want: `{"project":{"name":"Bench","deploy":{"domain":"localhost","port":8080,"target":"docker"},"versioning":{"enabled":true,"default_version":"1.0"},"rate_limit":{"enabled":true,"policy":"fixed","permit_limit":100,"window_seconds":60},"pagination":{"default_page_size":20,"max_page_size":200}},"database":"postgresql","auth":{"type":"none","endpoints":{"login":null,"register":null,"me":null,"setup":null}},"apiStyle":"rest","entities":{}}`,
 		},
 		{
 			name: "goValidate-bad-yaml",
