@@ -35,6 +35,14 @@
 {{- end }}
   }
 {{- end }}
+{{- /* FrontendUrl: where OAuth callbacks and auth-email links redirect the
+       browser. Defaults to the first CORS origin; override with the
+       Auth__FrontendUrl env var. */}}
+{{- if and .Project.Auth (or .Project.Auth.Providers .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset) .Project.CORS .Project.CORS.Enabled .Project.CORS.Origins }},
+  "Auth": {
+    "FrontendUrl": "{{ index .Project.CORS.Origins 0 }}"
+  }
+{{- end }}
 {{- if and .Project.Email (eq .Project.Email.Provider "smtp") }},
   "Email": {
     "From": "{{ if .Project.Email.From }}{{ .Project.Email.From }}{{ else }}no-reply@localhost{{ end }}",

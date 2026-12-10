@@ -36,12 +36,18 @@ const saasFullDomain = `project:
   email:
     provider: smtp
     from: "no-reply@example.com"
+  cors:
+    enabled: true
+    origins: ["http://localhost:5173"]
 database: postgresql
 auth:
   type: jwt
   entity: User
   roles: [Admin, User]
   providers: [google, github]
+  endpoints:
+    verify: true
+    reset: true
 entities:
   User:
     fields:
@@ -49,6 +55,7 @@ entities:
       email: string [required, email]
       password: string [required, hidden]
       role: string [required, default:User]
+      emailConfirmed: boolean [required, default:false]
 `
 
 func readTree(t *testing.T, root string) map[string]string {
@@ -102,6 +109,7 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		for _, marker := range []string{
 			"AddGoogle", "AddGitHub", "SmtpEmailService", "LoginOrRegisterExternalAsync",
 			"DailyDigestJob", "Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub",
+			"RequestPasswordResetAsync", "VerifyEmailAsync", "verify-email", "forgot-password",
 		} {
 			if strings.Contains(joined, marker) {
 				t.Errorf("baseline output contains %q; SaaS blocks leaked into the no-blocks variant", marker)
@@ -126,9 +134,19 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			"src/WebApi/Controllers/UserController.g.cs": {
 				`oauth/google`, `oauth/github-callback`, "OAuthGoogleCallback", "OAuthGitHubCallback",
 				"LoginOrRegisterExternalAsync", `AuthenticateAsync("GitHub")`,
+				`"verify-email"`, `"resend-verification"`, `"forgot-password"`, `"reset-password"`,
+				"auth/callback#token=",
 			},
 			"src/Application/Services/IAuthService.g.cs": {
 				"LoginOrRegisterExternalAsync",
+				"RequestEmailVerificationAsync", "VerifyEmailAsync",
+				"RequestPasswordResetAsync", "ResetPasswordAsync",
+			},
+			"src/Application/Generated/AuthService.g.cs": {
+				"CreateAuthToken", `"verify-email"`, `"reset-password"`,
+			},
+			"src/WebApi/Controllers/CustomController.cs": {
+				"webhooks/incoming", "Ping",
 			},
 			"src/Application/Jobs/Jobs.cs": {
 				"class DailyDigestJob", "ExecuteAsync",
@@ -147,7 +165,7 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 				"Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub", "Hangfire",
 			},
 			"src/WebApi/appsettings.json": {
-				`"Google"`, `"GitHub"`, `"Smtp"`,
+				`"Google"`, `"GitHub"`, `"Smtp"`, `"FrontendUrl": "http://localhost:5173"`,
 			},
 			"fly.toml": {
 				"internal_port = 8080", "fly deploy",
@@ -180,6 +198,11 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		}
 		if !strings.Contains(string(typesData), `AuthProviders = ["google", "github"] as const`) {
 			t.Errorf("ts types missing AuthProviders const:\n%s", typesData)
+		}
+		for _, marker := range []string{"VerifyEmailRequest", "ForgotPasswordRequest", "ResetPasswordRequest"} {
+			if !strings.Contains(string(typesData), marker) {
+				t.Errorf("ts types missing %q for enabled verify/reset endpoints", marker)
+			}
 		}
 		tsBase := t.TempDir()
 		generateFixture(t, saasBaselineDomain, filepath.Join("..", "..", "bridges", "typescript", "core"), tsBase)

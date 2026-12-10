@@ -134,6 +134,57 @@ public class {{ $authType }}Controller : ControllerBase
         entity.Password = string.Empty;
         return Ok(entity);
     }
+{{- else if eq .Operation "verify" }}
+
+    [Http{{ title (lower .Method) }}("verify-email")]
+    [AllowAnonymous]
+    public async Task<IActionResult> VerifyEmail([FromBody] VerifyEmailRequest request)
+    {
+        var ok = await _authService.VerifyEmailAsync(request.Token);
+        if (!ok)
+            return BadRequest(new { message = "Invalid or expired verification token" });
+
+        return Ok(new { message = "Email verified" });
+    }
+{{- else if eq .Operation "resend" }}
+
+    /// <summary>
+    /// (Re)send the verification email. Always 202 with the same body
+    /// whether or not the account exists or is already confirmed.
+    /// </summary>
+    [Http{{ title (lower .Method) }}("resend-verification")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ResendVerification([FromBody] ForgotPasswordRequest request)
+    {
+        await _authService.RequestEmailVerificationAsync(request.Email);
+        return Accepted(new { message = "If an account exists for that email, a verification link has been sent" });
+    }
+{{- else if eq .Operation "forgot" }}
+
+    /// <summary>
+    /// Always 202 with the same body whether or not the account exists
+    /// (anti-enumeration); when it does, a reset email with a 1-hour token
+    /// is sent through the configured mail provider.
+    /// </summary>
+    [Http{{ title (lower .Method) }}("forgot-password")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request)
+    {
+        await _authService.RequestPasswordResetAsync(request.Email);
+        return Accepted(new { message = "If an account exists for that email, a reset link has been sent" });
+    }
+{{- else if eq .Operation "reset" }}
+
+    [Http{{ title (lower .Method) }}("reset-password")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest request)
+    {
+        var ok = await _authService.ResetPasswordAsync(request.Token, request.Password);
+        if (!ok)
+            return BadRequest(new { message = "Invalid or expired reset token" });
+
+        return Ok(new { message = "Password reset" });
+    }
 {{- end }}
 {{- end }}
 
@@ -163,7 +214,15 @@ public class {{ $authType }}Controller : ControllerBase
             return BadRequest(new { message = "External account has no email address" });
 
         var entity = await _authService.LoginOrRegisterExternalAsync(email);
-        return Ok(new { token = GenerateJwtToken(entity) });
+        var token = GenerateJwtToken(entity);
+        var frontendUrl = _configuration["Auth:FrontendUrl"];
+        if (!string.IsNullOrWhiteSpace(frontendUrl))
+        {
+            // The fragment is never sent to a server, so the token stays out
+            // of logs and Referer headers. The SPA reads it on /auth/callback.
+            return Redirect($"{frontendUrl.TrimEnd('/')}/auth/callback#token={Uri.EscapeDataString(token)}");
+        }
+        return Ok(new { token });
     }
 {{- end }}
 {{- end }}
@@ -213,3 +272,25 @@ public class RegisterRequest
     public string Email { get; set; } = "";
     public string Password { get; set; } = "";
 }
+{{- if .Project.Auth.Endpoints.HasVerify }}
+
+public class VerifyEmailRequest
+{
+    public string Token { get; set; } = "";
+}
+{{- end }}
+{{- if or .Project.Auth.Endpoints.HasReset .Project.Auth.Endpoints.HasVerify }}
+
+public class ForgotPasswordRequest
+{
+    public string Email { get; set; } = "";
+}
+{{- end }}
+{{- if .Project.Auth.Endpoints.HasReset }}
+
+public class ResetPasswordRequest
+{
+    public string Token { get; set; } = "";
+    public string Password { get; set; } = "";
+}
+{{- end }}

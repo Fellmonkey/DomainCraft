@@ -11,6 +11,16 @@ using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using {{ .Project.Name | pascalcase }}.Domain.Shared;
+{{- /* Alias every enum this entity uses: an enum named like a BCL type
+       (TaskStatus vs System.Threading.Tasks.TaskStatus, reachable via the
+       implicit usings) would otherwise make the property type ambiguous. */}}
+{{- $seenEnums := dict }}
+{{- range .Entity.Fields }}
+{{- if and .IsEnum (not (index $seenEnums .EnumTypeName)) }}
+{{- $seenEnums = set $seenEnums .EnumTypeName true }}
+using {{ .EnumTypeName }} = {{ $.Project.Name | pascalcase }}.Domain.Shared.{{ .EnumTypeName }};
+{{- end }}
+{{- end }}
 
 namespace {{ .Project.Name | pascalcase }}.Domain.Entities;
 

@@ -39,6 +39,14 @@ templates:
     source: templates/auth-controller.cs.tmpl
     target: "src/WebApi/Controllers/{{ .Project.Auth.Entity }}Controller.g.cs"
     when: hasAuth
+  # Developer-owned scaffold for custom actions the model does not describe
+  # (provider webhooks, uploads, one-off operations): add your own plain
+  # controller files next to it — MVC discovers them, this file only shows
+  # the supported shape once.
+  - for: project
+    source: templates/custom-controller.cs.tmpl
+    target: "src/WebApi/Controllers/CustomController.cs"
+    overwrite: false
   - for: project
     source: templates/api-service-extensions.cs.tmpl
     target: "src/WebApi/Extensions/ServiceCollectionExtensions.g.cs"
