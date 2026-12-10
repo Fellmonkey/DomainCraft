@@ -432,6 +432,13 @@ func (v *Validator) validateAuth() []ValidationError {
 		}
 	}
 
+	// Verify/reset are opt-in lifecycle endpoints: declaring them without
+	// jwt auth is an authoring error, same rule as OAuth providers above.
+	if (auth.Endpoints.HasVerify() || auth.Endpoints.HasReset()) && auth.Type != specmeta.AuthTypeJWT {
+		errs = append(errs, invalidf("<schema>", "",
+			"auth.endpoints.verify/reset require auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
+	}
+
 	if !specmeta.IsAuthEnabled(auth.Type) {
 		return errs
 	}
@@ -453,6 +460,20 @@ func (v *Validator) validateAuth() []ValidationError {
 		if specmeta.FindAuthEntity(v.schema.EntityOrder, entityFields) == "" {
 			errs = append(errs, invalidf("<schema>", "",
 				"auth.type is %q but no entity has both 'email' and 'password' fields; specify auth.entity explicitly", auth.Type))
+		}
+	}
+
+	// Email verification needs somewhere to record the confirmed state: the
+	// auth entity must declare a boolean emailConfirmed field (explicit in
+	// domain.yaml, not injected — bridges read it by name like `role`).
+	if auth.Endpoints.HasVerify() {
+		entityName := auth.Entity
+		if entityName == "" {
+			entityName = specmeta.FindAuthEntity(v.schema.EntityOrder, v.buildEntityFields())
+		}
+		if entity := v.schema.Entities[entityName]; entity != nil && !authEntityHasConfirmedField(entity) {
+			errs = append(errs, invalidf("<schema>", "",
+				"auth.endpoints.verify requires entity %q to declare a boolean field 'emailConfirmed' (e.g. `emailConfirmed: boolean [required, default:false]`)", entityName))
 		}
 	}
 
@@ -502,6 +523,23 @@ func (v *Validator) validateAuth() []ValidationError {
 	return errs
 }
 
+// authEntityHasConfirmedField reports whether the auth entity declares the
+// boolean emailConfirmed field the verify-email flow records state in.
+func authEntityHasConfirmedField(entity *parser.ParsedEntity) bool {
+	if entity == nil {
+		return false
+	}
+	for _, field := range entity.Fields {
+		if field == nil || field.FieldDefinition == nil {
+			continue
+		}
+		if strings.EqualFold(field.Name, "emailConfirmed") && field.Type == specmeta.FieldTypeBoolean {
+			return true
+		}
+	}
+	return false
+}
+
 // --- enum-level ---
 
 // buildEntityFields returns entity name -> field order mapping for specmeta helpers.
@@ -538,6 +576,10 @@ func (v *Validator) validateEnums() []ValidationError {
 		if !specmeta.IsValidIdentifier(name) {
 			errs = append(errs, invalid("<enum>", name,
 				"enum name is not a valid identifier"))
+		}
+		if reservedTypeNames[name] {
+			errs = append(errs, warnf("<enum>", name,
+				"enum name %q collides with a BCL type name reachable via implicit usings in generated code; consider renaming it", name))
 		}
 		if len(values) == 0 {
 			errs = append(errs, invalid("<enum>", name,
@@ -595,6 +637,20 @@ func (v *Validator) validateEnums() []ValidationError {
 
 // --- entity-level ---
 
+// reservedTypeNames are BCL type names reachable through the implicit
+// usings of shipped bridges (notably System.Threading.Tasks.Task and
+// TaskStatus in C#). An entity or enum declared with one of these names
+// compiles ambiguously in the C# bridge today, so validation warns at
+// authoring time instead of letting the first build fail with CS0104.
+var reservedTypeNames = map[string]bool{
+	"Task": true, "TaskStatus": true, "Event": true, "Uri": true,
+	"Guid": true, "String": true, "Object": true, "Array": true,
+	"Console": true, "Math": true, "Exception": true, "Convert": true,
+	"Stream": true, "File": true, "Path": true, "Directory": true,
+	"Random": true, "Type": true, "Delegate": true, "Enum": true,
+	"ValueType": true, "DateTime": true, "Boolean": true,
+}
+
 func (v *Validator) validateEntity(entityName string, entity *parser.ParsedEntity) []ValidationError {
 	var errs []ValidationError
 
@@ -602,6 +658,11 @@ func (v *Validator) validateEntity(entityName string, entity *parser.ParsedEntit
 	if !specmeta.IsValidIdentifier(entityName) {
 		errs = append(errs, invalid(entityName, "",
 			"entity name is not a valid identifier"))
+	}
+	if reservedTypeNames[entityName] {
+		errs = append(errs, warnf(entityName, "",
+			"entity name %q collides with a BCL type name (%s) reachable via implicit usings in generated code; consider renaming it",
+			entityName, entityName))
 	}
 
 	// old_name is a rename hint; like a field's old_name it must be a valid

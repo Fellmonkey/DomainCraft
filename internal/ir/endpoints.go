@@ -101,7 +101,8 @@ func (e Entity) Endpoints() []Endpoint {
 }
 
 // AuthEndpoints returns the project-level auth endpoint contract (login /
-// register / me / setup) when authentication is enabled. It shares the same
+// register / me / setup, plus opt-in verify/forgot/reset) when authentication
+// is enabled. It shares the same
 // Endpoint shape as entity routes; auth endpoints carry no permission plan and
 // mark their anonymous routes with Anonymous.
 func (p *Project) AuthEndpoints() []Endpoint {
@@ -112,7 +113,10 @@ func (p *Project) AuthEndpoints() []Endpoint {
 	if entity == "" {
 		return nil
 	}
-	base := "api/" + entity
+	// Lowercased like the route every shipped bridge registers
+	// (api/<entity>): endpoint paths are the cross-bridge contract, and
+	// routers are not uniformly case-insensitive.
+	base := "api/" + strings.ToLower(entity)
 
 	// Same shape as entity routes, but no permission plan: anonymous routes are
 	// marked with Anonymous and /me stays authenticated.
@@ -127,6 +131,14 @@ func (p *Project) AuthEndpoints() []Endpoint {
 		{p.Auth.Endpoints.HasRegister, "POST", "register", "/register", true, true, 201, []int{400, 409, 429}},
 		{p.Auth.Endpoints.HasMe, "GET", "me", "/me", false, false, 200, []int{401, 404, 429}},
 		{p.Auth.Endpoints.HasSetup, "POST", "setup", "/setup", true, true, 201, []int{400, 409, 429}},
+		// Verify/reset are opt-in (see parser.AuthEndpoints): when enabled they
+		// join the same contract, anonymous like register/setup. forgot always
+		// answers 202 with the same body (anti-enumeration), the two token
+		// endpoints answer 400 on invalid/expired tokens.
+		{p.Auth.Endpoints.HasVerify, "POST", "verify", "/verify-email", true, true, 200, []int{400, 429}},
+		{p.Auth.Endpoints.HasVerify, "POST", "resend", "/resend-verification", true, true, 202, []int{400, 429}},
+		{p.Auth.Endpoints.HasReset, "POST", "forgot", "/forgot-password", true, true, 202, []int{400, 429}},
+		{p.Auth.Endpoints.HasReset, "POST", "reset", "/reset-password", true, true, 200, []int{400, 429}},
 	}
 
 	var endpoints []Endpoint

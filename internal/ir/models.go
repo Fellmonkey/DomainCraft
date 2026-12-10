@@ -134,6 +134,11 @@ type AuthEndpoints struct {
 	HasRegister bool
 	HasMe       bool
 	HasSetup    bool
+	// HasVerify enables email verification (opt-in in the parser contract:
+	// false unless domain.yaml sets auth.endpoints.verify: true).
+	HasVerify bool
+	// HasReset enables forgot/reset password (opt-in, same as HasVerify).
+	HasReset bool
 }
 
 // HasAuth returns true if authentication is enabled.

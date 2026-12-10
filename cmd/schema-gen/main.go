@@ -209,6 +209,8 @@ func schemaDefs() map[string]any {
 			"register": map[string]any{"type": "boolean", "description": "Generate register endpoint (default: true)"},
 			"me":       map[string]any{"type": "boolean", "description": "Generate /me endpoint (default: true)"},
 			"setup":    map[string]any{"type": "boolean", "description": "Generate /setup endpoint that bootstraps the first Admin (default: true)"},
+			"verify":   map[string]any{"type": "boolean", "description": "Generate email verification endpoints (opt-in, default: false; requires a boolean emailConfirmed field on the auth entity)"},
+			"reset":    map[string]any{"type": "boolean", "description": "Generate forgot/reset password endpoints (opt-in, default: false)"},
 		}, nil, ""),
 	}
 }
