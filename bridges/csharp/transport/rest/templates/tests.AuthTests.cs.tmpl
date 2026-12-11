@@ -23,6 +23,23 @@
 {{- $hasReset = .Project.Auth.Endpoints.HasReset }}
 {{- $hasRefresh = .Project.Auth.Endpoints.HasRefresh }}
 {{- end }}
+{{- $hasProviders := false }}
+{{- if .Project.HasAuth }}
+{{- if .Project.Auth.Providers }}{{- $hasProviders = true }}{{- end }}
+{{- end }}
+{{- $hasFiles := .Project.HasFiles }}
+{{- $roleProp := "" }}
+{{- $roleIsEnum := false }}
+{{- $roleEnumType := "" }}
+{{- $hasAdminRole := false }}
+{{- if .Project.HasAuth }}
+{{- range .Project.Auth.Roles }}{{ if eq . "Admin" }}{{ $hasAdminRole = true }}{{ end }}{{ end }}
+{{- if .Project.AuthEntity }}
+{{- range .Project.AuthEntity.Fields }}
+{{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "role") }}{{ $roleProp = .Name | pascalcase }}{{ $roleIsEnum = .IsEnum }}{{ $roleEnumType = .EnumTypeName }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
 using System;
 using System.Linq;
 using System.Net;
@@ -32,6 +49,17 @@ using System.Text.Json;
 using System.Threading.Tasks;
 {{- if or $hasVerify $hasReset }}
 using System.Text.RegularExpressions;
+{{- end }}
+{{- if $hasProviders }}
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+{{- end }}
+{{- if or $hasProviders $hasFiles }}
+using Microsoft.Extensions.DependencyInjection;
+{{- end }}
+{{- if $hasFiles }}
+using System.Text;
+using Microsoft.EntityFrameworkCore;
 {{- end }}
 using Xunit;
 using {{ $proj }}.Domain.Entities;
@@ -294,6 +322,223 @@ public partial class ApiTests
 
         var refreshAfterLogin = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/refresh", new { refreshToken = newRefreshToken });
         Assert.Equal(HttpStatusCode.OK, refreshAfterLogin.StatusCode);
+    }
+{{- end }}
+{{- end }}
+{{- if $hasProviders }}
+    // ===== OAuth providers (provider-mock: TestOAuthHandler/TestOAuthSchemeProvider in ApiTests) =====
+{{- range .Project.Auth.Providers }}
+
+    [Fact]
+    public async Task Auth_OAuth{{ .Scheme }}Callback_Success_RedirectsWithToken_AndMeWorks()
+    {
+        var email = $"oauth_{Guid.NewGuid():N}@example.com";
+        TestOAuthHandler.CurrentMode = TestOAuthHandler.Mode.Success;
+        TestOAuthHandler.TestEmail = email;
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ .Name }}-callback");
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location?.ToString() ?? "";
+        Assert.StartsWith("https://frontend.example.test/auth/callback#token=", location);
+        var token = Uri.UnescapeDataString(location.Substring("https://frontend.example.test/auth/callback#token=".Length));
+        Assert.False(string.IsNullOrWhiteSpace(token));
+{{- if $meEnabled }}
+
+        using var meRequest = new HttpRequestMessage(HttpMethod.Get, "/api/{{ $authRoute }}/me");
+        meRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        var me = await _client.SendAsync(meRequest);
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+        Assert.Contains(email, await me.Content.ReadAsStringAsync());
+
+        // Find-or-create: a second sign-in with the same provider email reuses
+        // the account instead of failing on a duplicate.
+        var again = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ .Name }}-callback");
+        Assert.Equal(HttpStatusCode.Redirect, again.StatusCode);
+{{- end }}
+    }
+
+    [Fact]
+    public async Task Auth_OAuth{{ .Scheme }}Callback_SuccessWithoutFrontendUrl_ReturnsJsonToken()
+    {
+        var email = $"oauth_{Guid.NewGuid():N}@example.com";
+        TestOAuthHandler.CurrentMode = TestOAuthHandler.Mode.Success;
+        TestOAuthHandler.TestEmail = email;
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Auth:FrontendUrl", "");
+            builder.ConfigureAppConfiguration((context, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?> { ["Auth:FrontendUrl"] = "" }));
+        });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ .Name }}-callback");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var content = await response.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var token = content.GetProperty("token").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(token));
+    }
+
+    [Fact]
+    public async Task Auth_OAuth{{ .Scheme }}Callback_Failure_ReturnsUnauthorized()
+    {
+        TestOAuthHandler.CurrentMode = TestOAuthHandler.Mode.Failure;
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ .Name }}-callback");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Auth_OAuth{{ .Scheme }}Callback_NoEmail_ReturnsBadRequest()
+    {
+        TestOAuthHandler.CurrentMode = TestOAuthHandler.Mode.NoEmail;
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ .Name }}-callback");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+{{- end }}
+{{- end }}
+{{- if and $hasFiles $registerEnabled $loginEnabled }}
+    // ===== File ownership (uploader prefix, Admin bypass, legacy keys) =====
+
+    private async Task<string> RegisterAndLoginTokenAsync(string email)
+    {
+        var register = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/register", new { email, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.Created, register.StatusCode);
+{{ if $hasVerify }}        await VerifyCapturedEmailAsync(email);
+{{ end }}        var login = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/login", new { email, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var content = await login.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var token = content.GetProperty("token").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(token));
+        return token!;
+    }
+
+    private static HttpRequestMessage NewBearerRequest(HttpMethod method, string url, string token, HttpContent? content = null)
+    {
+        var request = new HttpRequestMessage(method, url);
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        if (content != null)
+        {
+            request.Content = content;
+        }
+        return request;
+    }
+
+    private static MultipartFormDataContent NewFileUploadContent(string bytes)
+    {
+        var content = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(Encoding.UTF8.GetBytes(bytes));
+        fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
+        content.Add(fileContent, "file", "note.txt");
+        return content;
+    }
+
+    private async Task<string> UploadAsTokenAsync(string token, string bytes)
+    {
+        using var request = NewBearerRequest(HttpMethod.Post, "/api/files/upload", token, NewFileUploadContent(bytes));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var content = await response.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var key = content.GetProperty("key").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(key));
+        return key!;
+    }
+
+    [Fact]
+    public async Task Files_OwnerDownloadsAndDeletes_OtherUserForbidden()
+    {
+        var ownerToken = await RegisterAndLoginTokenAsync($"owner_{Guid.NewGuid():N}@example.com");
+        var otherToken = await RegisterAndLoginTokenAsync($"other_{Guid.NewGuid():N}@example.com");
+        var key = await UploadAsTokenAsync(ownerToken, "owner-bytes");
+        var escaped = Uri.EscapeDataString(key);
+
+        // The owner downloads and deletes their own upload.
+        var own = await _client.SendAsync(NewBearerRequest(HttpMethod.Get, $"/api/files/download?key={escaped}", ownerToken));
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        Assert.Contains("owner-bytes", await own.Content.ReadAsStringAsync());
+
+        // Another authenticated user can neither download nor delete it.
+        var foreign = await _client.SendAsync(NewBearerRequest(HttpMethod.Get, $"/api/files/download?key={escaped}", otherToken));
+        Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
+        var foreignDelete = await _client.SendAsync(NewBearerRequest(HttpMethod.Delete, $"/api/files?key={escaped}", otherToken));
+        Assert.Equal(HttpStatusCode.Forbidden, foreignDelete.StatusCode);
+
+        var deleted = await _client.SendAsync(NewBearerRequest(HttpMethod.Delete, $"/api/files?key={escaped}", ownerToken));
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        var gone = await _client.SendAsync(NewBearerRequest(HttpMethod.Get, $"/api/files/download?key={escaped}", ownerToken));
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+    }
+
+    [Fact]
+    public async Task Files_LegacyKey_DownloadAllowed_DeleteForbiddenForNonAdmin()
+    {
+        var token = await RegisterAndLoginTokenAsync($"legacy_{Guid.NewGuid():N}@example.com");
+
+        // Seed an object written before ownership prefixes existed (or by a
+        // service directly): no "u{ownerId}_" prefix.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var storage = scope.ServiceProvider.GetRequiredService<{{ $proj }}.Application.Storage.IStorageService>();
+            using var stream = new System.IO.MemoryStream(Encoding.UTF8.GetBytes("legacy-bytes"));
+            await storage.PutAsync("legacy.txt", stream, "text/plain");
+        }
+
+        var download = await _client.SendAsync(NewBearerRequest(HttpMethod.Get, "/api/files/download?key=legacy.txt", token));
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+
+        var delete = await _client.SendAsync(NewBearerRequest(HttpMethod.Delete, "/api/files?key=legacy.txt", token));
+        Assert.Equal(HttpStatusCode.Forbidden, delete.StatusCode);
+    }
+
+    [Fact]
+    public async Task Files_Unauthenticated_ReturnsUnauthorized()
+    {
+        var download = await _client.GetAsync("/api/files/download?key=legacy.txt");
+        Assert.Equal(HttpStatusCode.Unauthorized, download.StatusCode);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/files/upload") { Content = NewFileUploadContent("anon") };
+        var upload = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, upload.StatusCode);
+    }
+{{- if and $roleProp $hasAdminRole }}
+
+    [Fact]
+    public async Task Files_AdminBypassesOwnership()
+    {
+        var adminEmail = $"admin_{Guid.NewGuid():N}@example.com";
+        var ownerEmail = $"owner_{Guid.NewGuid():N}@example.com";
+        var register = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/register", new { email = adminEmail, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.Created, register.StatusCode);
+{{ if $hasVerify }}        await VerifyCapturedEmailAsync(adminEmail);
+{{ end }}
+        // Promote directly in the database: the register endpoint only ever
+        // creates the default role, by design.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<{{ $proj }}.Infrastructure.Persistence.DomainDbContext>();
+            var user = await db.Set<{{ .Project.Auth.Entity }}>().FirstAsync(u => u.Email == adminEmail);
+            user.{{ $roleProp }} = {{ if $roleIsEnum }}{{ $proj }}.Domain.Shared.{{ $roleEnumType }}.Admin{{ else }}"Admin"{{ end }};
+            await db.SaveChangesAsync();
+        }
+
+        var adminLogin = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/login", new { email = adminEmail, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.OK, adminLogin.StatusCode);
+        var adminContent = await adminLogin.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var adminToken = adminContent.GetProperty("token").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(adminToken));
+
+        var ownerToken = await RegisterAndLoginTokenAsync(ownerEmail);
+        var key = await UploadAsTokenAsync(ownerToken, "admin-bypass");
+        var escaped = Uri.EscapeDataString(key);
+
+        var download = await _client.SendAsync(NewBearerRequest(HttpMethod.Get, $"/api/files/download?key={escaped}", adminToken!));
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+
+        var delete = await _client.SendAsync(NewBearerRequest(HttpMethod.Delete, $"/api/files?key={escaped}", adminToken!));
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
     }
 {{- end }}
 {{- end }}
