@@ -20,6 +20,10 @@
     .dc-db-seg-btn { display: inline-flex; align-items: center; height: 28px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--dc-text-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background-color 150ms var(--dc-ease), color 150ms var(--dc-ease); }
     .dc-db-seg-btn.active { background: var(--dc-primary); color: #ffffff; }
     .dc-db-seg-btn:not(.active):hover { color: var(--dc-text); }
+    /* Chips/segment switch instantly: the 180ms/150ms color transitions make
+       the active highlight cross-fade (flash) on every switch. */
+    .dc-fchip { transition: none; }
+    .dc-db-seg-btn { transition: none; }
     .dc-db-facets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; }
     .dc-db-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
     .dc-db-card { display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid var(--dc-border); border-radius: var(--dc-radius); background: var(--dc-surface); box-shadow: var(--dc-shadow-card); color: var(--dc-text); transition: border-color 150ms var(--dc-ease); }

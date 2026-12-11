@@ -29,6 +29,9 @@
       .dc-ent2-drawer { animation: none; }
       .dc-ent2-drawer-backdrop { animation: dc-ent2-fade 120ms ease-out; }
     }
+    /* Chips switch instantly: the helpers 180ms color transition makes the
+       active highlight cross-fade (flash) on every filter switch. */
+    .dc-fchip { transition: none; }
   </style>
   <script>
     document.addEventListener('alpine:init', () => {
@@ -786,7 +789,7 @@
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
                 <input type="search" placeholder="Search" aria-label="Search rows" x-model="search" @input.debounce.400ms="page = 1; load()">
               </label>
-              <span x-show="loading && hasLoaded" x-cloak aria-live="polite" style="color: var(--dc-text-3); font-size: 0.8125rem; white-space: nowrap;">Updating…</span>
+              <span x-cloak aria-live="polite" :style="loading && hasLoaded ? { visibility: 'visible' } : { visibility: 'hidden' }" style="color: var(--dc-text-3); font-size: 0.8125rem; white-space: nowrap;">Updating…</span>
               {{- range $f := .Entity.Fields }}
               {{- if and (not ($f.IsFeatureField)) (not $f.IsHidden) (not $f.IsArray) $f.IsEnum (not $f.IsRelation) }}
               <span class="dc-section-label">{{ humanize $f.Name | title }}</span>

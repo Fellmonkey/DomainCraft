@@ -664,6 +664,10 @@ ok(index.includes("ago(item.ts)") && index.includes("dc-cmdk-time"), "index.html
 ok(index.includes("dc-cmdk-chip"), "index.html: entity/recent chip class present");
 ok(index.includes(".dc-cmdk-item:hover"), "index.html: cmdk item hover rule present");
 ok(!/transition:\s*all/.test(index), "index.html: no transition:all in palette upgrade");
+ok(cmdkOrders16.includes(".dc-fchip { transition: none; }"), "orders.html: filter chips switch without color transition (no flicker)");
+ok(cmdkOrders16.includes("visibility"), "orders.html: Updating hint reserves layout space via visibility");
+const dbPage17 = readPage("database.html");
+ok(dbPage17.includes(".dc-db-seg-btn { transition: none; }"), "database.html: segment buttons switch without color transition");
 
 // --- 15. Inline cell edit, view drawer, Settings page, relation graph -------
 // Inline edit: EDITABLE is emitted from the IR (scalar kinds only: text,
