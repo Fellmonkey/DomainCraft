@@ -195,6 +195,12 @@ func (p *Project) AuthEndpoints() []Endpoint {
 		{p.Auth.Endpoints.HasVerify, "POST", "resend", "/resend-verification", true, true, 202, []int{400, 429}},
 		{p.Auth.Endpoints.HasReset, "POST", "forgot", "/forgot-password", true, true, 202, []int{400, 429}},
 		{p.Auth.Endpoints.HasReset, "POST", "reset", "/reset-password", true, true, 200, []int{400, 429}},
+		// Refresh/logout are opt-in (see parser.AuthEndpoints): refresh
+		// rotates the token (the presented one is revoked on redeem) and
+		// answers 401 on invalid/expired/revoked tokens; logout always
+		// answers 204 (idempotent revoke).
+		{p.Auth.Endpoints.HasRefresh, "POST", "refresh", "/refresh", true, true, 200, []int{400, 401, 429}},
+		{p.Auth.Endpoints.HasRefresh, "POST", "logout", "/logout", true, true, 204, []int{400, 429}},
 	}
 
 	var endpoints []Endpoint

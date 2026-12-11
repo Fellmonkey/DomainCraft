@@ -436,6 +436,7 @@ func convertAuth(source *parser.AuthConfig, schema *parser.ParsedSchema) *AuthCo
 			HasSetup:    setup,
 			HasVerify:   source.Endpoints.HasVerify(),
 			HasReset:    source.Endpoints.HasReset(),
+			HasRefresh:  source.Endpoints.HasRefresh(),
 		},
 	}
 }

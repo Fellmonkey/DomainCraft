@@ -94,6 +94,10 @@
           "description": "Generate /me endpoint (default: true)",
           "type": "boolean"
         },
+        "refresh": {
+          "description": "Generate refresh-token sessions: login also returns a refresh token, POST /refresh rotates it, POST /logout revokes it (opt-in, default: false)",
+          "type": "boolean"
+        },
         "register": {
           "description": "Generate register endpoint (default: true)",
           "type": "boolean"

@@ -480,6 +480,10 @@ func (v *Validator) validateAuth() []ValidationError {
 		errs = append(errs, invalidf("<schema>", "",
 			"auth.endpoints.verify/reset require auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
 	}
+	if auth.Endpoints.HasRefresh() && auth.Type != specmeta.AuthTypeJWT {
+		errs = append(errs, invalidf("<schema>", "",
+			"auth.endpoints.refresh requires auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
+	}
 
 	if !specmeta.IsAuthEnabled(auth.Type) {
 		return errs
@@ -588,7 +592,7 @@ var reservedOperationNames = map[string]bool{
 	"list": true, "get": true, "create": true, "update": true,
 	"patch": true, "delete": true, "login": true, "register": true,
 	"me": true, "setup": true, "verify": true, "forgot": true,
-	"reset": true, "resend": true,
+	"reset": true, "resend": true, "refresh": true, "logout": true,
 }
 
 var validActionMethods = map[string]bool{
@@ -1009,6 +1013,30 @@ func (v *Validator) validateEntity(entityName string, entity *parser.ParsedEntit
 	// Custom actions and read scope.
 	errs = append(errs, v.validateEntityActions(entityName, entity)...)
 	errs = append(errs, v.validateEntityScope(entityName, entity)...)
+
+	// File fields hold a storage key (a plain string), never an identity or a
+	// collection: they cannot be the primary key, an array element, or a relation.
+	for _, fieldName := range entity.FieldOrder {
+		field := entity.Fields[fieldName]
+		if field == nil {
+			continue
+		}
+		if field.Type == specmeta.FieldTypeArray && strings.EqualFold(field.TargetType, specmeta.FieldTypeFile) {
+			errs = append(errs, invalid(entityName, fieldName,
+				"array(file) is not supported; declare a single file field (it stores one storage key)"))
+			continue
+		}
+		if strings.EqualFold(field.Type, specmeta.FieldTypeFile) {
+			if field.IsPrimary {
+				errs = append(errs, invalid(entityName, fieldName,
+					"file field cannot be a primary key (it stores a storage key, not an identity)"))
+			}
+			if field.IsRelation() {
+				errs = append(errs, invalid(entityName, fieldName,
+					"file field cannot be a relation (it stores a storage key)"))
+			}
+		}
+	}
 
 	// Seed data.
 	for i, seedEntry := range entity.Seed {

@@ -136,6 +136,21 @@ func (p *Project) EventsList() []EventType {
 // HasEvents reports whether the project declares any typed events.
 func (p *Project) HasEvents() bool { return len(p.EventsList()) > 0 }
 
+// HasFiles reports whether any entity declares a file field (a storage key).
+func (p *Project) HasFiles() bool {
+	if p == nil {
+		return false
+	}
+	for _, e := range p.Entities {
+		for _, f := range e.Fields {
+			if f.DatabaseType == specmeta.FieldTypeFile {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // HasScope reports whether the entity declares a read scope.
 func (e *Entity) HasScope() bool { return e.Scope != nil }
 
@@ -245,6 +260,9 @@ type AuthEndpoints struct {
 	HasVerify bool
 	// HasReset enables forgot/reset password (opt-in, same as HasVerify).
 	HasReset bool
+	// HasRefresh enables refresh-token rotation + logout (opt-in, same as
+	// HasVerify).
+	HasRefresh bool
 }
 
 // HasAuth returns true if authentication is enabled.

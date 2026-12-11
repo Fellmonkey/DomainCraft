@@ -12,6 +12,7 @@ func TestKindOfFollowsSpecmetaClassification(t *testing.T) {
 		specmeta.FieldTypeUUID:     "uuid",
 		specmeta.FieldTypeString:   "text",
 		specmeta.FieldTypeText:     "text",
+		specmeta.FieldTypeFile:     "text",
 		specmeta.FieldTypeInt:      "int",
 		specmeta.FieldTypeBigint:   "bigint",
 		specmeta.FieldTypeFloat:    "float",

@@ -133,12 +133,13 @@ type AuthEndpoints struct {
 	Register *bool `yaml:"register" json:"register"`
 	Me       *bool `yaml:"me" json:"me"`
 	Setup    *bool `yaml:"setup" json:"setup"`
-	// Verify and Reset are opt-in (unset means disabled, unlike the four
-	// classic endpoints above): enabling them changes generated auth code
-	// and, for verify, the login contract, so existing models must not gain
-	// them by default.
-	Verify *bool `yaml:"verify" json:"verify"`
-	Reset  *bool `yaml:"reset" json:"reset"`
+	// Verify, Reset and Refresh are opt-in (unset means disabled, unlike the
+	// four classic endpoints above): enabling them changes generated auth code
+	// and, for verify/refresh, the login contract, so existing models must not
+	// gain them by default.
+	Verify  *bool `yaml:"verify" json:"verify"`
+	Reset   *bool `yaml:"reset" json:"reset"`
+	Refresh *bool `yaml:"refresh" json:"refresh"`
 }
 
 // HasLogin returns true if login endpoint is enabled (default: true).
@@ -160,6 +161,10 @@ func (e AuthEndpoints) HasVerify() bool { return e.Verify != nil && *e.Verify }
 // HasReset returns true only when password reset is explicitly enabled
 // (default: false — opt-in, see AuthEndpoints).
 func (e AuthEndpoints) HasReset() bool { return e.Reset != nil && *e.Reset }
+
+// HasRefresh returns true only when refresh tokens are explicitly enabled
+// (default: false — opt-in, see AuthEndpoints).
+func (e AuthEndpoints) HasRefresh() bool { return e.Refresh != nil && *e.Refresh }
 
 // DeployConfig represents deployment configuration.
 type DeployConfig struct {

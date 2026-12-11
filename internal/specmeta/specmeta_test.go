@@ -777,7 +777,7 @@ func TestIsSingleBackRelationField(t *testing.T) {
 func TestFieldKind(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{
-		FieldTypeUUID: "uuid", FieldTypeString: "text", FieldTypeText: "text",
+		FieldTypeUUID: "uuid", FieldTypeString: "text", FieldTypeText: "text", FieldTypeFile: "text",
 		FieldTypeInt: "int", FieldTypeBigint: "bigint", FieldTypeFloat: "float", FieldTypeDecimal: "decimal",
 		FieldTypeBoolean: "bool", FieldTypeDate: "date", FieldTypeDatetime: "datetime",
 		FieldTypeJSON: "json", FieldTypeJSONB: "json",

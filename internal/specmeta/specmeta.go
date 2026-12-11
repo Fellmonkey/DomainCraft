@@ -33,6 +33,7 @@ const (
 	FieldTypeUUID     = "uuid"
 	FieldTypeJSON     = "json"
 	FieldTypeJSONB    = "jsonb"
+	FieldTypeFile     = "file"
 
 	AuthTypeJWT      = "jwt"
 	AuthTypeNone     = "none"
@@ -167,7 +168,7 @@ var OnDeleteValues = []string{OnDeleteCascade, OnDeleteSetNull, OnDeleteRestrict
 // PrimitiveFieldTypes lists the scalar field types.
 var PrimitiveFieldTypes = []string{
 	FieldTypeString, FieldTypeText, FieldTypeInt, FieldTypeBigint, FieldTypeFloat, FieldTypeDecimal,
-	FieldTypeBoolean, FieldTypeDate, FieldTypeDatetime, FieldTypeUUID, FieldTypeJSON, FieldTypeJSONB,
+	FieldTypeBoolean, FieldTypeDate, FieldTypeDatetime, FieldTypeUUID, FieldTypeJSON, FieldTypeJSONB, FieldTypeFile,
 }
 
 // IntegralFieldTypes lists the integral scalar types.
@@ -179,8 +180,9 @@ var FloatFieldTypes = []string{FieldTypeFloat, FieldTypeDecimal}
 // NumericFieldTypes lists the numeric scalar types.
 var NumericFieldTypes = append(append([]string{}, IntegralFieldTypes...), FloatFieldTypes...)
 
-// StringFieldTypes lists the string scalar types.
-var StringFieldTypes = []string{FieldTypeString, FieldTypeText}
+// StringFieldTypes lists the string scalar types. File keys are strings
+// (storage keys), so file classifies as string-kind for query/validation.
+var StringFieldTypes = []string{FieldTypeString, FieldTypeText, FieldTypeFile}
 
 // NumericValidationModifiers lists numeric validation modifier names.
 var NumericValidationModifiers = []string{"gte", "gt", "lte", "lt"}
@@ -330,7 +332,7 @@ func IsIntegralType(typeName string) bool { return integralSet[typeName] }
 // IsFloatType reports whether typeName is a floating-point field type (float or decimal).
 func IsFloatType(typeName string) bool { return floatSet[typeName] }
 
-// IsStringType reports whether typeName is a string or text field type.
+// IsStringType reports whether typeName is a string, text or file field type.
 func IsStringType(typeName string) bool { return stringSet[typeName] }
 
 // IsBooleanType reports whether typeName is a boolean field type.
