@@ -5,7 +5,7 @@
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.data('entityList', () => ({
-        items: [], loading: true, showModal: false, editingItem: null, form: {}, saving: false,
+        items: [], loading: true, loadError: '', showModal: false, editingItem: null, form: {}, saving: false,
         alert: { show: false, message: '', type: 'success' }, relatedData: {},
         scrollPos: 0, scrollMax: 0, selectedIds: [], viewItem: null,
 
@@ -21,6 +21,15 @@
         },
 
         allSelected() { return this.items.length > 0 && this.selectedIds.length === this.items.length; },
+
+        badgeClass(v) {
+          const s = String(v == null ? '' : v).toLowerCase();
+          if (['active', 'published', 'delivered', 'completed', 'succeeded', 'success', 'healthy', 'paid'].includes(s)) return 'dc-badge-success';
+          if (['pending', 'draft', 'trialing', 'in_progress', 'processing', 'shipped'].includes(s)) return 'dc-badge-info';
+          if (['cancelled', 'canceled', 'failed', 'past_due', 'overdue'].includes(s)) return 'dc-badge-danger';
+          if (['review'].includes(s)) return 'dc-badge-warning';
+          return 'dc-badge';
+        },
 
         async init() {
           {{- if .Project.HasAuth }}
@@ -56,10 +65,11 @@
         },
 
         async load() {
-          this.loading = true;
+          this.loading = true; this.loadError = '';
           try { const r = await Alpine.store('auth').api(window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api/{{ .Entity.NamePlural | lowercase }}');
             if (r && r.ok) { const d = await r.json(); this.items = Array.isArray(d) ? d : d.items || []; }
-          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; }
+            else { this.loadError = 'Could not load rows (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.loadError = 'Could not load rows: ' + e.message; }
           this.loading = false;
           this.$nextTick(() => this.updateScroll());
         },
@@ -114,21 +124,21 @@
             {{- range .Entity.Fields }}
             {{- if and (not (.IsFeatureField)) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
             {{- if .IsRelation }}
-            { label: '{{ humanize .NavigationName }}', html: (it) => it.{{ .Name }}Name || it.{{ .Name }} ? esc(it.{{ .Name }}Name || it.{{ .Name }}) : '&mdash;' },
+            { label: '{{ humanize .NavigationName }}', html: (it) => it.{{ .Name }}Name || it.{{ .Name }} ? esc(it.{{ .Name }}Name || it.{{ .Name }}) : '-' },
             {{- else if .IsBoolean }}
             { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} ? '<span class="z-label z-label-success">Yes</span>' : '<span class="z-label">No</span>' },
             {{- else if .IsArray }}
-            { label: '{{ humanize .Name }}', html: (it) => Array.isArray(it.{{ .Name }}) && it.{{ .Name }}.length ? it.{{ .Name }}.map(v => '<span class="z-label" style="margin: 2px;">' + esc(v) + '</span>').join('') : '&mdash;' },
+            { label: '{{ humanize .Name }}', html: (it) => Array.isArray(it.{{ .Name }}) && it.{{ .Name }}.length ? it.{{ .Name }}.map(v => '<span class="z-label" style="margin: 2px;">' + esc(v) + '</span>').join('') : '-' },
             {{- else if .IsJson }}
-            { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} ? '<pre style="margin:0; white-space:pre-wrap; word-break:break-word; background:var(--z-bg-muted); padding:0.5rem; border-radius:0.375rem; font-size:0.8rem;">' + esc(JSON.stringify(it.{{ .Name }}, null, 2)) + '</pre>' : '&mdash;' },
+            { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} ? '<pre style="margin:0; white-space:pre-wrap; word-break:break-word; background:var(--z-bg-muted); padding:0.5rem; border-radius:0.5rem; font-size:0.8rem;">' + esc(JSON.stringify(it.{{ .Name }}, null, 2)) + '</pre>' : '-' },
             {{- else }}
-            { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} != null && it.{{ .Name }} !== '' ? esc(it.{{ .Name }}) : '&mdash;' },
+            { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} != null && it.{{ .Name }} !== '' ? esc(it.{{ .Name }}) : '-' },
             {{- end }}
             {{- end }}
             {{- end }}
             {{- if .Entity.HasAudit }}
-            { label: 'Created', html: (it) => it.createdAt ? esc(new Date(it.createdAt).toLocaleString()) : '&mdash;' },
-            { label: 'Updated', html: (it) => it.updatedAt ? esc(new Date(it.updatedAt).toLocaleString()) : '&mdash;' },
+            { label: 'Created', html: (it) => it.createdAt ? esc(new Date(it.createdAt).toLocaleString()) : '-' },
+            { label: 'Updated', html: (it) => it.updatedAt ? esc(new Date(it.updatedAt).toLocaleString()) : '-' },
             {{- end }}
           ];
         },
@@ -215,12 +225,12 @@
       scrollbar-width: thin;
     }
     .table-scroll-inner::-webkit-scrollbar { height: 6px; }
-    .table-scroll-inner::-webkit-scrollbar-track { background: var(--z-bg-muted); border-radius: 3px; }
-    .table-scroll-inner::-webkit-scrollbar-thumb { background: var(--z-border); border-radius: 3px; }
+    .table-scroll-inner::-webkit-scrollbar-track { background: var(--z-bg-muted); border-radius: 0.5rem; }
+    .table-scroll-inner::-webkit-scrollbar-thumb { background: var(--z-border); border-radius: 0.5rem; }
     .scroll-arrows {
       display: flex;
       align-items: center;
-      gap: 0.375rem;
+      gap: 0.5rem;
       padding: 0.5rem 0;
     }
     .scroll-arrow {
@@ -230,11 +240,11 @@
       width: 2rem;
       height: 2rem;
       border: 1px solid var(--z-border);
-      border-radius: 0.375rem;
+      border-radius: 0.5rem;
       background: var(--z-bg);
       color: var(--z-muted-f);
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.18s ease-out, border-color 0.18s ease-out, color 0.18s ease-out, opacity 0.18s ease-out;
     }
     .scroll-arrow:hover:not(:disabled) {
       background: color-mix(in srgb, var(--z-bg-f) 8%, transparent);
@@ -271,14 +281,15 @@
   </style>
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
-  <div x-data style="display: flex; min-height: 100vh;">
+  <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" .Entity.Name) }}
 
     <main class="main-content" x-data="entityList" x-init="init()">
       <div class="page-header">
         <div>
+          <p class="dc-breadcrumb">Database / Rows</p>
           <h1 class="page-title">{{ .Entity.NamePlural }}</h1>
-          <p class="page-subtitle">Manage {{ .Entity.Name | lowercase }}</p>
+          <p class="page-subtitle">Manage {{ .Entity.Name | lowercase }} rows</p>
         </div>
         <button @click="openCreate()" class="z-button btn-primary">Create {{ .Entity.Name }}</button>
       </div>
@@ -286,8 +297,18 @@
       {{ template "alert" . }}
 
       <template x-if="loading">
-        <div class="data-card" style="padding: 3rem; text-align: center;">
-          <span style="color: var(--z-muted-f);">Loading...</span>
+        <div class="data-card" style="padding: 1.5rem;" aria-busy="true" aria-label="Loading rows">
+          <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
+          <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
+          <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
+          <div class="dc-skeleton" style="height: 42px;"></div>
+        </div>
+      </template>
+
+      <template x-if="!loading && loadError">
+        <div class="dc-error" role="alert">
+          <span x-text="loadError"></span>
+          <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
         </div>
       </template>
 
@@ -299,11 +320,11 @@
               <span x-text="selectedIds.length ? selectedIds.length + ' selected' : 'Select all'"></span>
             </label>
             <div style="display: flex; gap: 0.5rem;">
-              <button @click="exportCsv()" class="z-button z-button-small btn-ghost" :disabled="!items.length" style="display: inline-flex; align-items: center; gap: 0.375rem;">
+              <button @click="exportCsv()" class="z-button z-button-small btn-ghost" :disabled="!items.length" style="display: inline-flex; align-items: center; gap: 0.5rem;">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 Export CSV
               </button>
-              <button @click="bulkDelete()" class="z-button z-button-small z-button-danger" :disabled="!selectedIds.length" style="display: inline-flex; align-items: center; gap: 0.375rem;">
+              <button @click="bulkDelete()" class="z-button z-button-small z-button-danger" :disabled="!selectedIds.length" style="display: inline-flex; align-items: center; gap: 0.5rem;">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                 Delete <span x-text="selectedIds.length"></span>
               </button>
@@ -337,8 +358,8 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <template x-if="items.length === 0">
-                    <tr><td colspan="99" class="text-center text-muted" style="padding: 3rem;">No records found</td></tr>
+                  <template x-if="items.length === 0 && !loadError">
+                    <tr><td colspan="99" style="padding: 0;"><div class="dc-empty"><p class="dc-empty-title">No rows yet</p><p style="margin: 0;">Create the first {{ .Entity.Name | lowercase }} to see it here.</p></div></td></tr>
                   </template>
                   <template x-for="item in items" :key="item.id || item.Id">
                     <tr>
@@ -353,13 +374,15 @@
                       <td x-text="Array.isArray(item.{{ .Name }}) ? item.{{ .Name }}.join(', ') : (item.{{ .Name }} ?? '')"></td>
                       {{- else if .IsJson }}
                       <td x-text="item.{{ .Name }} ? JSON.stringify(item.{{ .Name }}) : ''" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></td>
+                      {{- else if .IsEnum }}
+                      <td><span class="dc-badge" :class="badgeClass(item.{{ .Name }})" x-text="item.{{ .Name }}"></span></td>
                       {{- else }}
                       <td x-text="item.{{ .Name }}"></td>
                       {{- end }}
                       {{- end }}{{- end }}
-                      {{- if .Entity.HasAudit }}<td x-text="item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '\u2014'"></td><td x-text="item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : '\u2014'"></td>{{- end }}
+                      {{- if .Entity.HasAudit }}<td x-text="item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '-'"></td><td x-text="item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : '-'"></td>{{- end }}
                       <td style="text-align: right; position: sticky; right: 0; background: var(--z-bg); z-index: 1;">
-                        <div style="display: flex; gap: 0.375rem; justify-content: flex-end;">
+                        <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
                           <button @click="openView(item)" class="z-button z-button-small btn-ghost">View</button>
                           <button @click="openEdit(item)" class="z-button z-button-small btn-ghost">Edit</button>
                           <button @click="remove(item)" class="z-button z-button-small z-button-danger">Delete</button>
@@ -375,7 +398,7 @@
       </template>
 
       <div class="z-modal" id="modal" data-z-modal>
-        <div class="z-modal-dialog z-modal-body" style="border-radius: 1rem;">
+        <div class="z-modal-dialog z-modal-body" style="border-radius: 0.75rem;">
           <div class="z-modal-header" style="padding: 1.5rem 1.5rem 0;">
             <h2 class="z-modal-title" style="font-size: 1.125rem; font-weight: 650;" x-text="editingItem ? 'Edit {{ .Entity.Name }}' : 'Create {{ .Entity.Name }}'"></h2>
             <button class="z-modal-close" type="button" @click="close()"></button>
@@ -396,7 +419,7 @@
       </div>
 
       <div class="z-modal" id="viewModal" data-z-modal>
-        <div class="z-modal-dialog z-modal-body" style="border-radius: 1rem; max-width: 760px;">
+        <div class="z-modal-dialog z-modal-body" style="border-radius: 0.75rem; max-width: 760px;">
           <div class="z-modal-header" style="padding: 1.5rem 1.5rem 0;">
             <h2 class="z-modal-title" style="font-size: 1.125rem; font-weight: 650;" x-text="viewItem ? (viewItem.name || viewItem.Name || viewItem.email || viewItem.title || viewItem.Title || viewItem.id || viewItem.Id) : ''"></h2>
             <button class="z-modal-close" type="button" @click="closeView()"></button>

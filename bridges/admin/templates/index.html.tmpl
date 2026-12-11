@@ -1,12 +1,73 @@
+{{- $fileCount := 0 -}}
+{{- range .Project.Entities -}}
+{{- range .Fields -}}
+{{- if eq .DatabaseType "file" -}}
+{{- $fileCount = add $fileCount 1 -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $authPlural := "" -}}
+{{- $hasConfirmed := false -}}
+{{- if .Project.HasAuth -}}
+{{- range .Project.Entities -}}
+{{- if eq .Name $.Project.Auth.Entity -}}
+{{- $authPlural = lower .NamePlural -}}
+{{- range .Fields -}}
+{{- if eq .Name "emailConfirmed" -}}
+{{- $hasConfirmed = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 <!doctype html>
 <html lang="en">
 <head>
-  {{ template "head" (printf "%s Admin" (.Project.Name | pascalcase)) }}
+  {{ template "head" (printf "Overview - %s Console" (.Project.Name | pascalcase)) }}
   <script>
     document.addEventListener('alpine:init', () => {
-      Alpine.data('dashboard', () => ({
+      Alpine.data('overview', () => ({
         health: null, me: null, healthError: false,
+        counts: { {{- range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}'{{ lower $e.NamePlural }}': null{{ end }} },
+        countErrors: {},
+        {{- if $hasConfirmed }}
+        confirmedCount: null, confirmedError: false,
+        {{- end }}
         apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        countOf(data) {
+          if (Array.isArray(data)) return data.length;
+          if (data && typeof data.totalCount === 'number') return data.totalCount;
+          if (data && typeof data.total === 'number') return data.total;
+          return ((data && data.items) || []).length;
+        },
+        async loadCounts() {
+          const base = this.apiBase.replace(/\/+$/, '');
+          const defs = [{{ range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}{ k: '{{ lower $e.NamePlural }}', url: '/{{ lower $e.NamePlural }}' }{{ end }}];
+          await Promise.all(defs.map(async (d) => {
+            try {
+              const r = await Alpine.store('auth').api(base + d.url);
+              if (r && r.ok) { this.counts[d.k] = this.countOf(await r.json()); }
+              else { this.countErrors[d.k] = true; }
+            } catch(e) { this.countErrors[d.k] = true; }
+          }));
+          {{- if $hasConfirmed }}
+          try {
+            const url = base + '/{{ $authPlural }}?pageSize=1&filter=' + encodeURIComponent('emailConfirmed:eq:true');
+            const r = await Alpine.store('auth').api(url);
+            if (r && r.ok) { this.confirmedCount = this.countOf(await r.json()); }
+            else { throw new Error('filtered list failed'); }
+          } catch(e) {
+            try {
+              const r2 = await Alpine.store('auth').api(base + '/{{ $authPlural }}');
+              if (r2 && r2.ok) {
+                const d = await r2.json();
+                const items = Array.isArray(d) ? d : (d.items || []);
+                this.confirmedCount = items.filter(u => u.emailConfirmed === true || u.EmailConfirmed === true).length;
+              } else { this.confirmedError = true; }
+            } catch(e2) { this.confirmedError = true; }
+          }
+          {{- end }}
+        },
         async init() {
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
@@ -22,43 +83,110 @@
             if (m && m.ok) this.me = await m.json();
           } catch(e) {}
           {{- end }}
+          await this.loadCounts();
         }
       }));
     });
   </script>
+  <style>
+    .stat-card-count {
+      font-size: 1.5rem;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--z-color);
+      line-height: 1.25;
+    }
+    .stat-card-skeleton {
+      height: 30px;
+      width: 72px;
+      margin: 2px 0 4px;
+    }
+    .section-heading {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--z-muted-f);
+      margin: 2rem 0 0.75rem;
+    }
+  </style>
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
-  <div x-data style="display: flex; min-height: 100vh;">
+  <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" "dashboard") }}
-    <main class="main-content" x-data="dashboard" x-init="init()">
+    <main class="main-content" x-data="overview" x-init="init()">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Dashboard</h1>
-          <p class="page-subtitle">Welcome to {{ .Project.Name | pascalcase }} Admin</p>
+          <h1 class="page-title">Overview</h1>
+          <p class="page-subtitle">{{ .Project.Name | pascalcase }} BaaS Console. Counts come from the live REST API.</p>
         </div>
       </div>
 
       <template x-if="health">
         <div class="data-card" style="padding: 1.25rem; margin-bottom: 1.75rem;">
           <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-            <span class="z-label" :class="health.status === 'Healthy' ? 'z-label-success' : 'z-label-danger'" x-text="'API: ' + health.status"></span>
+            <span class="dc-badge" :class="health.status === 'Healthy' ? 'dc-badge-success' : 'dc-badge-danger'" x-text="'API: ' + health.status"></span>
             <template x-for="check in (health.checks || [])" :key="check.name">
-              <span class="z-label" :class="check.status === 'Healthy' ? 'z-label-success' : 'z-label-danger'" x-text="check.name + ': ' + check.status"></span>
+              <span class="dc-badge" :class="check.status === 'Healthy' ? 'dc-badge-success' : 'dc-badge-danger'" x-text="check.name + ': ' + check.status"></span>
             </template>
           </div>
         </div>
       </template>
       <template x-if="healthError">
-        <div class="z-alert z-alert-danger" style="margin-bottom: 1.75rem; border-radius: 0.5rem;"><span>API health check unavailable</span></div>
+        <div class="dc-error" role="alert">
+          <span>API health check unavailable. Counts below retry on the next load.</span>
+          <button type="button" class="z-button z-button-small btn-ghost" @click="init()">Retry</button>
+        </div>
       </template>
 
+      <h2 class="section-heading">Database rows</h2>
       <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem;">
         {{- range .Project.Entities }}
         <a href="{{ lower .NamePlural }}.html" class="stat-card">
           <div class="stat-card-title">{{ .NamePlural }}</div>
-          <div class="stat-card-desc">Manage {{ .Name | lowercase }}</div>
+          <div class="dc-skeleton stat-card-skeleton" x-show="counts['{{ lower .NamePlural }}'] == null && !countErrors['{{ lower .NamePlural }}']" aria-hidden="true"></div>
+          <div class="stat-card-count" x-show="counts['{{ lower .NamePlural }}'] != null" x-text="counts['{{ lower .NamePlural }}']"></div>
+          <div class="stat-card-desc" x-show="countErrors['{{ lower .NamePlural }}']">Count unavailable</div>
+          <div class="stat-card-desc">Open row browser</div>
         </a>
         {{- end }}
+      </div>
+
+      <h2 class="section-heading">Platform</h2>
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem;">
+        {{- if .Project.HasAuth }}
+        <a href="auth.html" class="stat-card">
+          <div class="stat-card-title">Auth</div>
+          <div class="dc-skeleton stat-card-skeleton" x-show="counts['{{ $authPlural }}'] == null && !countErrors['{{ $authPlural }}']" aria-hidden="true"></div>
+          <div class="stat-card-count" x-show="counts['{{ $authPlural }}'] != null" x-text="counts['{{ $authPlural }}']"></div>
+          <div class="stat-card-desc" x-show="countErrors['{{ $authPlural }}']">User count unavailable</div>
+          <div class="stat-card-desc">
+            {{- if $hasConfirmed }}
+            <span x-show="confirmedCount != null" x-text="confirmedCount + ' confirmed email'"></span>
+            <span x-show="confirmedCount == null && confirmedError">Confirmed count unavailable</span>
+            <span x-show="confirmedCount == null && !confirmedError">Counting confirmed email</span>
+            {{- else }}
+            {{ .Project.Auth.Entity }} users
+            {{- end }}
+          </div>
+          <div class="stat-card-desc">{{ len .Project.Auth.Providers }} OAuth provider(s) declared</div>
+        </a>
+        {{- end }}
+        <a href="storage.html" class="stat-card">
+          <div class="stat-card-title">Storage</div>
+          <div class="stat-card-count">{{ $fileCount }}</div>
+          <div class="stat-card-desc">{{ if eq $fileCount 1 }}file field{{ else }}file fields{{ end }} declared across entities</div>
+        </a>
+        <a href="jobs.html" class="stat-card">
+          <div class="stat-card-title">Jobs</div>
+          <div class="stat-card-count">{{ len .Project.Jobs }}</div>
+          <div class="stat-card-desc">{{ if eq (len .Project.Jobs) 1 }}background job{{ else }}background jobs{{ end }} declared in project.jobs</div>
+        </a>
+        <a href="database.html" class="stat-card">
+          <div class="stat-card-title">Schema</div>
+          <div class="stat-card-count">{{ len .Project.Entities }}</div>
+          <div class="stat-card-desc">entities in the generated schema</div>
+        </a>
       </div>
 
       <template x-if="me">

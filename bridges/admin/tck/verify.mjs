@@ -151,6 +151,47 @@ attrCheck("users-form.html", "firstName", ["required", 'minlength="2"', 'maxleng
 attrCheck("reviews-form.html", "rating", ["required", 'min="1"', 'max="5"']);
 attrCheck("orders-form.html", "notes", ['maxlength="1000"']);
 
+// --- 7. BaaS console pages -----------------------------------------------------
+// index.html is the Overview; auth/database/storage/jobs are project pages.
+// Kitchen-sink facts used below: auth.providers [google, github], User.role
+// exists but User.emailConfirmed/avatar do not, no file fields anywhere,
+// project.jobs has dailyDigest (cron "0 3 * * *"), EventLog is event_sourced.
+for (const page of ["auth.html", "database.html", "storage.html", "jobs.html"]) {
+  readPage(page);
+  console.log(`✅ admin/${page} exists`);
+  checks++;
+}
+for (const href of ["auth.html", "database.html", "storage.html", "jobs.html"]) {
+  ok(index.includes(`href="${href}"`), `index.html links to ${href}`);
+}
+const authPage = readPage("auth.html");
+ok(authPage.includes(">google<"), "auth.html: google provider badge rendered");
+ok(authPage.includes(">github<"), "auth.html: github provider badge rendered");
+ok(authPage.includes("item.role"), "auth.html: role column bound to item.role");
+ok(authPage.includes("'/users'"), "auth.html: users list fetched from the users endpoint");
+ok(!authPage.includes("form.password"), "auth.html: no form.password binding");
+
+const databasePage = readPage("database.html");
+ok(databasePage.includes(">sku</td>"), "database.html: Product.sku in the schema table");
+ok(databasePage.includes('href="products.html"'), "database.html: links to the products row browser");
+ok(databasePage.includes("event_sourced"), "database.html: event_sourced feature badge rendered");
+
+const storagePage = readPage("storage.html");
+ok(storagePage.includes("/api/files/upload"), "storage.html: upload endpoint explained");
+ok(storagePage.includes("No file fields declared"), "storage.html: kitchen-sink has no file fields (empty state)");
+
+const jobsPage = readPage("jobs.html");
+ok(jobsPage.includes("dailyDigest"), "jobs.html: dailyDigest job listed");
+ok(jobsPage.includes("0 3 * * *"), "jobs.html: cron schedule rendered");
+ok(jobsPage.includes("EventLogCreated"), "jobs.html: EventLog emitted events listed");
+ok(jobsPage.includes("at least once"), "jobs.html: at-least-once delivery contract explained");
+
+for (const page of ["index.html", "auth.html", "database.html", "storage.html", "jobs.html", "orders.html"]) {
+  const html = readPage(page);
+  ok(!/transition:\s*all/.test(html), `${page}: no transition: all`);
+  ok(!html.includes("—"), `${page}: no em dash in shipped copy`);
+}
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
 console.log("✓ CERTIFIED — admin-alpine bridge honors the static contract");

@@ -93,7 +93,7 @@
   </script>
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
-  <div x-data style="display: flex; min-height: 100vh;">
+  <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" .Entity.Name) }}
 
     <main class="main-content" x-data="entityForm" x-init="init()">
@@ -103,6 +103,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
             Back to {{ .Entity.NamePlural }}
           </a>
+          <p class="dc-breadcrumb" style="margin-top: 0.25rem;">Database / Rows / {{ .Entity.NamePlural }}</p>
           <h1 class="page-title" x-text="isEditing ? 'Edit {{ .Entity.Name }}' : 'Create {{ .Entity.Name }}'"></h1>
         </div>
       </div>
@@ -110,8 +111,10 @@
       {{ template "alert" . }}
 
       <template x-if="loading">
-        <div class="data-card" style="padding: 3rem; text-align: center;">
-          <span style="color: var(--z-muted-f);">Loading...</span>
+        <div class="data-card" style="padding: 2rem; max-width: 720px;" aria-busy="true" aria-label="Loading form">
+          <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
+          <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
+          <div class="dc-skeleton" style="height: 42px;"></div>
         </div>
       </template>
 

@@ -1,0 +1,106 @@
+{{- $hasFiles := false -}}
+{{- range .Project.Entities -}}
+{{- range .Fields -}}
+{{- if eq .DatabaseType "file" -}}
+{{- $hasFiles = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "Storage - %s Console" (.Project.Name | pascalcase)) }}
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('storagePage', () => ({
+        counts: {}, errors: {},
+        apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+          const base = this.apiBase.replace(/\/+$/, '');
+          const defs = [
+            {{- range $ei, $e := .Project.Entities }}
+            {{- range $fi, $f := $e.Fields }}
+            {{- if eq $f.DatabaseType "file" }}
+            { k: '{{ $e.Name }}.{{ $f.Name }}', plural: '{{ lower $e.NamePlural }}', field: '{{ $f.Name }}' },
+            {{- end }}
+            {{- end }}
+            {{- end }}
+          ];
+          await Promise.all(defs.map(async (d) => {
+            try {
+              const r = await Alpine.store('auth').api(base + '/' + d.plural);
+              if (r && r.ok) {
+                const data = await r.json();
+                const items = Array.isArray(data) ? data : (data.items || []);
+                const cap = d.field.charAt(0).toUpperCase() + d.field.slice(1);
+                this.counts[d.k] = items.filter(it => { const v = it[d.field] != null ? it[d.field] : it[cap]; return v !== null && v !== undefined && v !== ''; }).length;
+              } else { this.errors[d.k] = true; }
+            } catch(e) { this.errors[d.k] = true; }
+          }));
+        }
+      }));
+    });
+  </script>
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "storage") }}
+    <main class="main-content" x-data="storagePage" x-init="init()">
+      <div class="page-header">
+        <div>
+          <p class="dc-breadcrumb">Storage</p>
+          <h1 class="page-title">Storage</h1>
+          <p class="page-subtitle">File fields declared in the domain. Counts below load from the live list endpoints.</p>
+        </div>
+      </div>
+
+      <div class="data-card" style="padding: 1.5rem; margin-bottom: 1.5rem;">
+        <h2 class="page-title" style="font-size: 1rem; margin-bottom: 0.5rem;">How uploads work</h2>
+        <p class="dc-hint" style="margin: 0;">Forms in this console upload to <span class="dc-mono">POST /api/files/upload</span> and store the returned key in the file field. Open the row browser for an entity to view, replace or clear a stored file key.</p>
+      </div>
+
+      {{- if $hasFiles }}
+      <div class="data-card">
+        <div style="overflow-x: auto;">
+          <table class="z-table z-table-hover z-table-divider">
+            <thead>
+              <tr><th>Entity field</th><th>Type</th><th>Rows with a file</th><th>Row browser</th></tr>
+            </thead>
+            <tbody>
+              {{- range .Project.Entities }}
+              {{- $e := . }}
+              {{- range .Fields }}
+              {{- if eq .DatabaseType "file" }}
+              <tr>
+                <td class="dc-mono">{{ $e.Name }}.{{ .Name }}</td>
+                <td class="dc-mono">{{ .DatabaseType }}</td>
+                <td>
+                  <span class="dc-skeleton" style="display: inline-block; height: 14px; width: 48px;" x-show="counts['{{ $e.Name }}.{{ .Name }}'] == null && !errors['{{ $e.Name }}.{{ .Name }}']" aria-hidden="true"></span>
+                  <span x-show="counts['{{ $e.Name }}.{{ .Name }}'] != null" x-text="counts['{{ $e.Name }}.{{ .Name }}']"></span>
+                  <span x-show="errors['{{ $e.Name }}.{{ .Name }}']" class="dc-badge dc-badge-danger">Unavailable</span>
+                </td>
+                <td><a href="{{ lower $e.NamePlural }}.html" class="z-button z-button-small btn-ghost">Open {{ $e.NamePlural }}</a></td>
+              </tr>
+              {{- end }}
+              {{- end }}
+              {{- end }}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {{- else }}
+      <div class="data-card">
+        <div class="dc-empty">
+          <p class="dc-empty-title">No file fields declared</p>
+          <p style="margin: 0;">No entity in this domain declares a file field. Add one with the file type to a field definition and regenerate to see it listed here.</p>
+        </div>
+      </div>
+      {{- end }}
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>

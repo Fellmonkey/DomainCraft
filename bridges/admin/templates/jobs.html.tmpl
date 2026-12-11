@@ -1,0 +1,122 @@
+{{- $hasES := false -}}
+{{- range .Project.Entities -}}
+{{- if .HasEventSourced -}}
+{{- $hasES = true -}}
+{{- end -}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "Jobs and Events - %s Console" (.Project.Name | pascalcase)) }}
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('jobsPage', () => ({
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+        }
+      }));
+    });
+  </script>
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "jobs") }}
+    <main class="main-content" x-data="jobsPage" x-init="init()">
+      <div class="page-header">
+        <div>
+          <p class="dc-breadcrumb">Automation / Jobs and Events</p>
+          <h1 class="page-title">Jobs and Events</h1>
+          <p class="page-subtitle">Declarations from project.jobs and event-sourced entities. This page makes no API calls.</p>
+        </div>
+      </div>
+
+      {{- if .Project.HasJobs }}
+      <div class="data-card" style="margin-bottom: 1.5rem;">
+        <div style="overflow-x: auto;">
+          <table class="z-table z-table-hover z-table-divider">
+            <thead>
+              <tr><th>Job</th><th>Trigger</th><th>Schedule or event</th></tr>
+            </thead>
+            <tbody>
+              {{- range .Project.Jobs }}
+              <tr>
+                <td class="dc-mono">{{ .Name }}</td>
+                <td>{{ if .Schedule }}<span class="dc-badge dc-badge-info">Cron</span>{{ else if .OnEvent }}<span class="dc-badge dc-badge-primary">On event</span>{{ else }}-{{ end }}</td>
+                <td class="dc-mono">{{ if .Schedule }}{{ .Schedule }}{{ else }}{{ .OnEvent }}{{ end }}</td>
+              </tr>
+              {{- end }}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {{- else }}
+      <div class="data-card" style="margin-bottom: 1.5rem;">
+        <div class="dc-empty">
+          <p class="dc-empty-title">No jobs declared</p>
+          <p style="margin: 0;">This project declares no jobs in project.jobs. Add a job with a cron schedule or an on_event trigger and regenerate.</p>
+        </div>
+      </div>
+      {{- end }}
+
+      <div class="data-card" style="padding: 1.5rem; margin-bottom: 1.5rem;">
+        <h2 class="page-title" style="font-size: 1rem; margin-bottom: 0.5rem;">How jobs run</h2>
+        <p class="dc-hint" style="margin: 0;">The backend bridge registers each declared job with its scheduler and runs the generated handler for it. Cron jobs run on their schedule. Event jobs run when the named domain event is published. This console lists declarations only, it does not execute jobs from the browser.</p>
+      </div>
+
+      <div class="page-header" style="margin-bottom: 1rem;">
+        <div>
+          <h2 class="page-title" style="font-size: 1.25rem;">Outbox and Events</h2>
+          <p class="page-subtitle">Event-sourced entities and the delivery contract.</p>
+        </div>
+        {{- if .Project.HasOutbox }}
+        <span class="dc-badge dc-badge-success">Outbox enabled</span>
+        {{- else }}
+        <span class="dc-badge">Outbox not declared</span>
+        {{- end }}
+      </div>
+
+      {{- if $hasES }}
+      <div class="data-card" style="margin-bottom: 1.5rem;">
+        <div style="overflow-x: auto;">
+          <table class="z-table z-table-hover z-table-divider">
+            <thead>
+              <tr><th>Entity</th><th>Emitted events</th><th>Row browser</th></tr>
+            </thead>
+            <tbody>
+              {{- range .Project.Entities }}
+              {{- if .HasEventSourced }}
+              <tr>
+                <td>{{ .NamePlural }}</td>
+                <td>
+                  <span class="dc-badge dc-mono">{{ .Name }}Created</span>
+                  <span class="dc-badge dc-mono">{{ .Name }}Updated</span>
+                  <span class="dc-badge dc-mono">{{ .Name }}Deleted</span>
+                </td>
+                <td><a href="{{ lower .NamePlural }}.html" class="z-button z-button-small btn-ghost">Open {{ .NamePlural }}</a></td>
+              </tr>
+              {{- end }}
+              {{- end }}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {{- else }}
+      <div class="data-card" style="margin-bottom: 1.5rem;">
+        <div class="dc-empty">
+          <p class="dc-empty-title">No event-sourced entities</p>
+          <p style="margin: 0;">No entity in this domain declares the event_sourced feature, so no domain events are emitted.</p>
+        </div>
+      </div>
+      {{- end }}
+
+      <div class="data-card" style="padding: 1.5rem;">
+        <h2 class="page-title" style="font-size: 1rem; margin-bottom: 0.5rem;">Delivery contract</h2>
+        <p class="dc-hint" style="margin: 0;">An event-sourced entity emits Created, Updated and Deleted events in the same transaction as the change that produced them. When the outbox is enabled, a relay publishes each event at least once, so consumers must handle duplicates and stay idempotent.</p>
+      </div>
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>
