@@ -1,12 +1,161 @@
+{{- $anyRel := false -}}
+{{- $anyEnum := false -}}
+{{- $anyFile := false -}}
+{{- $anyReq := false -}}
+{{- range .Project.Entities -}}
+{{- if .RelationsOut }}{{ $anyRel = true }}{{ end -}}
+{{- range .Fields -}}
+{{- if .IsEnum }}{{ $anyEnum = true }}{{ end -}}
+{{- if eq .DatabaseType "file" }}{{ $anyFile = true }}{{ end -}}
+{{- if not .IsNullable }}{{ $anyReq = true }}{{ end -}}
+{{- end -}}
+{{- end -}}
 <!doctype html>
 <html lang="en">
 <head>
   {{ template "head" (printf "Database Schema - %s Console" (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-db-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .dc-db-seg { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--dc-border); border-radius: 999px; background: var(--dc-surface-2); }
+    .dc-db-seg-btn { display: inline-flex; align-items: center; height: 28px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--dc-text-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background-color 150ms var(--dc-ease), color 150ms var(--dc-ease); }
+    .dc-db-seg-btn.active { background: var(--dc-primary); color: #ffffff; }
+    .dc-db-seg-btn:not(.active):hover { color: var(--dc-text); }
+    .dc-db-facets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; }
+    .dc-db-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+    .dc-db-card { display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid var(--dc-border); border-radius: var(--dc-radius); background: var(--dc-surface); box-shadow: var(--dc-shadow-card); color: var(--dc-text); transition: border-color 150ms var(--dc-ease); }
+    .dc-db-card-title { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+    .dc-db-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .dc-db-records { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dc-text-2); }
+    .dc-db-records-num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--dc-text); }
+    .dc-db-records-empty { color: var(--dc-warning); font-weight: 500; }
+    .dc-db-card-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+    .dc-db-caption { margin: 8px 0 24px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-db-def-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(24, 26, 35, 0.45); }
+    .dc-db-def-panel { position: fixed; top: 0; right: 0; z-index: 91; width: min(560px, 100vw); height: 100dvh; overflow-y: auto; background: var(--dc-surface); border-left: 1px solid var(--dc-border-strong); box-shadow: var(--dc-shadow-pop); padding: 20px 24px 32px; }
+    .dc-db-def-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .dc-db-def-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--dc-text); }
+    .dc-db-def-json { max-height: none; }
+    @media (hover: hover) and (pointer: fine) {
+      .dc-db-card:hover { border-color: var(--dc-border-strong); }
+    }
+  </style>
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('databasePage', () => ({
+        view: 'grid',
+        facet: 'all',
+        toggles: { relations: false, enums: false, files: false, required: false },
+        counts: {},
+        countErrors: {},
+        countsLoaded: false,
+        defOpen: false,
+        defKey: '',
+        defName: '',
+        defJson: '',
+        defCopied: false,
+        metas: {
+          {{- range $i, $e := .Project.Entities }}
+          {{- $eHasEnum := false -}}
+          {{- $eHasFile := false -}}
+          {{- $eHasReq := false -}}
+          {{- range $e.Fields -}}
+          {{- if .IsEnum }}{{ $eHasEnum = true }}{{ end -}}
+          {{- if eq .DatabaseType "file" }}{{ $eHasFile = true }}{{ end -}}
+          {{- if not .IsNullable }}{{ $eHasReq = true }}{{ end -}}
+          {{- end -}}
+          {{- if $i }},{{ end }}
+          '{{ lower $e.NamePlural }}': { name: '{{ $e.Name }}', hasRelations: {{ if $e.RelationsOut }}true{{ else }}false{{ end }}, hasEnums: {{ if $eHasEnum }}true{{ else }}false{{ end }}, hasFiles: {{ if $eHasFile }}true{{ else }}false{{ end }}, hasRequired: {{ if $eHasReq }}true{{ else }}false{{ end }} }
+          {{- end }}
+        },
+        apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        countOf(data) {
+          if (data && typeof data.totalCount === 'number') return data.totalCount;
+          if (data && typeof data.total === 'number') return data.total;
+          return null;
+        },
+        authedFetch(url) {
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') return auth.api(url);
+          return fetch(url);
+        },
+        setView(v) {
+          this.view = v;
+          try { localStorage.setItem('dc-db-view', v); } catch(e) {}
+        },
+        setFacet(f) { this.facet = f; },
+        toggleFacet(k) { this.toggles[k] = !this.toggles[k]; },
+        entityVisible(key) {
+          const m = this.metas[key];
+          if (!m) return true;
+          const c = this.counts[key];
+          if (this.facet === 'records' && !(typeof c === 'number' && c > 0)) return false;
+          if (this.facet === 'empty' && c !== 0) return false;
+          if (this.toggles.relations && !m.hasRelations) return false;
+          if (this.toggles.enums && !m.hasEnums) return false;
+          if (this.toggles.files && !m.hasFiles) return false;
+          if (this.toggles.required && !m.hasRequired) return false;
+          return true;
+        },
+        anyVisible() { return Object.keys(this.metas).some((k) => this.entityVisible(k)); },
+        openDef(key) {
+          const el = document.getElementById('dc-def-' + key);
+          if (!el) return;
+          this.defKey = key;
+          this.defName = (this.metas[key] && this.metas[key].name) || key;
+          this.defJson = el.textContent.trim();
+          this.defCopied = false;
+          this.defOpen = true;
+        },
+        closeDef() { this.defOpen = false; },
+        async copyDef() {
+          try { await navigator.clipboard.writeText(this.defJson); }
+          catch(e) {
+            const ta = document.createElement('textarea');
+            ta.value = this.defJson;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            try { document.execCommand('copy'); } catch(_e) {}
+            ta.remove();
+          }
+          this.defCopied = true;
+          setTimeout(() => { this.defCopied = false; }, 2000);
+        },
+        async loadCounts() {
+          const base = this.apiBase.replace(/\/+$/, '');
+          const keys = Object.keys(this.metas);
+          await Promise.all(keys.map(async (k) => {
+            try {
+              const r = await this.authedFetch(base + '/' + k + '?pageSize=1');
+              if (r && r.ok) {
+                const c = this.countOf(await r.json());
+                if (c === null) { this.countErrors[k] = true; }
+                else { this.counts[k] = c; }
+              } else { this.countErrors[k] = true; }
+            } catch(e) { this.countErrors[k] = true; }
+          }));
+          this.countsLoaded = true;
+        },
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+          try {
+            const saved = localStorage.getItem('dc-db-view');
+            if (saved === 'table' || saved === 'grid') this.view = saved;
+          } catch(e) {}
+          await this.loadCounts();
+        }
+      }));
+    });
+  </script>
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
   <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" "database") }}
-    <main class="main-content">
+    <main class="main-content" x-data="databasePage" x-init="init()">
       <header class="dc-cover">
         <div>
           <h1 class="dc-cover-title">Database schema</h1>
@@ -14,61 +163,237 @@
         </div>
       </header>
 
-      {{- range .Project.Entities }}
-      <section class="data-card" id="schema-{{ lower .Name }}" style="padding: 1.5rem; margin-bottom: 1.5rem;">
-        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
-          <div>
-            <h2 class="dc-card-title">{{ humanize .NamePlural | title }}</h2>
-            <p class="dc-cover-id dc-mono">{{ .TableName }}</p>
-            <div style="display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem;">
-              {{- if .HasFeature "audit" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>audit</span>{{ end }}
-              {{- if .HasFeature "audit_log" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>audit_log</span>{{ end }}
-              {{- if .HasFeature "soft_delete" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>soft_delete</span>{{ end }}
-              {{- if .HasFeature "optimistic_lock" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>optimistic_lock</span>{{ end }}
-              {{- if .HasFeature "event_sourced" }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>event_sourced</span>{{ end }}
-              {{- if .HasFeature "cacheable" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>cacheable</span>{{ end }}
+      <div class="dc-db-toolbar">
+        <div class="dc-db-seg" role="group" aria-label="Schema view">
+          <button type="button" class="dc-db-seg-btn" :class="view === 'grid' && 'active'" :aria-pressed="(view === 'grid').toString()" @click="setView('grid')">Grid</button>
+          <button type="button" class="dc-db-seg-btn" :class="view === 'table' && 'active'" :aria-pressed="(view === 'table').toString()" @click="setView('table')">Table</button>
+        </div>
+        <span class="dc-checks-loading" x-show="!countsLoaded" aria-live="polite" style="font-size: 12.5px; color: var(--dc-text-3);">Counting records...</span>
+      </div>
+
+      <div class="dc-db-facets" role="group" aria-label="Records filter">
+        <button type="button" class="dc-fchip" :class="facet === 'all' && 'active'" :aria-pressed="(facet === 'all').toString()" @click="setFacet('all')">All</button>
+        <button type="button" class="dc-fchip" :class="facet === 'records' && 'active'" :aria-pressed="(facet === 'records').toString()" @click="setFacet('records')">With records</button>
+        <button type="button" class="dc-fchip" :class="facet === 'empty' && 'active'" :aria-pressed="(facet === 'empty').toString()" @click="setFacet('empty')">Empty</button>
+        {{- if $anyRel }}
+        <button type="button" class="dc-fchip" :class="toggles.relations && 'active'" :aria-pressed="toggles.relations.toString()" @click="toggleFacet('relations')">Has relations</button>
+        {{- end }}
+        {{- if $anyEnum }}
+        <button type="button" class="dc-fchip" :class="toggles.enums && 'active'" :aria-pressed="toggles.enums.toString()" @click="toggleFacet('enums')">Has enums</button>
+        {{- end }}
+        {{- if $anyFile }}
+        <button type="button" class="dc-fchip" :class="toggles.files && 'active'" :aria-pressed="toggles.files.toString()" @click="toggleFacet('files')">Has file fields</button>
+        {{- end }}
+        {{- if $anyReq }}
+        <button type="button" class="dc-fchip" :class="toggles.required && 'active'" :aria-pressed="toggles.required.toString()" @click="toggleFacet('required')">Has required fields</button>
+        {{- end }}
+      </div>
+
+      <div x-show="view === 'grid'" x-cloak>
+        <div class="dc-db-grid">
+          {{- range .Project.Entities }}
+          {{- $e := . }}
+          {{- $ekey := lower $e.NamePlural }}
+          {{- $hasFile := false -}}
+          {{- range $e.Fields -}}
+          {{- if eq .DatabaseType "file" }}{{ $hasFile = true }}{{ end -}}
+          {{- end }}
+          <article class="dc-db-card" x-show="entityVisible('{{ $ekey }}')">
+            <div>
+              <h2 class="dc-db-card-title">{{ humanize $e.NamePlural | title }}</h2>
+              <p class="dc-cover-id dc-mono">{{ $e.TableName }}</p>
             </div>
-          </div>
-          <a href="{{ lower .NamePlural }}.html" class="z-button z-button-small btn-ghost">Open row browser</a>
-        </div>
-
-        <div style="overflow-x: auto; margin-top: 1rem;">
-          <table class="dc-table">
-            <thead>
-              <tr><th>Field</th><th>Column</th><th>Type</th><th>Flags</th></tr>
-            </thead>
-            <tbody>
-              {{- range .Fields }}
-              <tr>
-                <td>{{ .Name }}</td>
-                <td class="dc-mono" style="color: var(--dc-text-3);">{{ .ColumnName }}</td>
-                <td class="dc-mono">{{ .DatabaseType }}</td>
-                <td>
-                  <div style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
-                    {{- if .IsPrimary }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>PK</span>{{ end }}
-                    {{- if not .IsNullable }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>required</span>{{ end }}
-                    {{- if .IsUnique }}<span class="dc-badge b-warning"><span class="dc-badge-dot"></span>unique</span>{{ end }}
-                    {{- if .IsHidden }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>hidden</span>{{ end }}
-                    {{- if .IsReadonly }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>readonly</span>{{ end }}
-                    {{- if .IsFeatureField }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>feature</span>{{ end }}
-                    {{- if .IsRelation }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span><span class="dc-mono">relation: {{ .RelationTarget }}{{ if .IsMany }} (many){{ end }}</span></span>{{ end }}
-                  </div>
-                </td>
-              </tr>
-              {{- end }}
-            </tbody>
-          </table>
-        </div>
-
-        {{- if .Indexes }}
-        <div style="margin-top: 1rem;">
-          <div class="dc-section-label" style="margin-bottom: 0.375rem;">Indexes</div>
-          {{- range .Indexes }}
-          <p class="dc-mono" style="margin: 0.25rem 0; color: var(--dc-text-2);">{{ .DatabaseName }}: {{ range $i, $f := .Fields }}{{ if $i }}, {{ end }}{{ $f }}{{ end }}{{ if .Unique }} (unique){{ end }}</p>
+            <div class="dc-db-badges">
+              <span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>{{ len $e.Fields }} fields</span>
+              <span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>{{ len $e.RelationsOut }} relations</span>
+              {{- if $hasFile }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>has file field</span>{{ end }}
+            </div>
+            <div class="dc-db-records">
+              <span class="dc-skeleton" style="display: inline-block; height: 14px; width: 72px;" x-show="counts['{{ $ekey }}'] == null && !countErrors['{{ $ekey }}']" aria-hidden="true"></span>
+              <template x-if="counts['{{ $ekey }}'] === 0">
+                <span class="dc-db-records-empty"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align: -2px;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg> No records</span>
+              </template>
+              <template x-if="typeof counts['{{ $ekey }}'] === 'number' && counts['{{ $ekey }}'] > 0">
+                <span><span class="dc-db-records-num" x-text="counts['{{ $ekey }}']"></span> records</span>
+              </template>
+            </div>
+            <div class="dc-db-card-actions">
+              <button type="button" class="z-button z-button-small btn-ghost" @click="openDef('{{ $ekey }}')">View definition</button>
+              <a href="{{ $ekey }}.html" class="z-button z-button-small btn-ghost">Open row browser</a>
+            </div>
+          </article>
           {{- end }}
         </div>
+        <p class="dc-db-caption" x-show="countsLoaded && !anyVisible()" x-cloak>No entities match the filters.</p>
+      </div>
+
+      <div x-show="view === 'table'" x-cloak>
+        <div class="data-card" style="margin-bottom: 1rem;">
+          <div style="overflow-x: auto;">
+            <table class="dc-table">
+              <thead><tr><th>Entity</th><th>Table</th><th>Fields</th><th>Relations</th><th>Records</th><th>Actions</th></tr></thead>
+              <tbody>
+                {{- range .Project.Entities }}
+                {{- $e := . }}
+                {{- $ekey := lower $e.NamePlural }}
+                <tr x-show="entityVisible('{{ $ekey }}')">
+                  <td><a href="#schema-{{ lower $e.Name }}" class="dc-mono" style="color: var(--dc-text); text-decoration: none;">{{ $e.Name }}</a></td>
+                  <td class="dc-mono">{{ $e.TableName }}</td>
+                  <td>{{ len $e.Fields }}</td>
+                  <td>{{ len $e.RelationsOut }}</td>
+                  <td class="num">
+                    <span class="dc-skeleton" style="display: inline-block; height: 14px; width: 48px;" x-show="counts['{{ $ekey }}'] == null && !countErrors['{{ $ekey }}']" aria-hidden="true"></span>
+                    <span x-show="typeof counts['{{ $ekey }}'] === 'number'" x-text="counts['{{ $ekey }}']"></span>
+                    <span x-show="countErrors['{{ $ekey }}']" style="color: var(--dc-text-3);">-</span>
+                  </td>
+                  <td>
+                    <button type="button" class="z-button z-button-small btn-ghost" @click="openDef('{{ $ekey }}')">View definition</button>
+                    <a href="{{ $ekey }}.html" class="z-button z-button-small btn-ghost">Open row browser</a>
+                  </td>
+                </tr>
+                {{- end }}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <p class="dc-db-caption">Records count rows, not bytes.</p>
+
+        {{- range .Project.Entities }}
+        {{- $e := . }}
+        <section class="data-card" id="schema-{{ lower $e.Name }}" style="padding: 1.5rem; margin-bottom: 1.5rem;" x-show="entityVisible('{{ lower $e.NamePlural }}')">
+          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+            <div>
+              <h2 class="dc-card-title">{{ humanize $e.NamePlural | title }}</h2>
+              <p class="dc-cover-id dc-mono">{{ $e.TableName }}</p>
+              <div style="display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem;">
+                {{- if $e.HasFeature "audit" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>audit</span>{{ end }}
+                {{- if $e.HasFeature "audit_log" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>audit_log</span>{{ end }}
+                {{- if $e.HasFeature "soft_delete" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>soft_delete</span>{{ end }}
+                {{- if $e.HasFeature "optimistic_lock" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>optimistic_lock</span>{{ end }}
+                {{- if $e.HasFeature "event_sourced" }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>event_sourced</span>{{ end }}
+                {{- if $e.HasFeature "cacheable" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>cacheable</span>{{ end }}
+              </div>
+            </div>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+              <button type="button" class="z-button z-button-small btn-ghost" @click="openDef('{{ lower $e.NamePlural }}')">View definition</button>
+              <a href="{{ lower $e.NamePlural }}.html" class="z-button z-button-small btn-ghost">Open row browser</a>
+            </div>
+          </div>
+
+          <div style="overflow-x: auto; margin-top: 1rem;">
+            <table class="dc-table">
+              <thead>
+                <tr><th>Field</th><th>Column</th><th>Type</th><th>Flags</th></tr>
+              </thead>
+              <tbody>
+                {{- range $e.Fields }}
+                <tr>
+                  <td>{{ .Name }}</td>
+                  <td class="dc-mono" style="color: var(--dc-text-3);">{{ .ColumnName }}</td>
+                  <td class="dc-mono">{{ .DatabaseType }}</td>
+                  <td>
+                    <div style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
+                      {{- if .IsPrimary }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>PK</span>{{ end }}
+                      {{- if not .IsNullable }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>required</span>{{ end }}
+                      {{- if .IsUnique }}<span class="dc-badge b-warning"><span class="dc-badge-dot"></span>unique</span>{{ end }}
+                      {{- if .IsHidden }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>hidden</span>{{ end }}
+                      {{- if .IsReadonly }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>readonly</span>{{ end }}
+                      {{- if .IsFeatureField }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>feature</span>{{ end }}
+                      {{- if .IsRelation }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span><span class="dc-mono">relation: {{ .RelationTarget }}{{ if .IsMany }} (many){{ end }}</span></span>{{ end }}
+                    </div>
+                  </td>
+                </tr>
+                {{- end }}
+              </tbody>
+            </table>
+          </div>
+
+          {{- if $e.Indexes }}
+          <div style="margin-top: 1rem;">
+            <div class="dc-section-label" style="margin-bottom: 0.375rem;">Indexes</div>
+            {{- range $e.Indexes }}
+            <p class="dc-mono" style="margin: 0.25rem 0; color: var(--dc-text-2);">{{ .DatabaseName }}: {{ range $i, $f := .Fields }}{{ if $i }}, {{ end }}{{ $f }}{{ end }}{{ if .Unique }} (unique){{ end }}</p>
+            {{- end }}
+          </div>
+          {{- end }}
+        </section>
         {{- end }}
-      </section>
+      </div>
+
+      <div x-show="defOpen" x-cloak>
+        <div class="dc-db-def-backdrop" @click="closeDef()"></div>
+        <aside class="dc-db-def-panel" role="dialog" aria-modal="true" :aria-label="'Definition of ' + defName">
+          <div class="dc-db-def-head">
+            <div>
+              <h2 class="dc-db-def-title" x-text="defName + ' definition'"></h2>
+              <p class="dc-cover-id dc-mono" x-text="'/api/' + defKey"></p>
+            </div>
+            <button type="button" class="dc-icon-btn" @click="closeDef()" aria-label="Close definition">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+          </div>
+          <div class="dc-side-panel">
+            <pre class="dc-side-json dc-db-def-json" x-text="defJson"></pre>
+          </div>
+          <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
+            <button type="button" class="z-button z-button-small btn-primary" @click="copyDef()" x-text="defCopied ? 'Copied' : 'Copy definition'">Copy definition</button>
+            <a :href="defKey + '.html'" class="z-button z-button-small btn-ghost">Open row browser</a>
+          </div>
+        </aside>
+      </div>
+
+      {{- range .Project.Entities }}
+      {{- $e := . }}
+      <script type="application/json" id="dc-def-{{ lower $e.NamePlural }}">
+{
+  "name": {{ printf "%q" $e.Name }},
+  "plural": {{ printf "%q" $e.NamePlural }},
+  "table": {{ printf "%q" $e.TableName }},
+  "fields": [
+{{- $firstField := true -}}
+{{- range $e.Fields -}}
+{{- if not $firstField }},{{ end }}
+    {"name": {{ printf "%q" .Name }}, "column": {{ printf "%q" .ColumnName }}, "type": {{ printf "%q" .DatabaseType }}, "required": {{ if .IsNullable }}false{{ else }}true{{ end }}, "unique": {{ if .IsUnique }}true{{ else }}false{{ end }}, "hidden": {{ if .IsHidden }}true{{ else }}false{{ end }}, "readonly": {{ if .IsReadonly }}true{{ else }}false{{ end }}{{ if .IsRelation }}, "relation": {{ printf "%q" .RelationTarget }}{{ end }}{{ if .IsEnum }}, "enum": {{ printf "%q" .EnumTypeName }}{{ end }}}
+{{- $firstField = false -}}
+{{- end }}
+  ],
+  "indexes": [
+{{- $firstIdx := true -}}
+{{- range $e.Indexes -}}
+{{- if not $firstIdx }},{{ end }}
+    {"name": {{ printf "%q" .DatabaseName }}, "fields": [{{ range $i, $fn := .Fields }}{{ if $i }}, {{ end }}{{ printf "%q" $fn }}{{ end }}], "unique": {{ if .Unique }}true{{ else }}false{{ end }}}
+{{- $firstIdx = false -}}
+{{- end }}
+  ],
+  "features": [
+{{- $firstFeat := true -}}
+{{- if $e.HasFeature "audit" -}}
+{{- if not $firstFeat }},{{ end }} {{ printf "%q" "audit" }}{{ $firstFeat = false -}}
+{{- end -}}
+{{- if $e.HasFeature "audit_log" -}}
+{{- if not $firstFeat }},{{ end }} {{ printf "%q" "audit_log" }}{{ $firstFeat = false -}}
+{{- end -}}
+{{- if $e.HasFeature "soft_delete" -}}
+{{- if not $firstFeat }},{{ end }} {{ printf "%q" "soft_delete" }}{{ $firstFeat = false -}}
+{{- end -}}
+{{- if $e.HasFeature "optimistic_lock" -}}
+{{- if not $firstFeat }},{{ end }} {{ printf "%q" "optimistic_lock" }}{{ $firstFeat = false -}}
+{{- end -}}
+{{- if $e.HasFeature "event_sourced" -}}
+{{- if not $firstFeat }},{{ end }} {{ printf "%q" "event_sourced" }}{{ $firstFeat = false -}}
+{{- end -}}
+{{- if $e.HasFeature "cacheable" -}}
+{{- if not $firstFeat }},{{ end }} {{ printf "%q" "cacheable" }}{{ $firstFeat = false -}}
+{{- end }}
+  ],
+  "permissions": {
+    "read": [{{ if $e.Permissions }}{{ range $i, $r := $e.Permissions.Read }}{{ if $i }}, {{ end }}{{ printf "%q" $r }}{{ end }}{{ end }}],
+    "create": [{{ if $e.Permissions }}{{ range $i, $r := $e.Permissions.Create }}{{ if $i }}, {{ end }}{{ printf "%q" $r }}{{ end }}{{ end }}],
+    "update": [{{ if $e.Permissions }}{{ range $i, $r := $e.Permissions.Update }}{{ if $i }}, {{ end }}{{ printf "%q" $r }}{{ end }}{{ end }}],
+    "delete": [{{ if $e.Permissions }}{{ range $i, $r := $e.Permissions.Delete }}{{ if $i }}, {{ end }}{{ printf "%q" $r }}{{ end }}{{ end }}]
+  }
+}
+      </script>
       {{- end }}
     </main>
   </div>

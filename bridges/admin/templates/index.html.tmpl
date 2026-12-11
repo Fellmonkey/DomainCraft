@@ -1,8 +1,14 @@
 {{- $fileCount := 0 -}}
-{{- range .Project.Entities -}}
-{{- range .Fields -}}
+{{- $firstFilePlural := "" -}}
+{{- $firstFileField := "" -}}
+{{- range $ent := .Project.Entities -}}
+{{- range $ent.Fields -}}
 {{- if eq .DatabaseType "file" -}}
 {{- $fileCount = add $fileCount 1 -}}
+{{- if eq $firstFilePlural "" -}}
+{{- $firstFilePlural = lower $ent.NamePlural -}}
+{{- $firstFileField = .Name -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -66,6 +72,14 @@
         {{- if $hasConfirmed }}
         confirmedCount: null, confirmedError: false,
         {{- end }}
+        gsFileDone: null,
+        gsFileDef: {{ if $firstFilePlural }}{ plural: '{{ $firstFilePlural }}', field: '{{ $firstFileField }}' }{{ else }}null{{ end }},
+        gsStepsDef: [
+          { key: 'api', label: 'API reachable' },
+          { key: 'records', label: 'Records exist' }
+          {{- if $hasConfirmed }}, { key: 'confirmed', label: 'First confirmed user' }{{ end }}
+          {{- if $firstFilePlural }}, { key: 'file', label: 'File uploaded' }{{ end }}
+        ],
         apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
         countOf(data) {
           if (Array.isArray(data)) return data.length;
@@ -390,6 +404,47 @@
           }
           {{- end }}
         },
+        gsDone(key) {
+          if (key === 'api') return this.health != null;
+          if (key === 'records') return Object.values(this.counts).some((v) => typeof v === 'number' && v > 0);
+          if (key === 'confirmed') return typeof this.confirmedCount === 'number' && this.confirmedCount > 0;
+          if (key === 'file') return this.gsFileDone === true;
+          return false;
+        },
+        gsAllDone() { return this.gsStepsDef.length > 0 && this.gsStepsDef.every((s) => this.gsDone(s.key)); },
+        gsCurrentKey() {
+          const cur = this.gsStepsDef.find((s) => !this.gsDone(s.key));
+          return cur ? cur.key : '';
+        },
+        gsStepClass(key) {
+          if (this.gsDone(key)) return 'done';
+          if (key === this.gsCurrentKey()) return 'current';
+          return 'next';
+        },
+        gsSub(key) {
+          if (this.gsDone(key)) return 'Done';
+          if (key !== this.gsCurrentKey()) return '';
+          if (key === 'api') return 'Waiting for the /health probe.';
+          if (key === 'records') return 'Create the first record in any entity.';
+          if (key === 'confirmed') return 'Confirm a user email from Auth.';
+          if (key === 'file') return 'Upload a file from Storage.';
+          return '';
+        },
+        async loadFileStep() {
+          if (!this.gsFileDef) return;
+          const base = this.apiBase.replace(/\/+$/, '');
+          try {
+            const r = await this.authedFetch(base + '/' + this.gsFileDef.plural + '?pageSize=20');
+            if (!r || !r.ok) { this.gsFileDone = false; return; }
+            const items = this.extractItems(await r.json());
+            const field = this.gsFileDef.field;
+            const cap = field.charAt(0).toUpperCase() + field.slice(1);
+            this.gsFileDone = items.some((it) => {
+              const v = it[field] !== undefined ? it[field] : it[cap];
+              return v !== null && v !== undefined && v !== '';
+            });
+          } catch(e) { this.gsFileDone = false; }
+        },
         async init() {
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
@@ -398,6 +453,7 @@
           await Promise.allSettled([
             this.probeHealth(),
             this.loadCounts(),
+            this.loadFileStep(),
             this.loadActivity(false),
             this.loadDistributions(),
             this.loadRecent()
@@ -432,6 +488,20 @@
     .dc-ov-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 24px 0 8px; font-size: 13px; color: var(--dc-text-2); }
     .dc-ov-note { margin: 8px 0 0; font-size: 12.5px; color: var(--dc-warning); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .dc-ov-sub { display: block; margin-top: 2px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-gs-card { padding: 20px 24px; }
+    .dc-gs-steps { display: flex; flex-direction: column; margin-top: 12px; }
+    .dc-gs-step { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; }
+    .dc-gs-step:not(:last-child)::after { content: ""; position: absolute; left: 11px; top: 30px; bottom: -4px; width: 2px; background: var(--dc-border); }
+    .dc-gs-marker { width: 24px; height: 24px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--dc-surface); border: 1.5px solid var(--dc-border-strong); color: var(--dc-text-3); }
+    .dc-gs-step-done .dc-gs-marker { background: var(--dc-surface-2); border-color: var(--dc-border); color: var(--dc-text-3); }
+    .dc-gs-step-current .dc-gs-marker { background: var(--dc-primary); border-color: var(--dc-primary); color: #ffffff; }
+    .dc-gs-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .dc-gs-label { font-size: 14px; color: var(--dc-text-2); }
+    .dc-gs-step-current .dc-gs-label { color: var(--dc-text); font-weight: 600; }
+    .dc-gs-step-done .dc-gs-label { color: var(--dc-text-3); }
+    .dc-gs-step-next .dc-gs-label { color: var(--dc-text-3); }
+    .dc-gs-sub { font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-gs-link { flex: none; }
     .dc-ov-bar-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
     .dc-ov-bar-label { width: 120px; flex: none; font-size: 13px; color: var(--dc-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dc-ov-bar-track { flex: 1 1 auto; height: 8px; border-radius: 999px; background: var(--dc-surface-2); overflow: hidden; display: block; }
@@ -503,6 +573,29 @@
         <div class="dc-ov-spark" x-ref="latencySpark" x-show="latencySamples.length" aria-hidden="true"></div>
         <p class="dc-ov-caption">Client-measured round trip to /health from this browser</p>
       </div>
+
+      <template x-if="!gsAllDone()">
+        <div class="dc-cover dc-gs-card">
+          <span class="dc-section-label">Getting started</span>
+          <div class="dc-gs-steps">
+            <template x-for="(step, idx) in gsStepsDef" :key="step.key">
+              <div class="dc-gs-step" :class="'dc-gs-step-' + gsStepClass(step.key)">
+                <span class="dc-gs-marker" aria-hidden="true">
+                  <svg x-show="gsDone(step.key)" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  <span x-show="!gsDone(step.key)" x-text="idx + 1"></span>
+                </span>
+                <span class="dc-gs-main">
+                  <span class="dc-gs-label" x-text="step.label"></span>
+                  <span class="dc-gs-sub" x-show="gsSub(step.key)" x-text="gsSub(step.key)"></span>
+                </span>
+                <a class="dc-gs-link z-button z-button-small btn-ghost" href="database.html" x-show="step.key === 'records' && gsStepClass(step.key) === 'current'">Open Database</a>
+                <a class="dc-gs-link z-button z-button-small btn-ghost" href="auth.html" x-show="step.key === 'confirmed' && gsStepClass(step.key) === 'current'">Open Auth</a>
+                <a class="dc-gs-link z-button z-button-small btn-ghost" href="storage.html" x-show="step.key === 'file' && gsStepClass(step.key) === 'current'">Open Storage</a>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
 
       <div class="dc-cover dc-ov-card">
         <div class="dc-ov-head">

@@ -1,4 +1,6 @@
 {{- $authPlural := "" -}}
+{{- $authRoute := "" -}}
+{{- $hasReset := false -}}
 {{- $hasRole := false -}}
 {{- $hasEC := false -}}
 {{- $hasAvatar := false -}}
@@ -12,6 +14,8 @@
 {{- range .Project.Entities -}}
 {{- if eq .Name $.Project.Auth.Entity -}}
 {{- $authPlural = lower .NamePlural -}}
+{{- $authRoute = lower .Name -}}
+{{- $hasReset = $.Project.Auth.Endpoints.HasReset -}}
 {{- range .Fields -}}
 {{- if eq .Name "role" -}}{{- $hasRole = true -}}{{- end -}}
 {{- if eq .Name "emailConfirmed" -}}{{- $hasEC = true -}}{{- end -}}
@@ -29,12 +33,56 @@
 <html lang="en">
 <head>
   {{ template "head" (printf "Auth - %s Console" (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-auth-row { cursor: pointer; }
+    .dc-auth-drawer-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(24, 26, 35, 0.45); }
+    .dc-auth-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 91; width: min(480px, 100vw); overflow-y: auto; padding: 20px 24px 32px; background: var(--dc-surface); border-left: 1px solid var(--dc-border-strong); box-shadow: var(--dc-shadow-pop); color: var(--dc-text); }
+    .dc-auth-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+    .dc-auth-head-text { min-width: 0; flex: 1; }
+    .dc-auth-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--dc-border); }
+  </style>
   {{- if .Project.HasAuth }}
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.data('authUsers', () => ({
         items: [], loading: true, loadError: '', actionError: '', busyId: null, totalUsers: 0, avatarUrls: {},
+        detailItem: null, detailTab: 'details', detailRelations: {}, detailMessage: '',
         apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        INCOMING_AUTH: [
+          {{- $firstIncA := true -}}
+          {{- range $ir := .Project.AuthEntity.RelationsIn -}}
+          {{- if and $ir.IsMany $ir.TargetEntity -}}
+          {{- $hasNameA := false -}}{{- $hasTitleA := false -}}{{- $hasEmailA := false -}}{{- $hasSlugA := false -}}
+          {{- range $tf := $ir.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasNameA = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitleA = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmailA = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlugA = true }}{{ end -}}
+          {{- end -}}
+          {{- $incLabelFieldA := "" -}}
+          {{- if $hasNameA }}{{ $incLabelFieldA = "name" }}{{ else if $hasTitleA }}{{ $incLabelFieldA = "title" }}{{ else if $hasEmailA }}{{ $incLabelFieldA = "email" }}{{ else if $hasSlugA }}{{ $incLabelFieldA = "slug" }}{{ end -}}
+          {{- if not $firstIncA }},{{ end -}}
+          {{- $firstIncA = false }}
+          { key: '{{ $ir.TargetEntity.NamePlural | lowercase }}:{{ $ir.FieldName }}', source: '{{ $ir.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $ir.TargetEntity.Name }}', field: '{{ $ir.FieldName }}', labelField: {{ if $incLabelFieldA }}'{{ $incLabelFieldA }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+          {{- range $or := .Project.AuthEntity.RelationsOut -}}
+          {{- if and $or.IsMany $or.PairFieldName $or.TargetEntity -}}
+          {{- $hasNameA := false -}}{{- $hasTitleA := false -}}{{- $hasEmailA := false -}}{{- $hasSlugA := false -}}
+          {{- range $tf := $or.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasNameA = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitleA = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmailA = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlugA = true }}{{ end -}}
+          {{- end -}}
+          {{- $pairLabelFieldA := "" -}}
+          {{- if $hasNameA }}{{ $pairLabelFieldA = "name" }}{{ else if $hasTitleA }}{{ $pairLabelFieldA = "title" }}{{ else if $hasEmailA }}{{ $pairLabelFieldA = "email" }}{{ else if $hasSlugA }}{{ $pairLabelFieldA = "slug" }}{{ end -}}
+          {{- if not $firstIncA }},{{ end -}}
+          {{- $firstIncA = false }}
+          { key: '{{ $or.TargetEntity.NamePlural | lowercase }}:{{ $or.PairFieldName }}', source: '{{ $or.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $or.TargetEntity.Name }}', field: '{{ $or.PairFieldName }}', labelField: {{ if $pairLabelFieldA }}'{{ $pairLabelFieldA }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+        ],
         badgeClass(v) {
           const s = String(v == null ? '' : v).toLowerCase();
           if (s === 'admin') return 'b-primary';
@@ -46,6 +94,75 @@
           const words = n.split(/\s+/);
           const second = words[1] ? words[1][0] : (words[0][1] || '');
           return (words[0][0] + second).toUpperCase();
+        },
+        shortId(id) {
+          const s = String(id == null ? '' : id);
+          return s.length > 8 ? s.slice(0, 8) + '…' : s;
+        },
+        rowLabel(row, labelField) {
+          if (!row) return '';
+          const candidates = [labelField, 'name', 'title', 'email', 'slug'].filter(Boolean);
+          for (const c of candidates) {
+            const v = row[c] ?? row[c.charAt(0).toUpperCase() + c.slice(1)];
+            if (v != null && v !== '') return String(v);
+          }
+          return this.shortId(row.id ?? row.Id ?? '');
+        },
+        openDetail(item) {
+          this.detailItem = item;
+          this.detailTab = 'details';
+          this.detailRelations = {};
+          this.detailMessage = '';
+        },
+        closeDetail() {
+          this.detailItem = null;
+          this.detailTab = 'details';
+          this.detailRelations = {};
+          this.detailMessage = '';
+        },
+        async loadDetailRelations() {
+          this.detailRelations = {};
+          const item = this.detailItem;
+          const id = item ? (item.id ?? item.Id) : null;
+          if (id == null) return;
+          for (const inc of (this.INCOMING_AUTH || [])) {
+            try {
+              const url = this.apiBase.replace(/\/+$/, '') + '/' + inc.source + '?filter=' + encodeURIComponent(inc.field + ':eq:' + id) + '&pageSize=5';
+              const r = await Alpine.store('auth').api(url);
+              if (r && r.ok) {
+                const d = await r.json();
+                const rows = Array.isArray(d) ? d : (d.items || []);
+                this.detailRelations[inc.key] = rows.map(row => ({ id: row.id ?? row.Id, label: this.rowLabel(row, inc.labelField) })).filter(x => x.id != null);
+              } else { this.detailRelations[inc.key] = []; }
+            } catch(e) { this.detailRelations[inc.key] = []; }
+          }
+        },
+        detailDefs() {
+          const esc = (v) => { v = (v == null ? '' : String(v)); return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+          const fd = (v) => v ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v)) : '-';
+          return [
+            {{- range .Project.AuthEntity.Fields }}
+            {{- if and (not (.IsFeatureField)) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
+            {{- if .IsRelation }}
+            { label: '{{ humanize .NavigationName | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-mono">' + esc(it.{{ .Name }}) + '</span>' : '-' },
+            {{- else if .IsBoolean }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-badge b-success"><span class="dc-badge-dot"></span>Yes</span>' : '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>No</span>' },
+            {{- else if .IsArray }}
+            { label: '{{ humanize .Name | title }}', html: (it) => Array.isArray(it.{{ .Name }}) && it.{{ .Name }}.length ? it.{{ .Name }}.map(v => '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>' + esc(v) + '</span>').join(' ') : '-' },
+            {{- else if .IsJson }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<pre style="margin:0; white-space:pre-wrap; word-break:break-word; background:var(--dc-surface-2); padding:0.5rem; border-radius:var(--dc-radius); font-size:0.8rem;">' + esc(JSON.stringify(it.{{ .Name }}, null, 2)) + '</pre>' : '-' },
+            {{- else if eq (inputType .DatabaseType) "file" }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-mono">' + esc(it.{{ .Name }}) + '</span>' : '-' },
+            {{- else }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} != null && it.{{ .Name }} !== '' ? esc(it.{{ .Name }}) : '-' },
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Project.AuthEntity.HasAudit }}
+            { label: 'Created', html: (it) => it.createdAt ? esc(fd(it.createdAt)) : '-' },
+            { label: 'Updated', html: (it) => it.updatedAt ? esc(fd(it.updatedAt)) : '-' },
+            {{- end }}
+          ];
         },
         {{- if $avatarIsFile }}
         async loadAvatar(item) {
@@ -87,6 +204,20 @@
           this.busyId = null;
         },
         {{- end }}
+        {{- if $hasReset }}
+        async sendPasswordReset(item) {
+          const email = item ? (item.email || item.Email || '') : '';
+          if (!email) { this.detailMessage = 'This user has no email address.'; return; }
+          const id = item.id || item.Id;
+          this.busyId = id; this.detailMessage = '';
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authRoute }}/forgot-password', { method: 'POST', body: JSON.stringify({ email: email }) });
+            if (r && r.ok) { this.detailMessage = 'Password reset email sent to ' + email + '.'; }
+            else { this.detailMessage = 'Send password reset failed (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.detailMessage = 'Send password reset failed: ' + e.message; }
+          this.busyId = null;
+        },
+        {{- end }}
         async remove(item) {
           const id = item.id || item.Id;
           const label = item.email || item.Email || id;
@@ -94,7 +225,7 @@
           this.busyId = id; this.actionError = '';
           try {
             const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authPlural }}/' + id, { method: 'DELETE' });
-            if (r && r.ok) { await this.load(); }
+            if (r && r.ok) { if (this.detailItem && String(this.detailItem.id ?? this.detailItem.Id ?? '') === String(id)) this.closeDetail(); await this.load(); }
             else { this.actionError = 'Delete failed (HTTP ' + (r ? r.status : 'network') + ').'; }
           } catch(e) { this.actionError = 'Delete failed: ' + e.message; }
           this.busyId = null;
@@ -194,7 +325,7 @@
                   </td></tr>
                 </template>
                 <template x-for="item in items" :key="item.id || item.Id">
-                  <tr>
+                  <tr class="dc-auth-row" @click="openDetail(item)" tabindex="0" @keydown.enter="openDetail(item)">
                     {{- if $hasAvatar }}
                     <td>
                       {{- if $avatarIsFile }}
@@ -218,8 +349,8 @@
                     {{- if $hasActive }}<td><span x-show="item.isActive" class="dc-badge b-success"><span class="dc-badge-dot"></span>Yes</span><span x-show="!item.isActive" class="dc-badge b-neutral"><span class="dc-badge-dot"></span>No</span></td>{{ end }}
                     <td style="text-align: right;">
                       <div style="display: flex; gap: 0.375rem; justify-content: flex-end; align-items: center;">
-                        {{- if $hasEC }}<button type="button" x-show="!item.emailConfirmed" @click="confirmEmail(item)" class="z-button z-button-small btn-ghost" :disabled="busyId === (item.id || item.Id)">Confirm email</button>{{ end }}
-                        <button type="button" class="dc-icon-btn dc-danger-text" @click="remove(item)" :disabled="busyId === (item.id || item.Id)" title="Delete user" aria-label="Delete user">
+                        {{- if $hasEC }}<button type="button" x-show="!item.emailConfirmed" @click.stop="confirmEmail(item)" class="z-button z-button-small btn-ghost" :disabled="busyId === (item.id || item.Id)">Confirm email</button>{{ end }}
+                        <button type="button" class="dc-icon-btn dc-danger-text" @click.stop="remove(item)" :disabled="busyId === (item.id || item.Id)" title="Delete user" aria-label="Delete user">
                           <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                         </button>
                       </div>
@@ -229,6 +360,88 @@
               </tbody>
             </table>
           </div>
+        </div>
+      </template>
+
+      <template x-if="detailItem">
+        <div>
+          <div class="dc-auth-drawer-backdrop" @click="closeDetail()"></div>
+          <aside class="dc-auth-drawer" role="dialog" aria-modal="true" aria-label="User details" @keydown.escape.window="closeDetail()">
+            <div class="dc-auth-head">
+              {{- if $hasAvatar }}
+              {{- if $avatarIsFile }}
+              <img x-show="avatarUrls[detailItem.id || detailItem.Id]" :src="avatarUrls[detailItem.id || detailItem.Id]" alt="" width="40" height="40" style="width: 40px; height: 40px; border-radius: 999px; object-fit: cover;">
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-show="!avatarUrls[detailItem.id || detailItem.Id]" x-text="initials(detailItem)"></span>
+              {{- else if eq $avatarField "avatarUrl" }}
+              <img x-show="detailItem.{{ $avatarField }}" :src="detailItem.{{ $avatarField }}" alt="" width="40" height="40" style="width: 40px; height: 40px; border-radius: 999px; object-fit: cover;">
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-show="!detailItem.{{ $avatarField }}" x-text="initials(detailItem)"></span>
+              {{- else }}
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-text="initials(detailItem)"></span>
+              {{- end }}
+              {{- else }}
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-text="initials(detailItem)"></span>
+              {{- end }}
+              <div class="dc-auth-head-text">
+                <div style="font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" x-text="[detailItem.firstName, detailItem.lastName].filter(Boolean).join(' ') || detailItem.name || detailItem.Name || detailItem.email || detailItem.Email || ''"></div>
+                <div class="dc-mono" style="overflow: hidden; text-overflow: ellipsis;" x-text="detailItem.email || detailItem.Email || ''"></div>
+              </div>
+              <button type="button" class="dc-icon-btn" @click="closeDetail()" title="Close" aria-label="Close user details">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+              </button>
+            </div>
+            <div class="dc-tabs dc-side-tabs" role="tablist" aria-label="User details">
+              <button type="button" role="tab" :aria-selected="detailTab === 'details'" :class="detailTab === 'details' && 'active'" @click="detailTab = 'details'">Details</button>
+              <button type="button" role="tab" :aria-selected="detailTab === 'raw'" :class="detailTab === 'raw' && 'active'" @click="detailTab = 'raw'">Raw JSON</button>
+              <button type="button" role="tab" :aria-selected="detailTab === 'relations'" :class="detailTab === 'relations' && 'active'" @click="detailTab = 'relations'; loadDetailRelations()">Relations</button>
+            </div>
+            <div class="dc-side-panel">
+              <template x-if="detailTab === 'details'">
+                <div>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem 2rem;">
+                    <template x-for="def in detailDefs()" :key="def.label">
+                      <div>
+                        <div class="dc-section-label" style="margin-bottom: 0.25rem;" x-text="def.label"></div>
+                        <div x-html="def.html(detailItem)"></div>
+                      </div>
+                    </template>
+                  </div>
+                  <div class="dc-auth-actions">
+                    {{- if $hasEC }}<button type="button" class="z-button z-button-small btn-ghost" x-show="!detailItem.emailConfirmed" @click="confirmEmail(detailItem)" :disabled="busyId === (detailItem.id || detailItem.Id)">Confirm email</button>{{ end }}
+                    {{- if $hasReset }}<button type="button" class="z-button z-button-small btn-ghost" @click="sendPasswordReset(detailItem)" :disabled="busyId === (detailItem.id || detailItem.Id)">Send password reset</button>{{ end }}
+                    <button type="button" class="z-button z-button-small z-button-danger" @click="remove(detailItem)" :disabled="busyId === (detailItem.id || detailItem.Id)">Delete user</button>
+                  </div>
+                  <template x-if="detailMessage">
+                    <p style="margin: 1rem 0 0; font-size: 13px; color: var(--dc-text-2);" x-text="detailMessage"></p>
+                  </template>
+                </div>
+              </template>
+              <template x-if="detailTab === 'raw'">
+                <pre class="dc-side-json" x-text="JSON.stringify(detailItem, null, 2)"></pre>
+              </template>
+              <template x-if="detailTab === 'relations'">
+                <div>
+                  <template x-if="!INCOMING_AUTH.length">
+                    <p class="dc-side-empty">No incoming relations</p>
+                  </template>
+                  <template x-for="inc in INCOMING_AUTH" :key="inc.key">
+                    <div class="dc-side-rel-group">
+                      <div class="dc-section-label" style="margin-bottom: 0.5rem;" x-text="inc.sourceName + ' · ' + inc.field"></div>
+                      <template x-if="detailRelations[inc.key] && detailRelations[inc.key].length">
+                        <div class="dc-side-rel-list">
+                          <template x-for="row in detailRelations[inc.key]" :key="row.id">
+                            <a class="dc-badge b-neutral" style="text-decoration: none;" :href="inc.source + '.html?focus=' + encodeURIComponent(row.id)"><span class="dc-badge-dot"></span><span x-text="row.label"></span></a>
+                          </template>
+                        </div>
+                      </template>
+                      <template x-if="!detailRelations[inc.key] || !detailRelations[inc.key].length">
+                        <p class="dc-side-empty">No related rows</p>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </aside>
         </div>
       </template>
       {{- else }}

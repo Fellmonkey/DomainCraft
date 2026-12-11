@@ -37,6 +37,14 @@ templates:
     target: "admin/database.html"
 
   - for: project
+    source: templates/api.html.tmpl
+    target: "admin/api.html"
+
+  - for: project
+    source: templates/checks.html.tmpl
+    target: "admin/checks.html"
+
+  - for: project
     source: templates/storage.html.tmpl
     target: "admin/storage.html"
 

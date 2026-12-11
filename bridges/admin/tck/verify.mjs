@@ -431,6 +431,240 @@ ok(index.includes("document.hidden"), "index.html: polling pauses while document
 ok(index.includes("dc-ov-chart") && index.includes("dc-ov-bar-fill") && index.includes("dc-ov-feed-item"), "index.html: dc-ov- local classes present");
 ok(!/transition:\s*width/.test(index), "index.html: no width transitions");
 
+// --- 12. Sortable headers, contextual bulk bar, storage explorer, auth panel ---
+// Sortable th: only IR SortableFields get a sort button (enums and relations
+// stay plain). State is sortField/sortDir, load() sends sort=-field|field,
+// and ?sort= presets are validated against SORTABLE_FIELDS in applyUrlPresets.
+const orders12 = readPage("orders.html");
+const products12 = readPage("products.html");
+for (const [pageName, html] of [["orders.html", orders12], ["products.html", products12]]) {
+  ok(html.includes("SORTABLE_FIELDS:"), `${pageName}: SORTABLE_FIELDS emitted from the IR`);
+  ok(html.includes("sortField:"), `${pageName}: sortField state present`);
+  ok(html.includes("sortDir:"), `${pageName}: sortDir state present`);
+  ok(html.includes("toggleSort(field)"), `${pageName}: toggleSort(field) method present`);
+  ok(html.includes("params.set('sort'"), `${pageName}: load() sends the sort param`);
+  ok(html.includes("params.get('sort')"), `${pageName}: ?sort= preset read in applyUrlPresets`);
+  ok(html.includes("dc-ent-sort"), `${pageName}: dc-ent-sort header button class present`);
+  ok(html.includes(":aria-sort="), `${pageName}: th carries aria-sort`);
+}
+ok(products12.includes("toggleSort('price')"), "products.html: sortable price header is clickable");
+ok(products12.includes("toggleSort('title')"), "products.html: sortable title header is clickable");
+ok(!products12.includes("toggleSort('status')"), "products.html: enum status header is not sortable");
+ok(!products12.includes("toggleSort('categoryId')"), "products.html: relation categoryId header is not sortable");
+ok(orders12.includes("rotate(180deg)"), "orders.html: chevron rotates for ascending sort");
+ok(orders12.includes("opacity: 0.4"), "orders.html: inactive chevron at 40% opacity");
+
+// Contextual bulk bar: selection replaces search and chips in the toolbar
+// left side with the count, Delete N rows and Clear selection.
+ok(orders12.includes("selectedCount()"), "orders.html: selectedCount() helper present");
+ok(orders12.includes("selectedCount() > 0"), "orders.html: bulk bar gated on selectedCount() > 0");
+ok(orders12.includes("selectedCount() === 0"), "orders.html: search side hidden while rows are selected");
+ok(orders12.includes("</span> rows"), "orders.html: Delete N rows label present");
+ok(orders12.includes("Clear selection"), "orders.html: Clear selection action present");
+ok(orders12.includes("clearSelection()"), "orders.html: clearSelection() method present");
+ok(orders12.includes("@click=\"bulkDelete()\""), "orders.html: bulk bar Delete wired to bulkDelete()");
+
+// Storage explorer: expanding a file field lazily lists objects from the
+// first 100 rows (download?key blobs), the detail panel previews/downloads/
+// deletes, and Open record links back with ?focus=<rowId>. Kitchen-sink has
+// no file fields, so this asserts the mechanism in the unconditional script
+// and hidden explorer markup.
+const storage12 = readPage("storage.html");
+ok(storage12.includes("toggleField("), "storage.html: file field rows expand via toggleField()");
+ok(storage12.includes("expandedField"), "storage.html: expandedField state present");
+ok(storage12.includes("'?pageSize=100'") || storage12.includes("?pageSize=100"), "storage.html: explorer fetches the first 100 rows");
+ok(storage12.includes("first 100 rows"), "storage.html: first 100 rows caption present");
+ok(storage12.includes("/files/download?key="), "storage.html: previews load via download?key=");
+ok(storage12.includes("dc-stor-thumb"), "storage.html: 40px thumbnail class present");
+ok(storage12.includes("Open record"), "storage.html: Open record link present");
+ok(storage12.includes(".html?focus="), "storage.html: Open record carries ?focus=<rowId>");
+ok(storage12.includes("Delete object"), "storage.html: Delete object action present");
+ok(storage12.includes("/files?key="), "storage.html: Delete object calls /files?key=");
+ok(storage12.includes("method: 'DELETE'"), "storage.html: Delete object uses DELETE");
+ok(storage12.includes("Removing the object does not clear the field on the record"), "storage.html: delete caption present");
+
+// Auth detail panel: row click opens the dc-auth drawer with Details /
+// Raw JSON / Relations tabs, password reset posts to the auth route
+// forgot-password endpoint (only generated when the domain enables reset).
+const auth12 = readPage("auth.html");
+ok(auth12.includes("dc-auth-drawer"), "auth.html: dc-auth-drawer panel present");
+ok(auth12.includes("dc-auth-drawer-backdrop"), "auth.html: drawer backdrop present");
+ok(auth12.includes("openDetail(item)"), "auth.html: user row click opens the panel");
+ok(auth12.includes("closeDetail()"), "auth.html: panel close action present");
+ok(auth12.includes("detailTab === 'details'"), "auth.html: Details tab gated on detailTab");
+ok(auth12.includes("detailTab === 'relations'"), "auth.html: Relations tab gated on detailTab");
+ok(auth12.includes(">Details<"), "auth.html: Details tab present");
+ok(auth12.includes(">Raw JSON<"), "auth.html: Raw JSON tab present");
+ok(auth12.includes(">Relations<"), "auth.html: Relations tab present");
+ok(auth12.includes("detailDefs()"), "auth.html: detailDefs() field generation present");
+ok(auth12.includes("JSON.stringify(detailItem, null, 2)"), "auth.html: Raw JSON pretty-prints the user");
+ok(auth12.includes("INCOMING_AUTH:"), "auth.html: incoming relations map for the auth entity emitted");
+ok(auth12.includes("'&pageSize=5'"), "auth.html: incoming relations fetched with pageSize=5");
+ok(auth12.includes("/user/forgot-password"), "auth.html: password reset posts to /user/forgot-password");
+ok(auth12.includes("sendPasswordReset"), "auth.html: sendPasswordReset action present");
+ok(auth12.includes("Send password reset"), "auth.html: Send password reset button present");
+ok(auth12.includes("Delete user"), "auth.html: Delete user action present in the panel");
+
+// --- 13. API Explorer, Domain checks, Database v2, Getting started ---
+// Kitchen-sink facts used below: 10 public permission operations (User/Role/
+// Category/Product/Tag/ProductTag/Review/Folder/UserProfile read, EventLog
+// create), 7 entities without the audit feature, no searchable fields on
+// ProductTag and OrderItem, required string fields without validation on
+// User (password), Order, Document, Payment, Workspace, Membership and
+// ScopedProject, no file fields anywhere, User has no emailConfirmed field.
+const api13 = readPage("api.html");
+console.log("✅ admin/api.html exists");
+checks++;
+ok(api13.includes("dc-api-shell"), "api.html: dc-api-shell layout present");
+ok(api13.includes("dc-api-entity-btn"), "api.html: entity selector buttons present");
+ok(api13.includes("selectEntity('products')"), "api.html: entity click selects the entity");
+ok(api13.includes("selected === 'products'"), "api.html: detail section gated on the selection");
+for (const [method, tone] of [["GET", "b-success"], ["POST", "b-primary"], ["PUT", "b-warning"], ["DELETE", "b-danger"]]) {
+  ok(api13.includes(`${tone} dc-api-method">${method}<`), `api.html: ${method} badge uses ${tone}`);
+}
+ok(api13.includes('curl -X GET "/api/products?'), "api.html: list curl example for products");
+ok(api13.includes('curl -X POST "/api/products"'), "api.html: create curl example for products");
+ok(api13.includes('curl -X PUT "/api/products/&lt;id&gt;"'), "api.html: update curl example carries the id placeholder");
+ok(api13.includes('curl -X DELETE "/api/products/&lt;id&gt;"'), "api.html: delete curl example carries the id placeholder");
+for (const param of ["search", "filter", "sort", "page", "pageSize", "include"]) {
+  ok(api13.includes(`>${param}<`), `api.html: list parameter ${param} documented`);
+}
+ok(api13.includes('"sku": "string"'), "api.html: string field samples as string");
+ok(api13.includes('"stock": 1'), "api.html: int field samples as 1");
+ok(api13.includes('"status": "draft"'), "api.html: enum field samples as the first wire value");
+ok(api13.includes('"categoryId": "&lt;categoryId&gt;"'), "api.html: relation field samples as a target id placeholder");
+ok(api13.includes('"isActive": true'), "api.html: boolean field samples as true");
+ok(api13.includes('"tenantId": "550e8400-e29b-41d4-a716-446655440000"'), "api.html: uuid field samples as a uuid");
+ok(api13.includes('"dateOfBirth": "2026-01-15"'), "api.html: date field samples as an ISO date");
+ok(api13.includes('"lastLoginAt": "2026-01-15T10:30:00Z"'), "api.html: datetime field samples as an ISO timestamp");
+ok(api13.includes('"metadata": {}'), "api.html: json field samples as an empty object");
+ok(api13.includes('"images": []'), "api.html: array field samples as an empty array");
+ok(!api13.includes('"password":'), "api.html: credential field omitted from sample bodies");
+ok(api13.includes("Required:"), "api.html: required fields marked in the sample note");
+ok(api13.includes("(optional)"), "api.html: optional fields marked in the sample note");
+ok(api13.includes("navigator.clipboard.writeText"), "api.html: copy uses navigator.clipboard");
+ok(api13.includes("document.execCommand('copy')"), "api.html: copy falls back to a textarea");
+ok(api13.includes(">Copy</button>"), "api.html: Copy button present");
+ok(api13.includes('href="products.html"'), "api.html: row browser link for products");
+ok((api13.match(/Alpine\.store\('auth'\)\.api\(/g) || []).length === 1, "api.html: page makes no live entity requests (only the helpers session load calls auth api)");
+ok(!api13.includes("—"), "api.html: no em dash in shipped copy");
+ok(!/transition:\s*all/.test(api13), "api.html: no transition: all");
+
+const checks13 = readPage("checks.html");
+console.log("✅ admin/checks.html exists");
+checks++;
+ok(checks13.includes("dc-checks-row"), "checks.html: dc-checks-row present");
+ok(checks13.includes("dc-checks-dot warn"), "checks.html: warning severity dot present");
+ok(checks13.includes("dc-checks-dot info"), "checks.html: info severity dot present");
+ok(checks13.includes("Warnings"), "checks.html: Warnings stat chip label present");
+ok(checks13.includes("warningsCount()"), "checks.html: warnings count method present");
+ok(checks13.includes("infosCount()"), "checks.html: info count method present");
+ok(checks13.includes("Checks run in the browser and from model facts at generation time; no database lints are implied."), "checks.html: caption states the check scope");
+ok((checks13.match(/is public/g) || []).length === 10, "checks.html: 10 static public-permission warnings on kitchen-sink");
+ok(checks13.includes("User: read is public"), "checks.html: User read public warning");
+ok(checks13.includes("EventLog: create is public"), "checks.html: EventLog create public warning");
+ok((checks13.match(/no audit timestamps/g) || []).length === 7, "checks.html: 7 no-audit info rows on kitchen-sink");
+ok(checks13.includes("Order: no audit timestamps (activity views unavailable)"), "checks.html: Order no-audit info row");
+ok(checks13.includes("Counter: no audit timestamps (activity views unavailable)"), "checks.html: Counter no-audit info row");
+ok((checks13.match(/no searchable fields/g) || []).length === 2, "checks.html: 2 no-searchable-fields info rows on kitchen-sink");
+ok(checks13.includes("ProductTag: no searchable fields"), "checks.html: ProductTag no-searchable info row");
+ok(checks13.includes("OrderItem: no searchable fields"), "checks.html: OrderItem no-searchable info row");
+ok((checks13.match(/without validation/g) || []).length === 7, "checks.html: 7 required-string-without-validation info rows on kitchen-sink");
+ok(checks13.includes("Order: required string fields without validation:"), "checks.html: Order required-string info row");
+ok(checks13.includes(">orderNumber</span>"), "checks.html: Order required-string row lists orderNumber");
+ok(checks13.includes("staticWarnings: 10"), "checks.html: static warning count emitted as 10");
+ok(checks13.includes("staticInfos: 16"), "checks.html: static info count emitted as 16");
+ok(checks13.includes("?pageSize=1"), "checks.html: runtime empty checks fetch pageSize=1");
+ok(checks13.includes("sort=-updatedAt"), "checks.html: runtime stale checks sort by -updatedAt");
+ok(checks13.includes("90 * 86400000"), "checks.html: stale threshold is 90 days in milliseconds");
+ok(checks13.includes("': no records'"), "checks.html: runtime empty row text built as no records");
+ok(checks13.includes("not updated in over 90 days"), "checks.html: runtime stale row text present");
+ok(checks13.includes(">No warnings<"), "checks.html: No warnings empty state present");
+ok(checks13.includes("database.html#schema-user"), "checks.html: rows link to the schema anchor");
+ok(!checks13.includes("—"), "checks.html: no em dash in shipped copy");
+
+const db13 = readPage("database.html");
+ok(db13.includes("localStorage.getItem('dc-db-view')"), "database.html: saved view read from localStorage dc-db-view");
+ok(db13.includes("localStorage.setItem('dc-db-view'"), "database.html: view persisted to localStorage dc-db-view");
+ok(db13.includes(">Grid<") && db13.includes(">Table<"), "database.html: Grid/Table view segment present");
+ok(db13.includes("dc-db-grid"), "database.html: dc-db-grid class present");
+ok(db13.includes("dc-db-card"), "database.html: entity grid cards present");
+ok(db13.includes(">With records<"), "database.html: With records facet present");
+ok(db13.includes(">Empty<"), "database.html: Empty facet present");
+ok(db13.includes(">Has relations<"), "database.html: Has relations facet present");
+ok(db13.includes(">Has enums<"), "database.html: Has enums facet present");
+ok(db13.includes(">Has required fields<"), "database.html: Has required fields facet present");
+ok(!db13.includes(">Has file fields<"), "database.html: Has file fields facet omitted (no file fields in kitchen-sink)");
+ok(db13.includes("?pageSize=1"), "database.html: records counts fetched with pageSize=1");
+ok(db13.includes("typeof data.totalCount === 'number'"), "database.html: numeric totalCount guard for counts");
+ok(db13.includes("No records"), "database.html: No records subtitle present");
+ok(db13.includes("rows, not bytes"), "database.html: records caption present");
+ok(db13.includes(" relations</span>"), "database.html: relations count badge present");
+ok(!db13.includes("has file field"), "database.html: file badge omitted (no file fields in kitchen-sink)");
+ok(db13.includes(">View definition<"), "database.html: View definition action present");
+ok(db13.includes("Copy definition"), "database.html: Copy definition action present");
+ok(db13.includes("dc-db-def-panel"), "database.html: definition panel present");
+ok(db13.includes("dc-side-json"), "database.html: definition JSON uses dc-side-json");
+ok(db13.includes('"name": "Product"'), "database.html: definition JSON names Product");
+ok(db13.includes('"table": "products"'), "database.html: definition JSON carries the table name");
+ok(db13.includes('"column": "category_id"'), "database.html: definition JSON carries the FK column");
+ok(db13.includes('"relation": "Category"'), "database.html: definition JSON carries the relation target");
+ok(db13.includes('"enum": "ProductStatus"'), "database.html: definition JSON carries the enum type");
+ok(db13.includes('"read": ["*"]'), "database.html: definition JSON carries Product public read permission");
+const defBlocks = [...db13.matchAll(/<script type="application\/json" id="dc-def-[^"]+">([\s\S]*?)<\/script>/g)];
+ok(defBlocks.length === 18, "database.html: 18 definition JSON blocks emitted");
+let defsParse = true;
+for (const b of defBlocks) {
+  try { JSON.parse(b[1]); } catch(e) { defsParse = false; }
+}
+ok(defsParse, "database.html: every definition block parses as JSON");
+
+ok(index.includes("dc-gs-card"), "index.html: getting-started widget class present");
+ok(index.includes("dc-gs-step"), "index.html: getting-started step class present");
+ok(index.includes("Getting started"), "index.html: Getting started widget heading present");
+ok(index.includes("API reachable"), "index.html: API reachable step present");
+ok(index.includes("Records exist"), "index.html: Records exist step present");
+ok(!index.includes("First confirmed user"), "index.html: confirmed-user step omitted (no emailConfirmed in kitchen-sink)");
+ok(!index.includes("File uploaded"), "index.html: file-uploaded step omitted (no file fields in kitchen-sink)");
+ok(index.includes("gsStepsDef"), "index.html: getting-started step definitions present");
+ok(index.includes("gsAllDone()"), "index.html: widget hides when all steps are done");
+ok(index.includes("gsCurrentKey()"), "index.html: current step resolution present");
+ok(index.includes("this.health != null"), "index.html: API reachable reuses the health probe state");
+ok(index.includes("Object.values(this.counts).some"), "index.html: Records exist reuses the stat counts");
+ok(index.includes("loadFileStep"), "index.html: file step loader present");
+ok(index.includes("?pageSize=20"), "index.html: file step checks the first 20 rows");
+ok(index.includes("dc-gs-step-current"), "index.html: current step styling present");
+ok(index.includes("dc-gs-step-done"), "index.html: done step styling present");
+ok(index.includes("Open Database"), "index.html: Records exist step links to Database");
+ok(!/transition:\s*all/.test(index), "index.html: no transition: all (getting-started widget)");
+
+
+// --- 14. Command palette v3: entity badges, lazy records, Recent items ---
+ok(index.includes("dc-cmdk-section"), "index.html: dc-cmdk-section present");
+ok(index.includes(">Recent<"), "index.html: palette Recent section header");
+ok(index.includes(">Pages<"), "index.html: palette Pages section header");
+ok(index.includes(">Entities<"), "index.html: palette Entities section header");
+ok(index.indexOf(">Recent<") < index.indexOf(">Pages<") && index.indexOf(">Pages<") < index.indexOf(">Entities<"), "index.html: palette section order Recent, Pages, Entities");
+ok(index.includes("dc-cmdk-badge") && index.includes("entityBadge(item)"), "index.html: entity badge rendered via entityBadge");
+ok(index.includes("' fields \u2022 '") && index.includes("+ ' records'"), "index.html: badge format '<n> fields / <n> records'");
+ok(/plural: 'products', fields: \d+/.test(index), "index.html: products entity carries fields count from IR");
+ok(index.includes("'?pageSize=1'"), "index.html: lazy record counts fetch pageSize=1");
+ok(index.includes("typeof d.totalCount === 'number'"), "index.html: numeric totalCount guard for record counts");
+ok(index.includes("p.slice(0, 50)"), "index.html: plural path truncated to 50 chars");
+ok(index.includes("dc-cmdk-path") && index.includes("pluralPath(item)"), "index.html: mono plural path rendered in entity rows");
+ok(index.includes("loadRecordCounts()") && index.includes("openPalette()"), "index.html: records loaded lazily on palette open");
+const cmdkOrders = readPage("orders.html");
+ok(cmdkOrders.includes("localStorage.getItem('dc-recent')"), "orders.html: dc-recent read present");
+ok(cmdkOrders.includes("localStorage.setItem('dc-recent'"), "orders.html: dc-recent written on entity pages");
+ok(cmdkOrders.includes("window.location.pathname"), "orders.html: recent recorded from location.pathname");
+ok(index.includes("list.slice(0, 8)"), "index.html: recent storage capped at 8");
+ok(index.includes("list.slice(0, 5)"), "index.html: recent display capped at 5");
+ok(index.includes("new Intl.RelativeTimeFormat"), "index.html: palette recent rows use Intl.RelativeTimeFormat");
+ok(index.includes("ago(item.ts)") && index.includes("dc-cmdk-time"), "index.html: recent row shows relative time");
+ok(index.includes("dc-cmdk-chip"), "index.html: entity/recent chip class present");
+ok(index.includes(".dc-cmdk-item:hover"), "index.html: cmdk item hover rule present");
+ok(!/transition:\s*all/.test(index), "index.html: no transition:all in palette upgrade");
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
 console.log("✓ CERTIFIED — admin-alpine bridge honors the static contract");

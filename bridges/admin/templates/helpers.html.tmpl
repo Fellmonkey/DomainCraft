@@ -50,6 +50,7 @@
     --dc-shadow-card: 0 1px 2px rgba(24, 26, 35, 0.04), 0 4px 16px rgba(24, 26, 35, 0.04);
     --dc-shadow-pop: 0 8px 24px rgba(24, 26, 35, 0.12), 0 0 0 1px var(--dc-border-strong);
     --dc-radius: 8px;
+    --dc-radius-pill: 999px;
     --dc-sidebar-w: 208px;
     --dc-sidebar-w-collapsed: 56px;
     --dc-topbar-h: 48px;
@@ -106,10 +107,10 @@
 
   .dc-sidebar, .sidebar { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
   .dc-sidebar::-webkit-scrollbar, .sidebar::-webkit-scrollbar { width: 8px; }
-  .dc-sidebar::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: 8px; }
+  .dc-sidebar::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: var(--dc-radius); }
   .main-content { scrollbar-width: thin; scrollbar-color: var(--dc-border-strong) transparent; }
   .main-content::-webkit-scrollbar { width: 8px; }
-  .main-content::-webkit-scrollbar-thumb { background: var(--dc-border-strong); border-radius: 8px; }
+  .main-content::-webkit-scrollbar-thumb { background: var(--dc-border-strong); border-radius: var(--dc-radius); }
 
   /* ---------- Shell: sidebar (dark in both themes) ---------- */
   .dc-sidebar, .sidebar {
@@ -217,7 +218,7 @@
     top: 6px;
     bottom: 6px;
     width: 3px;
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     background: var(--dc-primary);
   }
 
@@ -292,7 +293,7 @@
     min-width: 180px;
     padding: 0 12px;
     border: 1px solid var(--dc-border);
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     background: var(--dc-surface-2);
     color: var(--dc-text-3);
     font-size: 13px;
@@ -307,7 +308,7 @@
     color: var(--dc-text-2);
     background: var(--dc-surface);
     border: 1px solid var(--dc-border);
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     padding: 0 5px;
     line-height: 18px;
   }
@@ -342,7 +343,7 @@
     height: 36px;
     padding: 0 8px 0 4px;
     border: 1px solid transparent;
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     background: transparent;
     color: var(--dc-text);
     font-size: 13px;
@@ -360,7 +361,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     background: var(--dc-primary);
     color: #ffffff;
     font-size: 12px;
@@ -453,6 +454,33 @@
   }
   .dc-cmdk-item.active { background: var(--dc-surface-2); }
   .dc-cmdk-group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dc-text-3); }
+  .dc-cmdk-section { padding: 10px 12px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dc-text-3); }
+  .dc-cmdk-list > div:first-of-type > .dc-cmdk-section { padding-top: 4px; }
+  .dc-cmdk-main { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+  .dc-cmdk-chip {
+    width: 20px; height: 20px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface-2);
+    color: var(--dc-text-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; font-weight: 600;
+  }
+  .dc-cmdk-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dc-cmdk-path {
+    min-width: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; color: var(--dc-text-3);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-width: 180px;
+  }
+  .dc-cmdk-badge { flex: none; font-size: 12px; color: var(--dc-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dc-cmdk-time { flex: none; font-size: 12px; color: var(--dc-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-cmdk-item:hover { background: var(--dc-surface-2); }
+  }
+
   .dc-cmdk-empty { margin: 0; padding: 24px; text-align: center; font-size: 13px; color: var(--dc-text-2); }
   .dc-cmdk-foot { border-top: 1px solid var(--dc-border); padding: 8px 16px; font-size: 12px; color: var(--dc-text-3); }
 
@@ -557,7 +585,7 @@
     background: var(--dc-surface);
     padding: 12px;
   }
-  .dc-side-file-img { display: block; max-width: 100%; max-height: 320px; border-radius: 6px; }
+  .dc-side-file-img { display: block; max-width: 100%; max-height: 320px; border-radius: var(--dc-radius); }
   .dc-side-file-media { display: block; width: 100%; max-width: 100%; max-height: 320px; }
   .dc-side-file-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .dc-side-file-name { font-size: 13px; color: var(--dc-text); overflow-wrap: anywhere; }
@@ -583,7 +611,7 @@
     height: 32px;
     padding: 0 12px;
     border: 1px solid var(--dc-border);
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     background: var(--dc-surface);
     color: var(--dc-text-2);
   }
@@ -596,7 +624,7 @@
     height: 28px;
     padding: 0 12px;
     border: 1px solid var(--dc-border);
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     background: var(--dc-surface);
     color: var(--dc-text-2);
     font-size: 12.5px;
@@ -653,7 +681,7 @@
     gap: 6px;
     padding: 2px 10px;
     border: 1px solid var(--dc-border);
-    border-radius: 999px;
+    border-radius: var(--dc-radius-pill);
     background: var(--dc-surface-2);
     color: var(--dc-text-2);
     font-size: 11.5px;
@@ -661,7 +689,7 @@
     line-height: 18px;
     white-space: nowrap;
   }
-  .dc-badge-dot { width: 6px; height: 6px; flex: none; border-radius: 999px; background: currentColor; }
+  .dc-badge-dot { width: 6px; height: 6px; flex: none; border-radius: var(--dc-radius-pill); background: currentColor; }
   .dc-badge.b-success, .dc-badge.dc-badge-success { background: var(--dc-success-bg); color: var(--dc-success); border-color: transparent; }
   .dc-badge.b-warning, .dc-badge.dc-badge-warning { background: var(--dc-warning-bg); color: var(--dc-warning); border-color: transparent; }
   .dc-badge.b-danger, .dc-badge.dc-badge-danger { background: var(--dc-danger-bg); color: var(--dc-danger); border-color: transparent; }
@@ -992,37 +1020,145 @@
 {{- else if eq .Active "database" }}{{- $crumb = "Schema" -}}
 {{- else if eq .Active "storage" }}{{- $crumb = "Storage" -}}
 {{- else if eq .Active "jobs" }}{{- $crumb = "Jobs and Events" -}}
+{{- else if eq .Active "api" }}{{- $crumb = "API Explorer" -}}
+{{- else if eq .Active "checks" }}{{- $crumb = "Domain checks" -}}
 {{- end -}}
 {{- range .Project.Entities -}}{{- if eq .Name $.Active }}{{- $crumb = .NamePlural -}}{{- $parent = "Database" -}}{{- end -}}{{- end -}}
 <header class="dc-topbar"
   x-data="{
     q: '', open: false, sel: 0,
-    items: [
+    pages: [
       { label: 'Overview', href: 'index.html', group: 'Console' },
       {{- if .Project.HasAuth }}
       { label: 'Auth', href: 'auth.html', group: 'Console' },
       {{- end }}
       { label: 'Schema', href: 'database.html', group: 'Database' },
-      {{- range .Project.Entities }}
-      { label: '{{ .NamePlural }}', href: '{{ lower .NamePlural }}.html', group: 'Database' },
-      {{- end }}
+      { label: 'API Explorer', href: 'api.html', group: 'Database' },
+      { label: 'Domain checks', href: 'checks.html', group: 'Database' },
       { label: 'Storage', href: 'storage.html', group: 'Storage' },
       { label: 'Jobs and Events', href: 'jobs.html', group: 'Automation' }
     ],
-    filteredItems() {
+    entities: [
+      {{- range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}{ label: '{{ $e.NamePlural }}', href: '{{ lower $e.NamePlural }}.html', plural: '{{ lower $e.NamePlural }}', fields: {{ len $e.Fields }}, initial: '{{ printf "%.1s" $e.Name | upper }}' }{{ end }}
+    ],
+    recordCounts: {}, recordsLoaded: false, recordsLoading: false, recent: [],
+    apiBase: (window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api').replace(/\/+$/, ''),
+    filteredPages() {
       const needle = this.q.trim().toLowerCase();
-      if (!needle) return this.items;
-      return this.items.filter((item) => (item.label + ' ' + item.group).toLowerCase().includes(needle));
+      if (!needle) return this.pages;
+      return this.pages.filter((item) => (item.label + ' ' + item.group + ' ' + item.href).toLowerCase().includes(needle));
+    },
+    filteredEntities() {
+      const needle = this.q.trim().toLowerCase();
+      if (!needle) return this.entities;
+      return this.entities.filter((item) => (item.label + ' ' + item.plural + ' ' + item.href).toLowerCase().includes(needle));
+    },
+    recentItems() {
+      const valid = {};
+      this.entities.forEach((ent) => { valid[ent.plural] = ent.label; });
+      const list = (this.recent || []).filter((r) => r && r.plural && valid[r.plural]).map((r) => ({ plural: r.plural, label: valid[r.plural] || r.label, href: r.plural + '.html', ts: r.ts, group: 'Recent' }));
+      list.sort((a, b) => b.ts - a.ts);
+      return list.slice(0, 5);
+    },
+    recentOffset() { return this.q.trim() ? 0 : this.recentItems().length; },
+    visibleItems() {
+      const rec = this.q.trim() ? [] : this.recentItems();
+      return rec.concat(this.filteredPages(), this.filteredEntities());
+    },
+    filteredItems() { return this.visibleItems(); },
+    pluralPath(item) {
+      const p = '/' + item.plural;
+      return p.length > 50 ? p.slice(0, 50) + '...' : p;
+    },
+    entityBadge(item) {
+      const total = this.recordCounts ? this.recordCounts[item.plural] : null;
+      if (typeof total === 'number') return item.fields + ' fields • ' + total + ' records';
+      return item.fields + ' fields';
+    },
+    initialOf(label) { const s = String(label || '?'); return s.charAt(0).toUpperCase(); },
+    ago(ts) {
+      const seconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' });
+      if (seconds < 60) return rtf.format(-seconds, 'second');
+      const minutes = Math.floor(seconds / 60);
+      if (minutes < 60) return rtf.format(-minutes, 'minute');
+      const hours = Math.floor(minutes / 60);
+      if (hours < 24) return rtf.format(-hours, 'hour');
+      const days = Math.floor(hours / 24);
+      if (days < 30) return rtf.format(-days, 'day');
+      const months = Math.floor(days / 30);
+      if (months < 12) return rtf.format(-months, 'month');
+      return rtf.format(-Math.floor(months / 12), 'year');
+    },
+    readRecent() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('dc-recent') || '[]');
+        this.recent = Array.isArray(raw) ? raw.filter((r) => r && r.plural && typeof r.ts === 'number') : [];
+      } catch (e) { this.recent = []; }
+    },
+    recordRecent() {
+      try {
+        const file = (window.location.pathname || '').split('/').pop() || '';
+        const hit = this.entities.find((ent) => ent.href === file);
+        if (!hit) return;
+        let list = [];
+        try {
+          const raw = JSON.parse(localStorage.getItem('dc-recent') || '[]');
+          if (Array.isArray(raw)) list = raw;
+        } catch (e) { list = []; }
+        list = list.filter((r) => r && r.plural && r.plural !== hit.plural);
+        list.unshift({ plural: hit.plural, label: hit.label, ts: Date.now() });
+        list.sort((a, b) => b.ts - a.ts);
+        list = list.slice(0, 8);
+        localStorage.setItem('dc-recent', JSON.stringify(list));
+        this.recent = list;
+      } catch (e) {}
+    },
+    async loadRecordCounts() {
+      if (this.recordsLoaded || this.recordsLoading) return;
+      if (!this.entities.length) { this.recordsLoaded = true; return; }
+      this.recordsLoading = true;
+      const base = this.apiBase.replace(/\/+$/, '');
+      await Promise.all(this.entities.map(async (ent) => {
+        const url = base + '/' + ent.plural + '?pageSize=1';
+        try {
+          let r = null;
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') r = await auth.api(url);
+          else r = await fetch(url);
+          if (!r || !r.ok) return;
+          const d = await r.json();
+          let total = null;
+          if (Array.isArray(d)) total = d.length;
+          else if (d && typeof d.totalCount === 'number') total = d.totalCount;
+          else if (d && typeof d.total === 'number') total = d.total;
+          else if (d && Array.isArray(d.items)) total = d.items.length;
+          if (total !== null) {
+            const next = Object.assign({}, this.recordCounts);
+            next[ent.plural] = total;
+            this.recordCounts = next;
+          }
+        } catch (e) {}
+      }));
+      this.recordsLoading = false;
+      this.recordsLoaded = true;
     },
     go(item) { if (item) window.location.href = item.href; },
     focusInput() { this.$nextTick(() => { if (this.$refs.cmdkInput) this.$refs.cmdkInput.focus(); }); },
+    openPalette() {
+      this.open = true;
+      this.sel = 0;
+      this.readRecent();
+      this.loadRecordCounts();
+      this.focusInput();
+    },
     init() {
+      this.readRecent();
+      this.recordRecent();
       document.addEventListener('keydown', (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
           e.preventDefault();
-          this.open = !this.open;
-          this.sel = 0;
-          if (this.open) this.focusInput();
+          if (this.open) { this.open = false; } else { this.openPalette(); }
         }
       });
       {{- if .Project.HasAuth }}
@@ -1036,7 +1172,7 @@
   <nav class="dc-crumb" aria-label="Breadcrumb">
     <span class="dc-crumb-parent">{{ $parent }}</span><span class="dc-crumb-sep" aria-hidden="true">/</span><span class="dc-crumb-current" aria-current="page">{{ $crumb }}</span>
   </nav>
-  <button type="button" class="dc-cmdk-pill" @click="open = true; sel = 0; focusInput()" aria-haspopup="dialog" aria-label="Search or jump to a page">
+  <button type="button" class="dc-cmdk-pill" @click="openPalette()" aria-haspopup="dialog" aria-label="Search or jump to a page">
     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
     <span>Search or jump to</span><kbd>&#8984;K</kbd>
   </button>
@@ -1074,12 +1210,40 @@
     <div class="dc-cmdk-panel" role="dialog" aria-modal="true" aria-label="Command palette">
       <input type="text" class="dc-cmdk-input" x-ref="cmdkInput" x-model="q" @input="sel = 0" @keydown.escape.window="open = false" @keydown.arrow-down.prevent="sel = Math.min(sel + 1, filteredItems().length - 1)" @keydown.arrow-up.prevent="sel = Math.max(sel - 1, 0)" @keydown.enter="go(filteredItems()[sel])" placeholder="Type to search pages" aria-label="Search pages" autocomplete="off" />
       <div class="dc-cmdk-list">
-        <template x-for="(item, idx) in filteredItems()" :key="item.href + idx">
-          <button type="button" class="dc-cmdk-item" :class="idx === sel ? 'active' : ''" @click="go(item)" @mouseenter="sel = idx">
-            <span x-text="item.label"></span><span class="dc-cmdk-group" x-text="item.group"></span>
-          </button>
+        <template x-if="!q.trim() && recentItems().length">
+          <div>
+            <div class="dc-cmdk-section">Recent</div>
+            <template x-for="(item, idx) in recentItems()" :key="'recent-' + item.plural">
+              <button type="button" class="dc-cmdk-item" :class="idx === sel ? 'active' : ''" @click="go(item)" @mouseenter="sel = idx">
+                <span class="dc-cmdk-main"><span class="dc-cmdk-chip" aria-hidden="true" x-text="initialOf(item.label)"></span><span class="dc-cmdk-label" x-text="item.label"></span></span>
+                <span class="dc-cmdk-time" x-text="ago(item.ts)"></span>
+              </button>
+            </template>
+          </div>
         </template>
-        <template x-if="!filteredItems().length"><p class="dc-cmdk-empty">No matching pages</p></template>
+        <template x-if="filteredPages().length">
+          <div>
+            <div class="dc-cmdk-section">Pages</div>
+            <template x-for="(item, idx) in filteredPages()" :key="'page-' + item.href">
+              <button type="button" class="dc-cmdk-item" :class="(recentOffset() + idx) === sel ? 'active' : ''" @click="go(item)" @mouseenter="sel = recentOffset() + idx">
+                <span class="dc-cmdk-main"><span class="dc-cmdk-label" x-text="item.label"></span></span>
+                <span class="dc-cmdk-group" x-text="item.group"></span>
+              </button>
+            </template>
+          </div>
+        </template>
+        <template x-if="filteredEntities().length">
+          <div>
+            <div class="dc-cmdk-section">Entities</div>
+            <template x-for="(item, idx) in filteredEntities()" :key="'entity-' + item.plural">
+              <button type="button" class="dc-cmdk-item" :class="(recentOffset() + filteredPages().length + idx) === sel ? 'active' : ''" @click="go(item)" @mouseenter="sel = recentOffset() + filteredPages().length + idx">
+                <span class="dc-cmdk-main"><span class="dc-cmdk-chip" aria-hidden="true" x-text="item.initial"></span><span class="dc-cmdk-label" x-text="item.label"></span><span class="dc-cmdk-path" x-text="pluralPath(item)"></span></span>
+                <span class="dc-cmdk-badge" x-text="entityBadge(item)"></span>
+              </button>
+            </template>
+          </div>
+        </template>
+        <template x-if="!filteredItems().length"><p class="dc-cmdk-empty">No matching results</p></template>
       </div>
       <div class="dc-cmdk-foot">&#8593;&#8595; navigate &middot; &#9166; open &middot; esc close</div>
     </div>
@@ -1119,6 +1283,14 @@
       <a href="database.html" class="dc-nav-item sidebar-link{{ if eq .Active "database" }} active{{ end }}" title="Schema">
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
         <span class="dc-nav-text">Schema</span>
+      </a>
+      <a href="api.html" class="dc-nav-item sidebar-link{{ if eq .Active "api" }} active{{ end }}" title="API Explorer">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+        <span class="dc-nav-text">API Explorer</span>
+      </a>
+      <a href="checks.html" class="dc-nav-item sidebar-link{{ if eq .Active "checks" }} active{{ end }}" title="Domain checks">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+        <span class="dc-nav-text">Domain checks</span>
       </a>
       {{- range .Project.Entities }}
       <a href="{{ lower .NamePlural }}.html" class="dc-nav-item sidebar-link{{ if eq .Name $.Active }} active{{ end }}" title="{{ .NamePlural }}">
@@ -1171,7 +1343,7 @@
 {{/* ==================== Alert ==================== */}}
 {{ define "alert" }}
 <template x-if="alert.show">
-  <div class="z-alert" :class="alert.type === 'success' ? 'z-alert-success' : 'z-alert-danger'" style="margin-bottom: 24px; border-radius: 8px;">
+  <div class="z-alert" :class="alert.type === 'success' ? 'z-alert-success' : 'z-alert-danger'" style="margin-bottom: 24px; border-radius: var(--dc-radius);">
     <span x-text="alert.message"></span>
     <button @click="alert.show = false" class="z-alert-close" type="button"></button>
   </div>
@@ -1193,7 +1365,7 @@
       {{- end }}
       <div x-show="fkOpen['{{ $f.Name }}']" x-cloak @click.outside="fkOpen['{{ $f.Name }}'] = false" style="position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); background: var(--dc-surface); border: 1px solid var(--dc-border); border-radius: var(--dc-radius); box-shadow: var(--dc-shadow-pop); max-height: 220px; overflow-y: auto; padding: 4px;">
         <template x-for="opt in (fkOptions['{{ $f.Name }}'] || [])" :key="opt.id">
-          <button type="button" @click="fkPick('{{ $f.Name }}', opt.id, opt.label)" x-text="opt.label" style="display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: transparent; color: var(--dc-text); font-size: 13px; cursor: pointer; border-radius: 6px;"></button>
+          <button type="button" @click="fkPick('{{ $f.Name }}', opt.id, opt.label)" x-text="opt.label" style="display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: transparent; color: var(--dc-text); font-size: 13px; cursor: pointer; border-radius: var(--dc-radius);"></button>
         </template>
         <div x-show="!(fkOptions['{{ $f.Name }}'] || []).length" style="padding: 8px 10px; color: var(--dc-text-3); font-size: 13px;">No results</div>
       </div>
@@ -1229,7 +1401,7 @@
       <span x-show="form.{{ $f.Name }}" x-cloak>Stored key: <span class="dc-mono" x-text="form.{{ $f.Name }}"></span></span>
       <span x-show="typeof fileNames !== 'undefined' && fileNames['{{ $f.Name }}']" x-cloak x-text="fileNames['{{ $f.Name }}']"></span>
       <template x-if="typeof filePreviews !== 'undefined' && filePreviews['{{ $f.Name }}']">
-        <img :src="filePreviews['{{ $f.Name }}']" alt="Selected file preview" style="display: block; max-width: 100%; max-height: 180px; border-radius: 8px; margin-top: 8px;" />
+        <img :src="filePreviews['{{ $f.Name }}']" alt="Selected file preview" style="display: block; max-width: 100%; max-height: 180px; border-radius: var(--dc-radius); margin-top: 8px;" />
       </template>
     </label>
     {{- else if $f.IsTextOnly }}
