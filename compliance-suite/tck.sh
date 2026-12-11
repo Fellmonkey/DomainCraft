@@ -27,11 +27,13 @@ output_dir() {
 generate() {
   local target="$1"
   need go
-  local bridge out
+  local bridge out extra=""
   bridge="$(field "$target" bridge)"
   out="$(output_dir "$target")"
+  local rep; rep="$(field "$target" replace)"
+  if [[ -n "$rep" ]]; then extra="--replace $rep"; fi
   echo "generate: $bridge -> $out" >&2
-  go run ./cmd/domaincraft generate --domain "$DOMAIN" --bridge "$bridge" --output "$out" --non-interactive
+  go run ./cmd/domaincraft generate --domain "$DOMAIN" --bridge "$bridge" $extra --output "$out" --non-interactive
 }
 
 # Scope in one pass: core change or force -> all; bridge change -> that bridge
@@ -101,6 +103,20 @@ else:
             start = resolve(graph.get(start, ""), start)
         return out
 
+    def target_roots(t):
+        # A target certifies its bridge chain plus any --replace swap it
+        # declares (e.g. the dapper-stub composition target): a change in
+        # the swapped-in bridge must select this target.
+        roots = chain(norm(t["bridge"]))
+        rep = t.get("replace", "")
+        if rep:
+            ref = rep.split("=", 1)[-1].strip().strip("\"'")
+            if ref in registry:
+                roots.append(registry[ref])
+            elif os.path.isfile(os.path.join(ref, "bridge.yaml")):
+                roots.append(norm(ref))
+        return roots
+
     roots = set()
     for p in changed:
         cur = norm(p)
@@ -108,7 +124,7 @@ else:
             if os.path.isfile(os.path.join(cur, "bridge.yaml")):
                 roots.add(cur); break
             cur = os.path.dirname(cur)
-    selected = [t for t in targets if any(r in chain(norm(t["bridge"])) for r in roots)]
+    selected = [t for t in targets if any(r in target_roots(t) for r in roots)]
     if roots and not selected:
         sys.exit("bridge change selected no TCK target: add the bridge to tck-matrix.json")
 

@@ -127,9 +127,10 @@ migration commands); `--dry-run` prints without running.
   (`api/user/login`), matching every bridge's registered route — found by
   the new runtime TCK.
 
-Still deferred, deliberately: tenant two-hop `@Owner` list scoping
-(reference apps design v1 domains around direct FKs), refresh tokens,
-`file` field type. The SaaS reference application lives in a separate
+Delivered since: refresh tokens and the `file` field type with upload
+surface (PR #11 phase). Still deferred, deliberately: tenant two-hop
+`@Owner` list scoping (reference apps design v1 domains around direct
+FKs). The SaaS reference application lives in a separate
 repository (`domaincraft-saas-starter`), generated from one canonical
 `domain.yaml` per stack axis — see that repo's README for the combo model.
 
@@ -157,10 +158,12 @@ Contract specs and the extension mechanisms real applications need:
 - React runtime TCK target (`react-rest-runtime`) certifies generated
   hook behavior, incl. OAuth fragment consumption.
 
-Still deferred: Unit of Work/transactions, typed events + outbox,
-jobs-on-events, refresh tokens, `file` fields, generated/screens UI
-beyond admin-alpine, and the `vue-rest` bridge (design: workspace
-`docs/extensibility-plan.md`).
+Delivered in the same PR: Unit of Work, typed events + transactional
+outbox, jobs-on-events, refresh tokens, `file` fields with ownership,
+the `vue-rest` bridge, and (PR #12) the `go-rest` backend bridge —
+four Go layers (`go-core → go-domain → go-persistence → go-rest`)
+certified by the same k6 oracle. Screens beyond admin-alpine stay
+hand-built by design (agent skills carry the recipes).
 
 ## Known limitations / follow-ups
 
@@ -171,8 +174,13 @@ beyond admin-alpine, and the `vue-rest` bridge (design: workspace
 - Email `log` provider ignores `from` (logging implementation has no
   sender); SMTP delivery itself is compile-certified, not sent in TCK
   (no SMTP stub in the suite compose).
-- Job handlers exist only for bridges with a scheduler (C#/Hangfire today);
-  other bridges accept the spec and emit nothing for jobs.
+- Job handlers exist only for bridges with a scheduler (C#/Hangfire and
+  Go/cron today); other bridges accept the spec and emit nothing for jobs.
+- Go bridge: schema evolution is additive-sync based (new tables/columns/
+  indexes and constraint refreshes apply automatically; column type
+  changes and drops stay manual goose migrations). Mock data follows the
+  C# shape — generated constructors, not auto-seeding. The `dapr` addon
+  has no Go templates yet.
 - Studio types (`domaincraft-studio`) and site docs (`domaincraft-site`)
   are separate repositories: schema/spec updates and a WASM rebuild
   (`make build-wasm-gui`) are follow-ups, not part of this change.
