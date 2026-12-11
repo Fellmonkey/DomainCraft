@@ -28,7 +28,11 @@ type CacheMeta struct {
 	// registry IDs and unpinned shorthands. Old metadata has no field, which
 	// decodes to "" and keeps those caches backwards compatible.
 	Pin string `json:"pin,omitempty"`
-	// ClonedAt marks when the bridge was first downloaded.
+	// ClonedAt marks when the cached content was acquired: initial clone,
+	// embedded materialization, or an applied update (syncMetaAfterUpdate
+	// rewrites it). It is the content-age signal embeddedCacheIsStale
+	// compares against the binary build time; LastCheckedAt only records
+	// probe attempts and proves nothing about content freshness.
 	ClonedAt time.Time `json:"cloned_at"`
 	// LastCheckedAt is updated every time the remote is actually contacted, so
 	// the freshness gate (EnsureOptions.Interval) can avoid a network call on
