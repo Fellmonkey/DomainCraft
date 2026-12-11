@@ -1,0 +1,15 @@
+app = "{{ .Project.Name | lower }}"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "{{ if .Project.Deploy.Port }}{{ .Project.Deploy.Port }}{{ else }}8080{{ end }}"
+
+[http_service]
+  internal_port = {{ if .Project.Deploy.Port }}{{ .Project.Deploy.Port }}{{ else }}8080{{ end }}
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0

@@ -1,0 +1,263 @@
+{{- /* Shared named templates for the Go bridge. Loaded via bridge.yaml "helpers". */ -}}
+
+{{- /* goFieldType renders the Go struct field type for an IR field: slices for
+     arrays, pointers for nullable scalars, json.RawMessage for JSON (nil =
+     SQL NULL), the generated enum type for enums. Context: Field. */ -}}
+{{- define "goFieldType" -}}
+{{- if .IsArray -}}
+{{- if .IsEnum -}}[]{{ .EnumTypeName }}
+{{- else -}}[]{{ languageType (.ArrayElementType) false }}
+{{- end -}}
+{{- else if .IsEnum -}}
+{{- if .IsNullable -}}*{{ .EnumTypeName }}{{ else }}{{ .EnumTypeName }}{{ end -}}
+{{- else if or .IsJson .IsJsonB -}}
+json.RawMessage
+{{- else if .IsNullable -}}
+*{{ languageType .DatabaseType false }}
+{{- else -}}
+{{ languageType .DatabaseType false }}
+{{- end -}}
+{{- end -}}
+
+{{- /* enumWireValue prints the wire value for an enum member (or the wire
+     value itself when already a wire value). Context: dict with "Values"
+     ([]EnumValue) and "Member" (string). Prints nothing when unknown. */ -}}
+{{- define "enumWireValue" -}}
+{{- range .Values -}}
+{{- if or (eq .Name $.Member) (eq .WireValue $.Member) -}}{{ .WireValue }}{{ end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* defaultValueExpr renders the Go expression for a field's default:
+     func defaults via literalDefault, enum defaults via the core-owned wire
+     value, explicit defaults via literalValue (decimal wrapped into the
+     Decimal string type), otherwise the type default. Context: dict with
+     "Field" and "Project". */ -}}
+{{- define "defaultValueExpr" -}}
+{{- $f := .Field -}}
+{{- if $f.DefaultIsFunc -}}
+{{ literalDefault $f.DatabaseType }}
+{{- else if and $f.IsEnum $f.DefaultValue -}}
+"{{ template "enumWireValue" (dict "Values" ($.Project.EnumValues $f.EnumTypeName) "Member" $f.DefaultValue) }}"
+{{- else if $f.DefaultValue -}}
+{{- if eq (seedKind $f.DatabaseType) "decimal" -}}
+Decimal({{ printf "%q" $f.DefaultValue }})
+{{- else -}}
+{{ literalValue $f.DatabaseType $f.DefaultValue }}
+{{- end -}}
+{{- else -}}
+{{ literalDefault $f.DatabaseType }}
+{{- end -}}
+{{- end -}}
+
+{{- /* joinTableName prints the implicit many-to-many join table shared by
+     two entities: snake_case entity names in alphabetical order. Both the
+     migration and the entity store include queries derive it from here.
+     Context: dict with "A" and "B" entity names. */ -}}
+{{- define "joinTableName" -}}
+{{- if lt .A .B -}}
+{{ .A | snakecase }}_{{ .B | snakecase }}
+{{- else -}}
+{{ .B | snakecase }}_{{ .A | snakecase }}
+{{- end -}}
+{{- end -}}
+
+{{- /* argExpr renders the driver argument expression for one stored field
+     access (Recv.Field). Context: dict with "Field" and "Recv". */ -}}
+{{- define "argExpr" -}}
+{{- $f := .Field -}}
+{{- $acc := printf "%s.%s" .Recv ($f.Name | pascalcase) -}}
+{{- if $f.IsArray -}}
+{{- if $f.IsEnum }}sliceStrings({{ $acc }})
+{{- else if eq ($f.ArrayElementType) "decimal" }}domain.NumericsOf({{ $acc }})
+{{- else if eq ($f.ArrayElementType) "date" }}domain.StringsToDates({{ $acc }})
+{{- else }}{{ $acc }}{{ end }}
+{{- else if $f.IsEnum -}}
+{{- if $f.IsNullable }}strVal({{ $acc }})
+{{- else }}string({{ $acc }}){{ end }}
+{{- else if or $f.IsJson $f.IsJsonB -}}
+{{ $acc }}
+{{- else if $f.IsDecimal -}}
+{{- if $f.IsNullable }}derefValue({{ $acc }})
+{{- else }}string({{ $acc }}){{ end }}
+{{- else if $f.IsNullable -}}
+derefValue({{ $acc }})
+{{- else -}}
+{{ $acc }}
+{{- end -}}
+{{- end -}}
+
+{{- /* leafKind prints the query coercion kind of a field. Context: Field. */ -}}
+{{- define "leafKind" -}}
+{{- if .IsEnum }}enum
+{{- else if .IsBoolean }}bool
+{{- else if .IsDecimal }}decimal
+{{- else if .IsDateTime }}datetime
+{{- else if .IsDate }}date
+{{- else if .IsUuid }}uuid
+{{- else if .IsInteger }}int
+{{- else if .IsFloat }}float
+{{- else }}text{{ end }}
+{{- end -}}
+
+{{- /* validationChecks emits FieldError append checks for a list of fields
+     against an input struct variable named `in`. Context: dict with
+     "Fields" ([]Field) and "Partial" (bool: PATCH semantics skip missing
+     fields). Rule codes/messages come from the core's ValidationRules. */ -}}
+{{- define "validationChecks" -}}
+{{- $partial := .Partial -}}
+{{- range $f := .Fields }}{{ if not $f.IsMany }}
+{{- $acc := printf "in.%s" ($f.Name | pascalcase) }}
+{{- $camel := $f.Name | camelcase }}
+{{- range $f.ValidationRules }}
+{{- $code := printf "%q" .Code }}
+{{- $msg := printf "%q" .Message }}
+{{- if eq .Kind "required" }}
+{{- /* C# parity: [Required] on a non-nullable value type (int/bool/decimal/
+     datetime) never fires — a missing JSON value binds to zero. Only
+     reference-like fields (string/enum/uuid/date/array/json) can be absent. */ -}}
+{{- if not $partial }}
+{{- if or $f.IsText $f.IsEnum $f.IsUuid $f.IsDate }}
+	if {{ $acc }} == nil || *{{ $acc }} == "" {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if or $f.IsJson $f.IsJsonB }}
+	if len({{ $acc }}) == 0 {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if $f.IsArray }}
+	if {{ $acc }} == nil {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- end }}
+{{- end }}
+{{- else if eq .Kind "email" }}
+	if {{ $acc }} != nil && *{{ $acc }} != "" && !validEmail(*{{ $acc }}) {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if eq .Kind "url" }}
+	if {{ $acc }} != nil && *{{ $acc }} != "" && !validURL(*{{ $acc }}) {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if eq .Kind "ipv4" }}
+	if {{ $acc }} != nil && *{{ $acc }} != "" && !validIPv4(*{{ $acc }}) {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if eq .Kind "regex" }}
+	if {{ $acc }} != nil && *{{ $acc }} != "" {
+		if ok, _ := regexp.MatchString({{ printf "%q" .Value }}, *{{ $acc }}); !ok {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+		}
+	}
+{{- else if eq .Kind "min_length" }}
+	if {{ $acc }} != nil && utf8.RuneCountInString(*{{ $acc }}) < {{ .Value }} {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if eq .Kind "max_length" }}
+	if {{ $acc }} != nil && utf8.RuneCountInString(*{{ $acc }}) > {{ .Value }} {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if eq .Kind "min_value" }}
+{{- if $f.IsDecimal }}
+	if {{ $acc }} != nil && DecimalCmp(*{{ $acc }}, "{{ .Value }}") {{ if .Exclusive }}<= {{ else }}< {{ end }}0 {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else }}
+	if {{ $acc }} != nil && *{{ $acc }} {{ if .Exclusive }}<= {{ else }}< {{ end }}{{ .Value }} {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- end }}
+{{- else if eq .Kind "max_value" }}
+{{- if $f.IsDecimal }}
+	if {{ $acc }} != nil && DecimalCmp(*{{ $acc }}, "{{ .Value }}") {{ if .Exclusive }}>= {{ else }}> {{ end }}0 {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else }}
+	if {{ $acc }} != nil && *{{ $acc }} {{ if .Exclusive }}>= {{ else }}> {{ end }}{{ .Value }} {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* manual type checks (present values only) */ -}}
+{{- if $f.IsArray }}
+{{- if $f.IsEnum }}
+	for _, el := range {{ $acc }} {
+		if _, ok := Parse{{ $f.EnumTypeName }}(string(el)); !ok {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "ENUM", Message: "must be one of the declared values"})
+			break
+		}
+	}
+{{- else if eq ($f.ArrayElementType) "date" }}
+	for _, el := range {{ $acc }} {
+		if _, err := time.Parse("2006-01-02", el); err != nil {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "DATE", Message: "must be a valid date (YYYY-MM-DD)"})
+			break
+		}
+	}
+{{- else if eq ($f.ArrayElementType) "uuid" }}
+	for _, el := range {{ $acc }} {
+		if !IsUUID(el) {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "UUID", Message: "must be a valid UUID"})
+			break
+		}
+	}
+{{- end }}
+{{- else if $f.IsEnum }}
+	if {{ $acc }} != nil && *{{ $acc }} != "" {
+		if _, ok := Parse{{ $f.EnumTypeName }}(*{{ $acc }}); !ok {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "ENUM", Message: "must be one of the declared values"})
+		}
+	}
+{{- else if $f.IsUuid }}
+	if {{ $acc }} != nil && *{{ $acc }} != "" && !IsUUID(*{{ $acc }}) {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "UUID", Message: "must be a valid UUID"})
+	}
+{{- else if $f.IsDate }}
+	if {{ $acc }} != nil && *{{ $acc }} != "" {
+		if _, err := time.Parse("2006-01-02", *{{ $acc }}); err != nil {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "DATE", Message: "must be a valid date (YYYY-MM-DD)"})
+		}
+	}
+{{- else if or $f.IsJson $f.IsJsonB }}
+	if len({{ $acc }}) > 0 && !json.Valid({{ $acc }}) {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "JSON", Message: "must be valid JSON"})
+	}
+{{- end }}
+{{- end }}{{ end }}
+{{- end -}}
+
+{{- /* seedValue converts a normalized seed value to a Go expression of the
+     field's driver type. Context: dict with Kind/DBType/ElementType/Value/
+     Field/HasAuth/EnumValues (EnumValues resolved by the caller for enum
+     kinds). Password fields are bcrypt-hashed unless already a $2 hash.
+     Mirrors the C# seedValueExpression contract. */ -}}
+{{- define "seedValue" -}}
+{{- $kind := .Kind -}}
+{{- $dbType := .DBType -}}
+{{- $value := .Value -}}
+{{- $field := .Field -}}
+{{- if eq $kind "array" -}}
+{{- if kindIs "slice" $value -}}
+{{- $inner := .ElementType -}}
+{{- $elemKind := seedKind $inner -}}
+{{ arrayLiteralOpen $dbType }}{{- range $index, $item := $value -}}{{- if $index }}, {{ end -}}{{- template "seedValue" (dict "Kind" $elemKind "DBType" $inner "ElementType" $inner "Value" $item "Field" $field "HasAuth" $.HasAuth "EnumValues" $.EnumValues) -}}{{- end -}}{{ arrayLiteralClose }}
+{{- else -}}
+{{ literalDefault $dbType }}
+{{- end -}}
+{{- else if eq $kind "enum" -}}
+"{{ template "enumWireValue" (dict "Values" .EnumValues "Member" (toString $value)) }}"
+{{- else if eq $kind "decimal" -}}
+{{- if .Local }}Decimal({{ printf "%q" (toString $value) }}){{ else }}domain.Decimal({{ printf "%q" (toString $value) }}){{ end }}
+{{- else if eq $kind "json" -}}
+json.RawMessage({{ printf "%q" (jsonValue $value) }})
+{{- else if eq $kind "text" -}}
+{{- if and .HasAuth $field (eq (lower $field) "password") (not (hasPrefix "$2" (toString $value))) -}}
+authn.HashPassword({{ literalValue $dbType $value }})
+{{- else -}}
+{{ literalValue $dbType $value }}
+{{- end -}}
+{{- else -}}
+{{ literalValue $dbType $value }}
+{{- end -}}
+{{- end -}}

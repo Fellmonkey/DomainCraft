@@ -1,0 +1,54 @@
+{{- $port := 8080 }}{{ if .Project.Deploy.Port }}{{ $port = .Project.Deploy.Port }}{{ end }}
+{{- $dbName := .Project.Name | snakecase }}
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: {{ $dbName }}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    ports:
+      - "{{ $port }}:{{ $port }}"
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/{{ $dbName }}?sslmode=disable
+      PORT: "{{ $port }}"
+{{- if .Project.HasAuth }}
+      JWT_SECRET: "YourSuperSecretKeyThatIsAtLeast32CharactersLong!"
+{{- range .Project.Auth.Providers }}
+      OAUTH_{{ .Scheme | upper }}_CLIENT_ID: ""
+      OAUTH_{{ .Scheme | upper }}_CLIENT_SECRET: ""
+{{- end }}
+{{- end }}
+{{- if and .Project.Email (eq .Project.Email.Provider "smtp") }}
+      SMTP_HOST: "localhost"
+      SMTP_PORT: "587"
+{{- end }}
+{{- if .Project.HasFiles }}
+      STORAGE_ROOT: "storage"
+{{- end }}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+{{- if .Project.HasFiles }}
+    volumes:
+      - storage_data:/app/storage
+{{- end }}
+
+volumes:
+  postgres_data:
+{{- if .Project.HasFiles }}
+  storage_data:
+{{- end }}

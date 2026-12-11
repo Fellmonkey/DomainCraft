@@ -43,6 +43,7 @@ var goldenBridges = []string{
 	"csharp-rest",
 	"react-rest",
 	"vue-rest",
+	"go-rest",
 }
 
 // hermeticPackageVersion is the fixed version seeded into the per-bridge

@@ -1,0 +1,81 @@
+name: go-rest
+contract_version: 2
+description: "Go REST transport for DomainCraft — net/http (stdlib ServeMux), JWT auth handlers, jobs scheduler wiring (extends go-persistence)"
+version: "1.0.0"
+layer: transport
+extends: go-persistence
+
+templates:
+  - for: project
+    source: templates/go.mod.tmpl
+    target: "go.mod"
+  - for: project
+    source: templates/main.go.tmpl
+    target: "cmd/server/main.go"
+    overwrite: false
+  - for: project
+    source: templates/config.go.tmpl
+    target: "internal/config/config.go"
+  - for: project
+    source: templates/app.go.tmpl
+    target: "internal/app/app.go"
+  - for: project
+    source: templates/errors.go.tmpl
+    target: "internal/httpapi/errors.go"
+  - for: project
+    source: templates/httputil.go.tmpl
+    target: "internal/httpapi/httputil.go"
+  - for: project
+    source: templates/middleware.go.tmpl
+    target: "internal/httpapi/middleware.go"
+  - for: project
+    source: templates/health.go.tmpl
+    target: "internal/httpapi/health.go"
+  - for: project
+    source: templates/router.go.tmpl
+    target: "internal/httpapi/router.go"
+  - for: project
+    source: templates/auth_http.go.tmpl
+    target: "internal/httpapi/auth.go"
+    when: hasAuth
+  - for: entity
+    source: templates/entity_http.go.tmpl
+    target: "internal/httpapi/{{ .Name | snakecase }}.go"
+  - for: project
+    source: templates/jobs_admin.go.tmpl
+    target: "internal/httpapi/jobs_admin.go"
+    when: hasJobs
+  - for: project
+    source: templates/project_actions.go.tmpl
+    target: "internal/httpapi/project_actions.go"
+    when: hasProjectActions
+  - for: project
+    source: templates/files_http.go.tmpl
+    target: "internal/httpapi/files.go"
+    when: hasFiles
+  - for: project
+    source: templates/jobs_registry.go.tmpl
+    target: "internal/jobs/registry.go"
+    when: hasJobs
+  - for: job
+    source: templates/job_scaffold.go.tmpl
+    target: "internal/jobs/{{ .Job.Name | snakecase }}.go"
+    overwrite: false
+    when: hasJobs
+  - for: project
+    source: templates/Dockerfile.tmpl
+    target: "Dockerfile"
+  - for: project
+    source: templates/docker-compose.yml.tmpl
+    target: "docker-compose.yml"
+  - for: project
+    source: templates/fly.toml.tmpl
+    target: "fly.toml"
+    when: hasDeployTarget:fly
+  - for: project
+    source: templates/tests.go.tmpl
+    target: "tests/api_test.go"
+  - for: project
+    source: templates/tests_oauth.go.tmpl
+    target: "tests/oauth_test.go"
+    when: hasAuth

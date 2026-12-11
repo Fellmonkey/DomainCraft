@@ -83,6 +83,15 @@
       ]
     },
     {
+      "id": "go-rest",
+      "kind": "k6",
+      "enabled": true,
+      "bridge": "bridges/go/rest",
+      "output": "test-app",
+      "port": 9000,
+      "health_path": "/health/ready"
+    },
+    {
       "id": "csharp-core",
       "kind": "dotnet",
       "enabled": true,

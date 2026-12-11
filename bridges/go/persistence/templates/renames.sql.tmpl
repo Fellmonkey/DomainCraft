@@ -1,0 +1,36 @@
+{{- /* Data-preserving schema renames from the core MigrationPlan (old_name
+     hints), rendered as guarded goose statements. Other plan operations
+     (add/drop/alter column, create/drop table) are the developer's own
+     migrations to write — same division of labor as the C# bridge's
+     SchemaRenames helper. The guards make the file safe on a fresh database
+     where 0001_init.sql already created the current names. */ -}}
+-- +goose Up
+{{- range .Migration.Operations }}
+{{- if eq .Kind "rename_table" }}
+DO $$ BEGIN
+    ALTER TABLE IF EXISTS "{{ .OldTable }}" RENAME TO "{{ .Table }}";
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+{{- end }}
+{{- if eq .Kind "rename_column" }}
+DO $$ BEGIN
+    ALTER TABLE "{{ .Table }}" RENAME COLUMN "{{ .OldColumn }}" TO "{{ .Column }}";
+EXCEPTION WHEN undefined_column OR undefined_table THEN NULL;
+END $$;
+{{- end }}
+{{- end }}
+-- +goose Down
+{{- range .Migration.Operations }}
+{{- if eq .Kind "rename_table" }}
+DO $$ BEGIN
+    ALTER TABLE IF EXISTS "{{ .Table }}" RENAME TO "{{ .OldTable }}";
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+{{- end }}
+{{- if eq .Kind "rename_column" }}
+DO $$ BEGIN
+    ALTER TABLE "{{ .Table }}" RENAME COLUMN "{{ .Column }}" TO "{{ .OldColumn }}";
+EXCEPTION WHEN undefined_column OR undefined_table THEN NULL;
+END $$;
+{{- end }}
+{{- end }}

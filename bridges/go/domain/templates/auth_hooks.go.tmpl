@@ -1,0 +1,29 @@
+{{- $authType := .Project.Auth.Entity -}}
+/*
+ * DomainCraft scaffold — generated ONCE, then owned by you.
+ * Regeneration never overwrites this file. Implement the auth lifecycle
+ * hooks here (e.g. workspace bootstrap on registration, in the style of the
+ * C# starter). Returning an error from OnBeforeRegister rejects the
+ * registration with HTTP 400 HOOK_REJECTED; OnAfterRegister runs after the
+ * account row exists (its error is logged, not fatal to the request).
+ * The AuthHooks interface itself lives in internal/domain (ports.go).
+ */
+package hooks
+
+import (
+	"context"
+
+	"{{ .Project.Name | lower }}/internal/domain"
+)
+
+// DefaultAuthHooks is the no-op implementation of domain.AuthHooks. Edit
+// freely, or replace the wiring in internal/app with your own type.
+type DefaultAuthHooks struct{}
+
+func (DefaultAuthHooks) OnBeforeRegister(ctx context.Context, email string) error {
+	return nil
+}
+
+func (DefaultAuthHooks) OnAfterRegister(ctx context.Context, user *domain.{{ $authType }}) error {
+	return nil
+}

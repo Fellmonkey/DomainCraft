@@ -1,0 +1,67 @@
+types:
+  string: "string"
+  text: "string"
+  file: "string"
+  int: "int64"
+  bigint: "int64"
+  float: "float64"
+  decimal: "Decimal"
+  boolean: "bool"
+  date: "string"
+  datetime: "time.Time"
+  uuid: "string"
+  json: "json.RawMessage"
+  jsonb: "json.RawMessage"
+
+  "array(string)": "[]string"
+  "array(text)": "[]string"
+  "array(file)": "[]string"
+  "array(int)": "[]int64"
+  "array(bigint)": "[]int64"
+  "array(float)": "[]float64"
+  "array(decimal)": "[]Decimal"
+  "array(boolean)": "[]bool"
+  "array(uuid)": "[]string"
+  "array(datetime)": "[]time.Time"
+  "array(date)": "[]string"
+
+value_types:
+  - "int64"
+  - "float64"
+  - "bool"
+  - "time.Time"
+  - "Decimal"
+
+behaviors:
+  cascade: "CASCADE"
+  set_null: "SET NULL"
+  restrict: "RESTRICT"
+  no_action: "NO ACTION"
+
+array_format: "[]%s"
+nullable_format: "*%s"
+enum_nullable: true
+
+literals:
+  string:   { default: '""' }
+  text:     { default: '""' }
+  file:     { default: '""' }
+  int:      { default: "0" }
+  bigint:   { default: "0" }
+  float:    { default: "0.0" }
+  decimal:  { default: 'Decimal("0")' }
+  boolean:  { default: "false" }
+  uuid:     { parse: "%s", default: "NewUUID()" }
+  date:     { parse: "%s", default: "Today()" }
+  datetime: { parse: "MustParseTime(%s)", default: "time.Now().UTC()" }
+  json:     { parse: "json.RawMessage(%s)", default: 'json.RawMessage("{}")' }
+  jsonb:    { parse: "json.RawMessage(%s)", default: 'json.RawMessage("{}")' }
+  enum:
+    parse: "%s(%s)"
+    member: "%s(%s)"
+    zero: '%s("")'
+
+array:
+  open: "%s{"
+  close: "}"
+  empty: "%s(nil)"

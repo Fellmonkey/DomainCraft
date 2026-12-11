@@ -1,0 +1,20 @@
+/*
+ * DomainCraft scaffold — generated ONCE, then owned by you.
+ * Regeneration never overwrites this file. The entrypoint stays thin on
+ * purpose: all wiring lives in the generated internal/app package.
+ */
+package main
+
+import (
+	"log/slog"
+	"os"
+
+	"{{ .Project.Name | lower }}/internal/app"
+)
+
+func main() {
+	if err := app.Run(); err != nil {
+		slog.Error("server exited", "error", err)
+		os.Exit(1)
+	}
+}

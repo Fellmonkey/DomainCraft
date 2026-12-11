@@ -1,0 +1,58 @@
+name: go-persistence
+contract_version: 2
+description: "Go pgx persistence — repositories, goose migrations, seed/mock data, outbox, local storage, SMTP/log mailers, event dispatcher (extends go-domain)"
+version: "1.0.0"
+layer: persistence
+extends: go-domain
+
+templates:
+  - for: project
+    source: templates/store.go.tmpl
+    target: "internal/store/store.go"
+  - for: entity
+    source: templates/entity_store.go.tmpl
+    target: "internal/store/{{ .Name | snakecase }}.go"
+  - for: project
+    source: templates/store_auth.go.tmpl
+    target: "internal/store/auth.go"
+    when: hasAuth
+  - for: project
+    source: templates/outbox.go.tmpl
+    target: "internal/store/outbox.go"
+    when: hasOutbox
+  - for: project
+    source: templates/seed.go.tmpl
+    target: "internal/store/seed.go"
+    when: hasSeed
+  - for: project
+    source: templates/migrations.go.tmpl
+    target: "internal/migrations/migrations.go"
+  - for: project
+    source: templates/schema.sql.tmpl
+    target: "internal/migrations/0001_init.sql"
+  - for: project
+    source: templates/schema_sync.go.tmpl
+    target: "internal/migrations/sync.go"
+  - for: project
+    source: templates/renames.sql.tmpl
+    target: "internal/migrations/0002_renames.sql"
+    when: hasMigration
+  - for: project
+    source: templates/email.go.tmpl
+    target: "internal/email/email.go"
+  - for: project
+    source: templates/email_smtp.go.tmpl
+    target: "internal/email/smtp.go"
+    when: hasEmailProvider:smtp
+  - for: project
+    source: templates/events.go.tmpl
+    target: "internal/events/events.go"
+    when: hasEvents
+  - for: event
+    source: templates/event_types.go.tmpl
+    target: "internal/events/{{ .Event.Name | snakecase }}.go"
+    when: hasEvents
+  - for: project
+    source: templates/storage.go.tmpl
+    target: "internal/storage/storage.go"
+    when: hasFiles

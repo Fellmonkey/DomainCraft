@@ -1,0 +1,21 @@
+name: go-core
+contract_version: 2
+description: "Go core — domain types, enums, Decimal, query runtime (package internal/domain); thin, certified by the k6 oracle through go-rest"
+version: "1.0.0"
+layer: core
+helpers: templates/helpers.go.tmpl
+
+templates:
+  - for: project
+    source: templates/enums.go.tmpl
+    target: "internal/domain/enums.go"
+    when: hasEnums
+  - for: project
+    source: templates/decimal.go.tmpl
+    target: "internal/domain/decimal.go"
+  - for: project
+    source: templates/query.go.tmpl
+    target: "internal/domain/query.go"
+  - for: entity
+    source: templates/entity_model.go.tmpl
+    target: "internal/domain/{{ .Name | snakecase }}.go"

@@ -1,0 +1,29 @@
+{{- $job := .Job }}
+/*
+ * DomainCraft scaffold — generated ONCE, then owned by you.
+ * Regeneration never overwrites this file. Implement the {{ $job.Name }} job
+ * here; the generated registry in this package calls it.
+ */
+package jobs
+
+import (
+	"context"
+{{- if $job.OnEvent }}
+	"{{ .Project.Name | lower }}/internal/events"
+{{- end }}
+)
+{{- if $job.OnEvent }}
+
+func Handle{{ $job.Name | pascalcase }}(ctx context.Context, evt events.{{ $job.OnEvent }}Event, d *Deps) error {
+	// TODO: implement the {{ $job.Name }} job for event {{ $job.OnEvent }}.
+	// Delivery is at-least-once: make the handler idempotent (key on the
+	// aggregate id in the event payload).
+	return nil
+}
+{{- else }}
+
+func Handle{{ $job.Name | pascalcase }}(ctx context.Context, d *Deps) error {
+	// TODO: implement the {{ $job.Name }} job (schedule: {{ $job.Schedule }}).
+	return nil
+}
+{{- end }}

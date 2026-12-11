@@ -1,0 +1,40 @@
+name: go-domain
+contract_version: 2
+description: "Go domain layer — ports, auth service, JWT/bcrypt/HMAC auth primitives, validation, developer hook scaffolds (extends go-core)"
+version: "1.0.0"
+layer: domain
+extends: go-core
+
+templates:
+  - for: project
+    source: templates/ports.go.tmpl
+    target: "internal/domain/ports.go"
+  - for: project
+    source: templates/authn.go.tmpl
+    target: "internal/authn/authn.go"
+    when: hasAuth
+  - for: project
+    source: templates/auth_service.go.tmpl
+    target: "internal/domain/auth_service.go"
+    when: hasAuth
+  - for: entity
+    source: templates/entity_validate.go.tmpl
+    target: "internal/domain/validate_{{ .Name | snakecase }}.go"
+  - for: project
+    source: templates/mock_data.go.tmpl
+    target: "internal/domain/mock_data.go"
+    when: hasMockData
+  - for: entity
+    source: templates/entity_hooks.go.tmpl
+    target: "internal/hooks/{{ .Name | snakecase }}_hooks.go"
+    overwrite: false
+  - for: project
+    source: templates/auth_hooks.go.tmpl
+    target: "internal/hooks/auth_hooks.go"
+    overwrite: false
+    when: hasAuth
+  - for: project
+    source: templates/project_actions_hooks.go.tmpl
+    target: "internal/hooks/project_actions.go"
+    overwrite: false
+    when: hasProjectActions

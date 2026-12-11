@@ -1,0 +1,57 @@
+/*
+ * DomainCraft scaffold — generated ONCE, then owned by you.
+ * Regeneration never overwrites this file. Implement the {{ .Entity.Name }}
+ * hooks here; the generated store calls the OnBefore* hooks INSIDE the
+ * write transaction (tx is the domain.DBTX handle — use it for atomic
+ * side writes) and OnAfter* after commit (errors there are logged, not
+ * returned). Return a *domain.HookError (or any error) from a Before hook
+ * to reject the operation with HTTP 400 HOOK_REJECTED and roll back.
+ */
+package hooks
+
+import (
+	"context"
+
+	"{{ .Project.Name | lower }}/internal/domain"
+	"{{ .Project.Name | lower }}/internal/store"
+)
+
+// {{ .Entity.Name }}Hooks is the default (no-op) developer implementation of
+// domain.{{ .Entity.Name }}Hooks. Store is wired in internal/app for
+// out-of-transaction reads/writes; prefer tx for writes that must commit
+// with the entity. Edit freely.
+type {{ .Entity.Name }}Hooks struct {
+	Store *store.Store
+}
+
+func ({{ .Entity.Name }}Hooks) OnBeforeCreate(ctx context.Context, tx domain.DBTX, e *domain.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnAfterCreate(ctx context.Context, e *domain.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnBeforeUpdate(ctx context.Context, tx domain.DBTX, e *domain.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnAfterUpdate(ctx context.Context, e *domain.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnBeforeDelete(ctx context.Context, tx domain.DBTX, e *domain.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnAfterDelete(ctx context.Context, e *domain.{{ .Entity.Name }}) error {
+	return nil
+}
+{{- range .Entity.Actions }}
+
+func ({{ $.Entity.Name }}Hooks) On{{ .Name | pascalcase }}Action(ctx context.Context, tx domain.DBTX, e *domain.{{ $.Entity.Name }}, in *domain.{{ $.Entity.Name }}{{ .Name | pascalcase }}Input) error {
+	// TODO: implement the {{ .Name }} action (mutate e; the generated handler
+	// persists it and records emitted events transactionally).
+	return nil
+}
+{{- end }}
