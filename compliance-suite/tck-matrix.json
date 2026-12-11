@@ -50,6 +50,22 @@
       "script": "certify"
     },
     {
+      "id": "admin-alpine",
+      "kind": "hermetic",
+      "enabled": true,
+      "bridge": "bridges/admin",
+      "tck_dir": "bridges/admin/tck",
+      "script": "certify"
+    },
+    {
+      "id": "appwrite",
+      "kind": "hermetic",
+      "enabled": true,
+      "bridge": "bridges/appwrite",
+      "tck_dir": "bridges/appwrite/tck",
+      "script": "certify"
+    },
+    {
       "id": "csharp-rest",
       "kind": "k6",
       "enabled": true,

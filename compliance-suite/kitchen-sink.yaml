@@ -35,6 +35,11 @@ project:
   pagination:
     default_page_size: 20
     max_page_size: 200
+  events:
+    outbox: true
+  cors:
+    enabled: true
+    origins: ["http://localhost:5173"]
 
 database: postgresql
 auth:
@@ -49,6 +54,11 @@ auth:
     setup: true
     reset: true
 api_style: rest
+
+actions:
+  stripeWebhook:
+    webhook: true
+    path: webhooks/stripe
 
 enums:
   OrderStatus:
@@ -236,6 +246,13 @@ entities:
       update: ["@Owner", Admin, Manager]
       delete: [Admin, Manager]
 
+    actions:
+      cancel:
+        roles: [Admin]
+        input:
+          reason: string [optional, max:255]
+        emits: [OrderCanceled]
+
   OrderItem:
     features: [audit]
     fields:
@@ -389,3 +406,48 @@ entities:
       create: [Admin]
       update: [Admin]
       delete: [Admin]
+
+  # ---- Membership-mediated read scope (SaaS base) -----------------------------
+  Workspace:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+
+    permissions:
+      read: [Admin, User]
+      create: [Admin]
+      update: [Admin]
+      delete: [Admin]
+
+  Membership:
+    fields:
+      id: uuid [primary]
+      workspaceId: relation(Workspace) [required, on_delete:cascade]
+      userId: relation(User) [required, on_delete:cascade]
+      status: string [required, default:Active]
+
+    permissions:
+      read: [Admin]
+      create: [Admin]
+      update: [Admin]
+      delete: [Admin]
+
+  ScopedProject:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+      workspaceId: relation(Workspace) [required, on_delete:cascade]
+
+    permissions:
+      read: ["@Owner", Admin]
+      create: [User, Admin]
+      update: ["@Owner", Admin]
+      delete: [Admin]
+
+    scope:
+      via: Membership
+      tenant: workspaceId
+      key: workspaceId
+      user: userId
+      active_field: status
+      active_value: Active

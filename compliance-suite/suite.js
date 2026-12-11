@@ -57,6 +57,9 @@ let managerToken = null;
 let viewerToken = null;
 let editorToken = null;
 let secondUserToken = null;
+// Captured from GET /api/user/me in group 02 so later owner auto-assign
+// checks (group 03) don't need an extra request to learn the caller's id.
+let currentUserId = null;
 
 const HEADERS = { headers: { 'Content-Type': 'application/json' } };
 const DEFAULT_PASSWORD = 'Secret123!';
@@ -200,6 +203,17 @@ export function runCertification() {
     adminToken = login('admin@test.com');
     check(adminToken, { 'admin token acquired': (t) => t !== null });
 
+    // A second /setup after bootstrap must be exactly 409 (setup is closed
+    // once any user exists — see the endpoint contract in CLAUDE.md).
+    const setupAgainRes = http.post(
+      `${API_URL}/api/user/setup`,
+      JSON.stringify({ email: 'admin@test.com', password: DEFAULT_PASSWORD, firstName: 'Admin', lastName: 'User' }),
+      HEADERS
+    );
+    check(setupAgainRes, {
+      'setup after bootstrap returns exactly 409': (r) => r.status === 409,
+    });
+
     createUser('manager@test.com', 'manager');
     createUser('editor@test.com', 'editor');
     createUser('user@test.com', 'user');
@@ -226,6 +240,11 @@ export function runCertification() {
   // (400 req/60s) is spent: the OAuth start endpoints must redirect, and a
   // 429 here would mask the redirect contract.
   group('15-saas-base', testSaasBase);
+
+  // 15b. SaaS surface: declarative action gate, webhook receiver, membership
+  // read scope. Runs right after 15 (before the rate-limit budget is spent);
+  // group 12 stays last because its login flood burns the 400/60s budget.
+  group('15b-saas-actions-webhook-scope', testSaasActionsWebhookScope);
 
   // 3. CRUD & Validation
   group('03-crud-and-validation', testCrudAndValidation);
@@ -302,6 +321,9 @@ function testHealthAndInfra() {
 function testAuthAndJwtSecurity() {
   // /me endpoint returns the authenticated user.
   const res = http.get(`${API_URL}/api/user/me`, bareAuth(userToken));
+  if (res.status === 200) {
+    currentUserId = parseBody(res).id || null;
+  }
   check(res, {
     'GET /me returns 200': (r) => r.status === 200,
     'GET /me returns correct user': (r) => {
@@ -433,6 +455,22 @@ function testCrudAndValidation() {
   check(dupRes, {
     'duplicate unique returns 409 (not 500)': (r) => r.status === 409,
     'duplicate unique carries UNIQUE_CONFLICT code': (r) => (r.body || '').includes('UNIQUE_CONFLICT'),
+  });
+
+  // Owner auto-assign: an Order created by the regular user carries that
+  // user's id as userId without the client sending it (orderPayload has no
+  // userId field) — the server stamps the owner from the JWT.
+  const ownerOrderNumber = 'ORD-OWNER-' + Math.floor(Date.now() / 1000).toString(36).toUpperCase()
+    + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+  const ownerOrderRes = http.post(
+    `${API_URL}/api/orders`,
+    JSON.stringify(orderPayload({ orderNumber: ownerOrderNumber })),
+    authHeaders(userToken)
+  );
+  check(ownerOrderRes, {
+    'owner auto-assign: order created by user returns 201': (r) => r.status === 201,
+    'owner auto-assign: response userId is the creator (from JWT)': (r) =>
+      r.status === 201 && currentUserId !== null && parseBody(r).userId === currentUserId,
   });
 
   // PATCH (partial update) — only update title, ensure price unchanged.
@@ -742,20 +780,45 @@ function testRelationsAndReferentialIntegrity() {
 // ---------------------------------------------------------------------------
 function testFeatureMacros() {
   // --- soft_delete ---
+  // Product carries soft_delete (Tag does not — audit only), so the scenario
+  // runs on Product: delete -> GET 404, list filter by sku -> 0 rows, and
+  // re-creating the same sku still 409s (the soft-deleted row keeps the
+  // unique column occupied). Unique sku per run so a re-run doesn't collide
+  // with a previous run's soft-deleted row at create time.
+  const sdSku = 'PRD-SD-' + Math.floor(Date.now() / 1000).toString(36).toUpperCase().slice(-6)
+    + '-' + Math.random().toString(36).slice(2, 5).toUpperCase();
   const createRes = http.post(
-    `${API_URL}/api/tags`,
-    JSON.stringify(tagPayload('Soft Delete Tag', 'soft-delete-tck')),
+    `${API_URL}/api/products`,
+    JSON.stringify(productPayload({ sku: sdSku, title: 'Soft Delete Product', price: 9.99, stock: 1 })),
     authHeaders(adminToken)
   );
   if (createRes.status === 201) {
-    const tag = parseBody(createRes);
-    const delRes = http.del(`${API_URL}/api/tags/${tag.id}`, null, bareAuth(adminToken));
+    const product = parseBody(createRes);
+    const delRes = http.del(`${API_URL}/api/products/${product.id}`, null, bareAuth(adminToken));
     check(delRes, {
       'soft_delete: DELETE returns 204': (r) => r.status === 204,
     });
-    const getRes = http.get(`${API_URL}/api/tags/${tag.id}`, bareAuth(adminToken));
+    const getRes = http.get(`${API_URL}/api/products/${product.id}`, bareAuth(adminToken));
     check(getRes, {
       'soft_delete: GET after delete returns 404': (r) => r.status === 404,
+    });
+    const listRes = http.get(`${API_URL}/api/products?filter=sku:eq:${sdSku}`, bareAuth(adminToken));
+    check(listRes, {
+      'soft_delete: list filter by sku returns 0 rows after delete': (r) => {
+        if (r.status !== 200) return false;
+        const body = parseBody(r);
+        const items = listItems(r);
+        return (body.totalCount === undefined || body.totalCount === 0) &&
+          Array.isArray(items) && items.length === 0;
+      },
+    });
+    const recreateRes = http.post(
+      `${API_URL}/api/products`,
+      JSON.stringify(productPayload({ sku: sdSku, title: 'Soft Delete Product', price: 9.99, stock: 1 })),
+      authHeaders(adminToken)
+    );
+    check(recreateRes, {
+      'soft_delete: re-create with same sku returns 409': (r) => r.status === 409,
     });
   }
 
@@ -790,6 +853,7 @@ function testFeatureMacros() {
     const initialVersion = doc.version || 1;
     let successes = 0;
     let conflicts = 0;
+    let firstConflictBody = null;
     for (let i = 0; i < 20; i++) {
       const updRes = http.patch(
         `${API_URL}/api/documents/${doc.id}`,
@@ -800,6 +864,9 @@ function testFeatureMacros() {
         successes++;
       } else if (updRes.status === 409 || updRes.status === 400) {
         conflicts++;
+        if (updRes.status === 409 && firstConflictBody === null) {
+          firstConflictBody = updRes.body || '';
+        }
       }
     }
     check(true, {
@@ -809,6 +876,10 @@ function testFeatureMacros() {
     // means a bridge mishandled the version precondition.
     check(true, {
       'optimistic_lock: all 20 concurrent updates answered without 500': () => successes + conflicts === 20,
+    });
+    check(firstConflictBody, {
+      'optimistic_lock: first 409 carries CONCURRENCY_CONFLICT code': (b) =>
+        typeof b === 'string' && b.includes('CONCURRENCY_CONFLICT'),
     });
   }
 }
@@ -846,14 +917,19 @@ function testPaginationAndSorting() {
   });
 
   // Keyset (cursor) pagination on the integer-PK Counter entity.
+  // Labels carry a per-run prefix and both pages filter by it, so pages are
+  // disjoint and their union is exactly this run's 3 rows even on a re-run
+  // against a populated database.
+  const cursorPrefix = 'CUR-' + Math.floor(Date.now() / 1000).toString(36).toUpperCase()
+    + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
   for (let i = 0; i < 3; i++) {
     http.post(
       `${API_URL}/api/counters`,
-      JSON.stringify({ label: `Cursor${i}`, value: i }),
+      JSON.stringify({ label: `${cursorPrefix}-${i}`, value: i }),
       authHeaders(adminToken)
     );
   }
-  const cursorPage1 = http.get(`${API_URL}/api/counters?pageSize=2&cursor=0`, bareAuth(adminToken));
+  const cursorPage1 = http.get(`${API_URL}/api/counters?pageSize=2&cursor=0&filter=label:startsWith:${cursorPrefix}`, bareAuth(adminToken));
   check(cursorPage1, {
     'cursor: keyset returns 200': (r) => r.status === 200,
     'cursor: first page has 2 items and a nextCursor': (r) => {
@@ -861,9 +937,18 @@ function testPaginationAndSorting() {
       return listItems(r).length === 2 && body.nextCursor !== undefined && body.nextCursor !== null;
     },
   });
-  const cursorNext = http.get(`${API_URL}/api/counters?pageSize=2&cursor=2`, bareAuth(adminToken));
+  const page1Ids = listItems(cursorPage1).map((x) => x.id);
+  const nextCursor = parseBody(cursorPage1).nextCursor;
+  const cursorNext = http.get(`${API_URL}/api/counters?pageSize=2&cursor=${nextCursor !== undefined && nextCursor !== null ? nextCursor : 2}&filter=label:startsWith:${cursorPrefix}`, bareAuth(adminToken));
   check(cursorNext, {
     'cursor: resume after cursor returns 200': (r) => r.status === 200,
+  });
+  const page2Ids = listItems(cursorNext).map((x) => x.id);
+  check(true, {
+    'cursor: pages are disjoint and union is the 3 created rows': () =>
+      page1Ids.length === 2 && page2Ids.length === 1 &&
+      page1Ids.every((id) => !page2Ids.includes(id)) &&
+      new Set([...page1Ids, ...page2Ids]).size === 3,
   });
 
   // Relation expansion: ?include= restricts which [many] collections are loaded.
@@ -878,6 +963,49 @@ function testPaginationAndSorting() {
   const includeNone = http.get(`${API_URL}/api/products?limit=1&include=`, bareAuth(adminToken));
   check(includeNone, {
     'include: empty include accepted (200)': (r) => r.status === 200,
+  });
+
+  // Populated include: link a fresh tag to the seeded product via the
+  // ProductTag join entity, then ?include=tags must actually populate it
+  // (not merely present an empty array).
+  const incSuffix = Math.floor(Date.now() / 1000).toString(36);
+  const incTagSlug = `include-tag-${incSuffix}`;
+  const incTagRes = http.post(
+    `${API_URL}/api/tags`,
+    JSON.stringify(tagPayload(`IncludeTag-${incSuffix}`, incTagSlug)),
+    authHeaders(adminToken)
+  );
+  if (incTagRes.status === 201) {
+    const incTagId = parseBody(incTagRes).id;
+    const seededProductId = '550e8400-e29b-41d4-a716-446655440000';
+    const linkRes = http.post(
+      `${API_URL}/api/producttags`,
+      JSON.stringify({ productId: seededProductId, tagId: incTagId }),
+      authHeaders(adminToken)
+    );
+    check(linkRes, {
+      'include: ProductTag link to seeded product returns 201': (r) => r.status === 201,
+    });
+    if (linkRes.status === 201) {
+      const incGet = http.get(`${API_URL}/api/products?filter=sku:eq:PRD-ABC123&include=tags`, bareAuth(adminToken));
+      check(incGet, {
+        'include: populated tags contains the linked tag': (r) => {
+          if (r.status !== 200) return false;
+          const items = listItems(r);
+          if (!Array.isArray(items) || items.length === 0) return false;
+          const tags = items[0].tags;
+          return Array.isArray(tags) && tags.some((t) =>
+            t === incTagId ||
+            (t && typeof t === 'object' && (t.id === incTagId || t.slug === incTagSlug)));
+        },
+      });
+    }
+  }
+
+  // Unknown include name must be a clean client error, never a silent 200/500.
+  const includeBogus = http.get(`${API_URL}/api/products?limit=1&include=bogus`, bareAuth(adminToken));
+  check(includeBogus, {
+    'include: bogus relation returns 400': (r) => r.status === 400,
   });
 }
 
@@ -923,6 +1051,50 @@ function testFilterAst() {
     'filter: stock gte 50 excludes stock=5': (r) => {
       const items = listItems(r);
       return Array.isArray(items) && items.every((i) => i.stock === undefined || i.stock >= 50);
+    },
+  });
+
+  // OR (pipe): sku eq A OR sku eq B — both products match.
+  const orRes = http.get(`${API_URL}/api/products?filter=sku:eq:${filterSkuA}|sku:eq:${filterSkuB}`, adminHdr);
+  check(orRes, {
+    'filter: or (pipe) returns 200': (r) => r.status === 200,
+    'filter: or (pipe) matches both sides': (r) => {
+      const items = listItems(r);
+      const skus = Array.isArray(items) ? items.map((i) => i.sku) : [];
+      return skus.includes(filterSkuA) && skus.includes(filterSkuB);
+    },
+  });
+
+  // ne: within the (A,B) set, sku != A leaves only B.
+  const neRes = http.get(`${API_URL}/api/products?filter=sku:in:(${filterSkuA},${filterSkuB}),sku:ne:${filterSkuA}`, adminHdr);
+  check(neRes, {
+    'filter: ne returns 200': (r) => r.status === 200,
+    'filter: ne excludes the equal row and keeps the other': (r) => {
+      const items = listItems(r);
+      const skus = Array.isArray(items) ? items.map((i) => i.sku) : [];
+      return skus.includes(filterSkuB) && !skus.includes(filterSkuA);
+    },
+  });
+
+  // lt: within the (A,B) set, price < 15 keeps only A (price 10; B is 20).
+  const ltRes = http.get(`${API_URL}/api/products?filter=sku:in:(${filterSkuA},${filterSkuB}),price:lt:15`, adminHdr);
+  check(ltRes, {
+    'filter: lt returns 200': (r) => r.status === 200,
+    'filter: lt keeps only the cheaper product': (r) => {
+      const items = listItems(r);
+      const skus = Array.isArray(items) ? items.map((i) => i.sku) : [];
+      return skus.includes(filterSkuA) && !skus.includes(filterSkuB);
+    },
+  });
+
+  // endsWith: both skus end with the per-run suffix.
+  const endsRes = http.get(`${API_URL}/api/products?filter=sku:in:(${filterSkuA},${filterSkuB}),sku:endsWith:-${suffix}`, adminHdr);
+  check(endsRes, {
+    'filter: endsWith returns 200': (r) => r.status === 200,
+    'filter: endsWith matches both products by suffix': (r) => {
+      const items = listItems(r);
+      const skus = Array.isArray(items) ? items.map((i) => i.sku) : [];
+      return skus.includes(filterSkuA) && skus.includes(filterSkuB);
     },
   });
 
@@ -1185,6 +1357,8 @@ function testExtendedHardening() {
     check(dupPatch, {
       'unique on update: PATCH to duplicate sku returns 409 or 400 (not 500)': (r) =>
         r.status === 409 || r.status === 400,
+      'unique on update: PATCH to duplicate sku carries UNIQUE_CONFLICT code': (r) =>
+        (r.body || '').includes('UNIQUE_CONFLICT'),
     });
   }
 
@@ -1520,42 +1694,59 @@ function testSecurityHardening() {
     'expired JWT is rejected (401)': (r) => r.status === 401,
   });
 
-  // --- 429 + Retry-After: burst of wrong-password logins trips the limiter ---
-  // The generated bridge fixes a 400/60s global permit window. The suite is
-  // still GREEN with just one iteration, so to actually trigger a 429 we must
-  // push cumulative requests past the 400 budget within a single 60s window.
-  // The burst is fired in concurrent batches: a sequential loop is too slow to
-  // trip a fixed window now that login always runs a full bcrypt hash on unknown
-  // emails (anti-enumeration) — ~250ms/req × 420 would exceed the 60s window and
-  // the counter would reset before reaching 400.
+  // --- 429 + Retry-After: exhaust the 400/60s global window, then login ---
+  // The generated bridge fixes a 400/60s global permit window shared by all
+  // controllers. Bursting wrong-password logins is a bad oracle: every login
+  // runs a full bcrypt hash (~250ms+ CPU), so under load the arrival rate
+  // drops below what the window needs to accumulate 400 permits — the
+  // counter resets before ever tripping (observed locally: 900 logins, no
+  // 429). Instead, exhaust the SAME window with cheap parallel GETs (no
+  // bcrypt), then assert the login endpoint is covered by the same policy.
   // This MUST run last (group order) so the exhausted budget can't poison 09.
   let saw429 = false;
   let sawRetryAfter = false;
-  const BURST_TOTAL = 420;
+  let retryAfterValue = null;
+  const BURST_TOTAL = 450;
   const BURST_CHUNK = 50;
   for (let sent = 0; sent < BURST_TOTAL && !saw429; sent += BURST_CHUNK) {
     const batch = [];
     for (let i = 0; i < BURST_CHUNK && sent + i < BURST_TOTAL; i++) {
       batch.push({
-        method: 'POST',
-        url: `${API_URL}/api/user/login`,
-        body: JSON.stringify({ email: 'ratelimit@test.com', password: 'wrong' }),
-        params: HEADERS,
+        method: 'GET',
+        url: `${API_URL}/api/products?limit=1`,
+        params: bareAuth(adminToken),
       });
     }
     for (const burst of http.batch(batch)) {
       if (burst.status === 429) {
         saw429 = true;
-        sawRetryAfter = burst.headers['Retry-After'] !== undefined && burst.headers['Retry-After'] !== null;
         break;
       }
     }
+  }
+  if (saw429) {
+    // Window is now exhausted: a login attempt must be rejected by the same
+    // policy, with a numeric Retry-After.
+    const loginRes = http.post(
+      `${API_URL}/api/user/login`,
+      JSON.stringify({ email: 'ratelimit@test.com', password: 'wrong' }),
+      HEADERS
+    );
+    saw429 = loginRes.status === 429;
+    sawRetryAfter = loginRes.headers['Retry-After'] !== undefined && loginRes.headers['Retry-After'] !== null;
+    retryAfterValue = sawRetryAfter ? loginRes.headers['Retry-After'] : null;
   }
   check(saw429, {
     'rate limit: login burst returns 429': (v) => v === true,
   });
   check(sawRetryAfter, {
     'rate limit: 429 carries Retry-After header': (v) => v === true,
+  });
+  check(retryAfterValue, {
+    'rate limit: Retry-After is a positive number': (v) => {
+      const secs = Number(v);
+      return v !== null && v !== undefined && String(v).trim() !== '' && !Number.isNaN(secs) && secs > 0;
+    },
   });
 }
 
@@ -1573,6 +1764,19 @@ function testErrorHandling() {
     'malformed JSON returns 400 (not 500)': (r) => r.status === 400,
   });
 
+  // Merge-patch body that is not a JSON object (array) → 400 INVALID_PATCH
+  // (spec/errors.md). Target the seeded product so the entity exists and the
+  // patch validation, not a 404, answers the request.
+  const malformedPatchRes = http.patch(
+    `${API_URL}/api/products/550e8400-e29b-41d4-a716-446655440000`,
+    '[]',
+    authHeaders(adminToken)
+  );
+  check(malformedPatchRes, {
+    'malformed PATCH (non-object body) returns 400 with INVALID_PATCH code': (r) =>
+      r.status === 400 && (r.body || '').includes('INVALID_PATCH'),
+  });
+
   // Wrong HTTP method on a specific resource → 405 or 400.
   const wrongMethodRes = http.post(
     `${API_URL}/api/tags/${'00000000-0000-0000-0000-000000000000'}/nonexistent-action`,
@@ -1584,7 +1788,7 @@ function testErrorHandling() {
   });
 
   // Response bodies must not leak stack traces.
-  [malformedRes, wrongMethodRes].forEach((res) => {
+  [malformedRes, malformedPatchRes, wrongMethodRes].forEach((res) => {
     if (res.status >= 400) {
       const body = res.body || '';
       check(body, {
@@ -1762,17 +1966,54 @@ function testDataContract() {
   // --- Versioning: kitchen-sink enables project.versioning (default 1.0) ---
   // An explicit X-Api-Version header must be honored (unversioned calls already
   // covered elsewhere); a bogus version must never 500.
+  // Case-insensitive response-header lookup (k6 preserves server casing).
+  const headerValue = (r, name) => {
+    const key = Object.keys(r.headers || {}).find((k) => k.toLowerCase() === name.toLowerCase());
+    return key ? String(r.headers[key]) : '';
+  };
+  // The Origin header rides along on this same request so the CORS
+  // expose-headers check below costs no extra request.
   const v1Res = http.get(`${API_URL}/api/products?limit=1`, {
-    headers: { ...bareAuth(adminToken).headers, 'X-Api-Version': '1.0' },
+    headers: {
+      ...bareAuth(adminToken).headers,
+      'X-Api-Version': '1.0',
+      Origin: 'http://localhost:5173',
+    },
   });
   check(v1Res, {
     'versioning: explicit X-Api-Version 1.0 returns 200': (r) => r.status === 200,
+    'versioning: api-supported-versions header contains 1.0': (r) =>
+      headerValue(r, 'api-supported-versions').includes('1.0'),
+    'cors: GET with allowed Origin exposes Retry-After and X-Token-Expired': (r) => {
+      const exposed = headerValue(r, 'Access-Control-Expose-Headers');
+      return exposed.includes('Retry-After') && exposed.includes('X-Token-Expired');
+    },
   });
   const vBadRes = http.get(`${API_URL}/api/products?limit=1`, {
     headers: { ...bareAuth(adminToken).headers, 'X-Api-Version': 'bogus' },
   });
   check(vBadRes, {
     'versioning: bogus X-Api-Version is rejected 400 (spec/wire.md)': (r) => r.status === 400,
+  });
+  const vQueryBadRes = http.get(`${API_URL}/api/products?limit=1&api-version=9.9`, bareAuth(adminToken));
+  check(vQueryBadRes, {
+    'versioning: ?api-version=9.9 is rejected 400': (r) => r.status === 400,
+  });
+
+  // --- CORS preflight: kitchen-sink declares project.cors for
+  // http://localhost:5173; an OPTIONS preflight must answer 204 with the
+  // origin echoed (and succeed without credentials, per the CORS protocol).
+  const preflightRes = http.request('OPTIONS', `${API_URL}/api/products`, null, {
+    headers: {
+      Origin: 'http://localhost:5173',
+      'Access-Control-Request-Method': 'GET',
+      'Access-Control-Request-Headers': 'Authorization, Content-Type',
+    },
+  });
+  check(preflightRes, {
+    'cors: OPTIONS preflight returns 204': (r) => r.status === 204,
+    'cors: preflight echoes Access-Control-Allow-Origin': (r) =>
+      headerValue(r, 'Access-Control-Allow-Origin') === 'http://localhost:5173',
   });
 
   // --- Email validator: kitchen-sink User.email is [required, unique, email] ---
@@ -1921,6 +2162,180 @@ function testSaasBase() {
   check(res, {
     'app healthy with smtp provider declared but unreachable': (r) => r.status === 200,
   });
+}
+
+// ---------------------------------------------------------------------------
+// 15b. SaaS actions, webhook receiver, membership read scope
+// ---------------------------------------------------------------------------
+// Covers the declarative surface added to kitchen-sink.yaml: Order.actions
+// .cancel (roles/input/emits), the top-level stripeWebhook receiver, and the
+// Workspace/Membership/ScopedProject membership read scope. Runs right after
+// 15-saas-base (see runCertification) while rate-limit budget remains.
+function testSaasActionsWebhookScope() {
+  const adminHdr = authHeaders(adminToken);
+
+  // --- (a) Declarative entity action: Order.cancel ---
+  // The default cancel hook is a no-op (returns the entity), so this certifies
+  // only the gate: role policy, existence, input validation, and the 200 shape.
+  const cancelOrderNumber = 'ORD-CANCEL-' + Math.floor(Date.now() / 1000).toString(36).toUpperCase()
+    + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+  const cancelOrderRes = http.post(
+    `${API_URL}/api/orders`,
+    JSON.stringify(orderPayload({ orderNumber: cancelOrderNumber })),
+    authHeaders(userToken)
+  );
+  check(cancelOrderRes, {
+    'action setup: order for cancel created (201)': (r) => r.status === 201,
+  });
+  const cancelOrderId = cancelOrderRes.status === 201 ? parseBody(cancelOrderRes).id : null;
+  if (cancelOrderId) {
+    const cancelUrl = `${API_URL}/api/orders/${cancelOrderId}/actions/cancel`;
+
+    const managerCancel = http.post(cancelUrl, JSON.stringify({ reason: 'by manager' }), authHeaders(managerToken));
+    check(managerCancel, {
+      'action cancel: manager token is gated out (403)': (r) => r.status === 403,
+    });
+
+    const anonCancel = http.post(cancelUrl, JSON.stringify({ reason: 'anonymous' }), HEADERS);
+    check(anonCancel, {
+      'action cancel: anonymous caller is rejected (401)': (r) => r.status === 401,
+    });
+
+    const missingCancel = http.post(
+      `${API_URL}/api/orders/00000000-0000-0000-0000-000000000999/actions/cancel`,
+      JSON.stringify({ reason: 'ghost order' }),
+      adminHdr
+    );
+    check(missingCancel, {
+      'action cancel: nonexistent order returns 404': (r) => r.status === 404,
+    });
+
+    const longReasonCancel = http.post(cancelUrl, JSON.stringify({ reason: 'x'.repeat(300) }), adminHdr);
+    check(longReasonCancel, {
+      'action cancel: reason over max:255 returns 400': (r) => r.status === 400,
+    });
+
+    const validCancel = http.post(cancelUrl, JSON.stringify({ reason: 'customer request' }), adminHdr);
+    check(validCancel, {
+      'action cancel: admin with valid input returns 200': (r) => r.status === 200,
+      'action cancel: response is the acted-on order': (r) =>
+        r.status === 200 && parseBody(r).id === cancelOrderId,
+    });
+  }
+
+  // --- (b) Top-level webhook receiver: stripeWebhook ---
+  // The generated receiver reads the raw body and hands it to the developer
+  // hook: success answers 202, a rejected payload 400. Either proves the
+  // route exists — never 404/405 (unrouted) or 500 (unhandled).
+  const webhookRes = http.post(`${API_URL}/api/webhooks/stripe`, JSON.stringify({}), HEADERS);
+  check(webhookRes, {
+    'webhook: POST /api/webhooks/stripe answers 400 or 202 (not 404/405/500)': (r) =>
+      r.status === 400 || r.status === 202,
+  });
+
+  // --- (c) Membership read scope: Workspace/Membership/ScopedProject ---
+  const workspaceRes = http.post(
+    `${API_URL}/api/workspaces`,
+    JSON.stringify({ name: 'Scope Workspace' }),
+    adminHdr
+  );
+  check(workspaceRes, {
+    'scope setup: admin creates Workspace (201)': (r) => r.status === 201,
+  });
+  const workspaceId = workspaceRes.status === 201 ? parseBody(workspaceRes).id : null;
+
+  if (workspaceId) {
+    // Id resolution for a just-created user: the create response carries the
+    // id on a fresh DB; on a re-run (409) fall back to login + /me.
+    const resolveUserId = (createRes, token) => {
+      if (createRes.status === 201) {
+        const id = parseBody(createRes).id;
+        if (id) return id;
+      }
+      if (!token) return null;
+      const me = http.get(`${API_URL}/api/user/me`, bareAuth(token));
+      return me.status === 200 ? parseBody(me).id : null;
+    };
+
+    const scopeUserRes = createUser('scopeuser@test.com', 'user');
+    const scopeToken = login('scopeuser@test.com');
+    check(scopeToken, { 'scope setup: scopeuser token acquired': (t) => t !== null });
+    const scopeUserId = resolveUserId(scopeUserRes, scopeToken);
+
+    let scopedProjectId = null;
+    if (scopeUserId) {
+      const membershipRes = http.post(
+        `${API_URL}/api/memberships`,
+        JSON.stringify({ workspaceId, userId: scopeUserId, status: 'Active' }),
+        adminHdr
+      );
+      check(membershipRes, {
+        'scope setup: Active membership created for scopeuser (201)': (r) => r.status === 201,
+      });
+    }
+
+    const projectRes = http.post(
+      `${API_URL}/api/scopedprojects`,
+      JSON.stringify({ name: 'Scope Project', workspaceId }),
+      adminHdr
+    );
+    check(projectRes, {
+      'scope setup: admin creates ScopedProject in workspace (201)': (r) => r.status === 201,
+    });
+    scopedProjectId = projectRes.status === 201 ? parseBody(projectRes).id : null;
+
+    if (scopeToken && scopedProjectId) {
+      // Member list: the scope predicate (Active membership) admits the row.
+      const memberList = http.get(`${API_URL}/api/scopedprojects`, bareAuth(scopeToken));
+      check(memberList, {
+        'scope: member list returns 200': (r) => r.status === 200,
+        'scope: member sees totalCount >= 1': (r) =>
+          r.status === 200 && parseBody(r).totalCount >= 1,
+        'scope: member list contains the project': (r) => {
+          const items = listItems(r);
+          return Array.isArray(items) && items.some((i) => i.id === scopedProjectId);
+        },
+      });
+
+      // Outsider: the second registered user (bootstrap) has no membership.
+      const outsiderList = http.get(`${API_URL}/api/scopedprojects`, bareAuth(secondUserToken));
+      check(outsiderList, {
+        'scope: outsider list returns 200 with totalCount == 0': (r) =>
+          r.status === 200 && parseBody(r).totalCount === 0,
+      });
+      const outsiderGet = http.get(`${API_URL}/api/scopedprojects/${scopedProjectId}`, bareAuth(secondUserToken));
+      check(outsiderGet, {
+        'scope: outsider single read is forbidden (403)': (r) => r.status === 403,
+      });
+
+      // Privileged role bypasses the scope predicate.
+      const adminGet = http.get(`${API_URL}/api/scopedprojects/${scopedProjectId}`, bareAuth(adminToken));
+      check(adminGet, {
+        'scope: admin single read returns 200': (r) => r.status === 200,
+      });
+    }
+
+    // Inactive membership: a third user whose membership is only Pending
+    // (active_field=status, active_value=Active) must see an empty list.
+    const pendingUserRes = createUser('pending-scope@test.com', 'user');
+    const pendingToken = login('pending-scope@test.com');
+    const pendingUserId = resolveUserId(pendingUserRes, pendingToken);
+    if (pendingUserId && pendingToken) {
+      const pendingMembershipRes = http.post(
+        `${API_URL}/api/memberships`,
+        JSON.stringify({ workspaceId, userId: pendingUserId, status: 'Pending' }),
+        adminHdr
+      );
+      check(pendingMembershipRes, {
+        'scope setup: Pending membership created (201)': (r) => r.status === 201,
+      });
+      const pendingList = http.get(`${API_URL}/api/scopedprojects`, bareAuth(pendingToken));
+      check(pendingList, {
+        'scope: user with only Pending membership sees totalCount == 0': (r) =>
+          r.status === 200 && parseBody(r).totalCount === 0,
+      });
+    }
+  }
 }
 
 // Fallback — k6 requires at least this export.
