@@ -3,6 +3,7 @@
 {{- $hasEC := false -}}
 {{- $hasAvatar := false -}}
 {{- $avatarField := "" -}}
+{{- $avatarIsFile := false -}}
 {{- $hasFirst := false -}}
 {{- $hasLast := false -}}
 {{- $hasNameField := false -}}
@@ -14,8 +15,8 @@
 {{- range .Fields -}}
 {{- if eq .Name "role" -}}{{- $hasRole = true -}}{{- end -}}
 {{- if eq .Name "emailConfirmed" -}}{{- $hasEC = true -}}{{- end -}}
-{{- if eq .Name "avatar" -}}{{- $hasAvatar = true -}}{{- $avatarField = .Name -}}{{- end -}}
-{{- if eq .Name "avatarUrl" -}}{{- $hasAvatar = true -}}{{- $avatarField = .Name -}}{{- end -}}
+{{- if eq .Name "avatar" -}}{{- $hasAvatar = true -}}{{- $avatarField = .Name -}}{{- if eq .DatabaseType "file" -}}{{- $avatarIsFile = true -}}{{- end -}}{{- end -}}
+{{- if eq .Name "avatarUrl" -}}{{- $hasAvatar = true -}}{{- $avatarField = .Name -}}{{- if eq .DatabaseType "file" -}}{{- $avatarIsFile = true -}}{{- end -}}{{- end -}}
 {{- if eq .Name "firstName" -}}{{- $hasFirst = true -}}{{- end -}}
 {{- if eq .Name "lastName" -}}{{- $hasLast = true -}}{{- end -}}
 {{- if eq .Name "name" -}}{{- $hasNameField = true -}}{{- end -}}
@@ -32,15 +33,31 @@
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.data('authUsers', () => ({
-        items: [], loading: true, loadError: '', actionError: '', busyId: null,
+        items: [], loading: true, loadError: '', actionError: '', busyId: null, totalUsers: 0, avatarUrls: {},
         apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
         badgeClass(v) {
           const s = String(v == null ? '' : v).toLowerCase();
-          if (['admin'].includes(s)) return 'dc-badge-primary';
-          if (['manager', 'editor', 'member'].includes(s)) return 'dc-badge-info';
-          if (['user', 'viewer'].includes(s)) return 'dc-badge';
-          return 'dc-badge';
+          if (s === 'admin') return 'b-primary';
+          return 'b-neutral';
         },
+        initials(item) {
+          const n = ([item.firstName, item.lastName].filter(Boolean).join(' ') || item.name || item.Name || item.email || item.Email || '').trim();
+          if (!n) return '?';
+          const words = n.split(/\s+/);
+          const second = words[1] ? words[1][0] : (words[0][1] || '');
+          return (words[0][0] + second).toUpperCase();
+        },
+        {{- if $avatarIsFile }}
+        async loadAvatar(item) {
+          const id = item.id || item.Id;
+          const key = item.{{ $avatarField }};
+          if (!key || this.avatarUrls[id]) return;
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/files/download?key=' + encodeURIComponent(key));
+            if (r && r.ok) { const b = await r.blob(); this.avatarUrls[id] = URL.createObjectURL(b); }
+          } catch(e) {}
+        },
+        {{- end }}
         async init() {
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
           await this.load();
@@ -48,8 +65,12 @@
         async load() {
           this.loading = true; this.loadError = '';
           try {
-            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authPlural }}');
-            if (r && r.ok) { const d = await r.json(); this.items = Array.isArray(d) ? d : (d.items || []); }
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authPlural }}' + '?pageSize=200');
+            if (r && r.ok) {
+              const d = await r.json();
+              this.items = Array.isArray(d) ? d : (d.items || []);
+              this.totalUsers = typeof d.totalCount === 'number' ? d.totalCount : (typeof d.total === 'number' ? d.total : this.items.length);
+            }
             else { this.loadError = 'Could not load users (HTTP ' + (r ? r.status : 'network') + ').'; }
           } catch(e) { this.loadError = 'Could not load users: ' + e.message; }
           this.loading = false;
@@ -86,107 +107,136 @@
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
   <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" "auth") }}
-    <main class="main-content">
-      <div class="page-header">
+    <main class="main-content"{{- if .Project.HasAuth }} x-data="authUsers" x-init="init()"{{ end }}>
+      <header class="dc-cover dc-cover-row">
         <div>
-          <p class="dc-breadcrumb">Auth</p>
-          <h1 class="page-title">Auth</h1>
-          <p class="page-subtitle">{{ if .Project.HasAuth }}Users of the {{ .Project.Auth.Entity }} entity.{{ else }}Authentication is not configured for this project.{{ end }}</p>
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <h1 class="dc-cover-title">{{ if .Project.HasAuth }}{{ humanize $authPlural | title }}{{ else }}Users{{ end }}</h1>
+            {{- if .Project.HasAuth }}
+            <span class="dc-badge b-primary" x-show="!loading"><span class="dc-badge-dot"></span><span x-text="totalUsers"></span></span>
+            {{- end }}
+          </div>
+          {{- if .Project.HasAuth }}
+          <p class="dc-cover-id dc-mono">/api/{{ $authPlural }}</p>
+          {{- end }}
         </div>
         {{- if .Project.HasAuth }}
         <a href="{{ $authPlural }}.html" class="z-button btn-ghost">Open in row browser</a>
         {{- end }}
-      </div>
+      </header>
 
       {{- if .Project.HasAuth }}
-      <div class="data-card" style="padding: 1.5rem; margin-bottom: 1.5rem;">
-        <h2 class="page-title" style="font-size: 1rem; margin-bottom: 0.75rem;">Providers</h2>
+      {{- if or .Project.Auth.Providers .Project.Auth.Roles }}
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
         {{- if .Project.Auth.Providers }}
-        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
-          {{- range .Project.Auth.Providers }}
-          <span class="dc-badge dc-badge-info">{{ .Name }}</span>
-          {{- end }}
-        </div>
-        <p class="dc-hint" style="margin: 0.75rem 0 0;">OAuth providers declared in auth.providers. Scheme names registered by the backend: {{ range $i, $p := .Project.Auth.Providers }}{{ if $i }}, {{ end }}{{ $p.Scheme }}{{ end }}.</p>
-        {{- else }}
-        <p class="dc-hint" style="margin: 0;">No OAuth providers declared. Sign-in uses email and password only.</p>
+        <span class="dc-section-label">Providers</span>
+        {{- range .Project.Auth.Providers }}
+        <span class="dc-fchip">{{ .Name }}</span>
+        {{- end }}
         {{- end }}
         {{- if .Project.Auth.Roles }}
-        <h3 style="font-size: 0.875rem; font-weight: 600; margin: 1rem 0 0.5rem;">Roles</h3>
-        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
-          {{- range .Project.Auth.Roles }}
-          <span class="dc-badge">{{ . }}</span>
-          {{- end }}
-        </div>
+        <span class="dc-section-label">Roles</span>
+        {{- range .Project.Auth.Roles }}
+        <span class="dc-fchip">{{ . }}</span>
+        {{- end }}
         {{- end }}
       </div>
+      {{- else }}
+      <p class="dc-hint" style="margin: 0 0 1rem;">No OAuth providers declared. Sign-in uses email and password only.</p>
+      {{- end }}
 
-      <div x-data="authUsers" x-init="init()">
-        <template x-if="actionError">
-          <div class="dc-error" role="alert"><span x-text="actionError"></span></div>
-        </template>
+      <template x-if="actionError">
+        <div class="dc-error" role="alert"><span x-text="actionError"></span></div>
+      </template>
 
-        <template x-if="loading">
-          <div class="data-card" style="padding: 1.5rem;" aria-busy="true" aria-label="Loading users">
-            <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
-            <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
-            <div class="dc-skeleton" style="height: 42px;"></div>
-          </div>
-        </template>
+      <template x-if="loading">
+        <div class="data-card" style="padding: 1rem; display: flex; flex-direction: column; gap: 8px;" aria-busy="true" aria-label="Loading users">
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+        </div>
+      </template>
 
-        <template x-if="!loading && loadError">
-          <div class="dc-error" role="alert">
-            <span x-text="loadError"></span>
-            <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
-          </div>
-        </template>
+      <template x-if="!loading && loadError">
+        <div class="dc-error" role="alert">
+          <span x-text="loadError"></span>
+          <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
+        </div>
+      </template>
 
-        <template x-if="!loading && !loadError">
-          <div class="data-card">
-            <div style="overflow-x: auto;">
-              <table class="z-table z-table-hover z-table-divider">
-                <thead>
+      <template x-if="!loading && !loadError">
+        <div class="data-card">
+          <div style="overflow-x: auto;">
+            <table class="dc-table">
+              <thead>
+                <tr>
+                  {{- if $hasAvatar }}<th>Avatar</th>{{ end }}
+                  <th>Email</th>
+                  {{- if or $hasFirst $hasLast }}<th>Name</th>{{ end }}
+                  {{- if $hasNameField }}<th>Name</th>{{ end }}
+                  {{- if $hasRole }}<th>Role</th>{{ end }}
+                  {{- if $hasEC }}<th>Email confirmed</th>{{ end }}
+                  {{- if $hasActive }}<th>Active</th>{{ end }}
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-if="items.length === 0">
+                  <tr><td colspan="99" style="padding: 0;">
+                    <div class="dc-empty">
+                      <div class="dc-empty-icon">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                      </div>
+                      <p class="dc-empty-title">No users yet</p>
+                      <p style="margin: 0 0 1rem;">Users appear here once someone registers or setup creates the first account.</p>
+                      <a href="{{ $authPlural }}-form.html" class="z-button btn-primary">Create user</a>
+                    </div>
+                  </td></tr>
+                </template>
+                <template x-for="item in items" :key="item.id || item.Id">
                   <tr>
-                    <th>Email</th>
-                    {{- if or $hasFirst $hasLast }}<th>Name</th>{{ end }}
-                    {{- if $hasNameField }}<th>Name</th>{{ end }}
-                    {{- if $hasRole }}<th>Role</th>{{ end }}
-                    {{- if $hasEC }}<th>Email confirmed</th>{{ end }}
-                    {{- if $hasAvatar }}<th>Avatar</th>{{ end }}
-                    {{- if $hasActive }}<th>Active</th>{{ end }}
-                    <th style="text-align: right;">Actions</th>
+                    {{- if $hasAvatar }}
+                    <td>
+                      {{- if $avatarIsFile }}
+                      <span x-init="loadAvatar(item)" style="display: inline-flex;">
+                        <img x-show="avatarUrls[item.id || item.Id]" :src="avatarUrls[item.id || item.Id]" alt="" width="32" height="32" style="width: 32px; height: 32px; border-radius: 999px; object-fit: cover;">
+                        <span class="dc-avatar" x-show="!avatarUrls[item.id || item.Id]" x-text="initials(item)"></span>
+                      </span>
+                      {{- else if eq $avatarField "avatarUrl" }}
+                      <img x-show="item.{{ $avatarField }}" :src="item.{{ $avatarField }}" alt="" width="32" height="32" style="width: 32px; height: 32px; border-radius: 999px; object-fit: cover;">
+                      <span class="dc-avatar" x-show="!item.{{ $avatarField }}" x-text="initials(item)"></span>
+                      {{- else }}
+                      <span class="dc-avatar" x-text="initials(item)"></span>
+                      {{- end }}
+                    </td>
+                    {{- end }}
+                    <td x-text="item.email || item.Email"></td>
+                    {{- if or $hasFirst $hasLast }}<td x-text="[item.firstName, item.lastName].filter(Boolean).join(' ')"></td>{{ end }}
+                    {{- if $hasNameField }}<td x-text="item.name || item.Name"></td>{{ end }}
+                    {{- if $hasRole }}<td><span class="dc-badge" :class="badgeClass(item.role || item.Role)"><span class="dc-badge-dot"></span><span x-text="item.role || item.Role"></span></span></td>{{ end }}
+                    {{- if $hasEC }}<td><span x-show="item.emailConfirmed" class="dc-badge b-success"><span class="dc-badge-dot"></span>Confirmed</span><span x-show="!item.emailConfirmed" class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Pending</span></td>{{ end }}
+                    {{- if $hasActive }}<td><span x-show="item.isActive" class="dc-badge b-success"><span class="dc-badge-dot"></span>Yes</span><span x-show="!item.isActive" class="dc-badge b-neutral"><span class="dc-badge-dot"></span>No</span></td>{{ end }}
+                    <td style="text-align: right;">
+                      <div style="display: flex; gap: 0.375rem; justify-content: flex-end; align-items: center;">
+                        {{- if $hasEC }}<button type="button" x-show="!item.emailConfirmed" @click="confirmEmail(item)" class="z-button z-button-small btn-ghost" :disabled="busyId === (item.id || item.Id)">Confirm email</button>{{ end }}
+                        <button type="button" class="dc-icon-btn dc-danger-text" @click="remove(item)" :disabled="busyId === (item.id || item.Id)" title="Delete user" aria-label="Delete user">
+                          <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  <template x-if="items.length === 0">
-                    <tr><td colspan="99" style="padding: 0;"><div class="dc-empty"><p class="dc-empty-title">No users yet</p><p style="margin: 0;">Users appear here once someone registers or setup creates the first account.</p></div></td></tr>
-                  </template>
-                  <template x-for="item in items" :key="item.id || item.Id">
-                    <tr>
-                      <td x-text="item.email || item.Email"></td>
-                      {{- if or $hasFirst $hasLast }}<td x-text="[item.firstName, item.lastName].filter(Boolean).join(' ')"></td>{{ end }}
-                      {{- if $hasNameField }}<td x-text="item.name || item.Name"></td>{{ end }}
-                      {{- if $hasRole }}<td><span class="dc-badge" :class="badgeClass(item.role || item.Role)" x-text="item.role || item.Role"></span></td>{{ end }}
-                      {{- if $hasEC }}<td><span x-show="item.emailConfirmed" class="dc-badge dc-badge-success">Confirmed</span><span x-show="!item.emailConfirmed" class="dc-badge dc-badge-warning">Pending</span></td>{{ end }}
-                      {{- if $hasAvatar }}<td><span x-show="item.{{ $avatarField }}" class="dc-badge dc-badge-info">Has avatar</span><span x-show="!item.{{ $avatarField }}" class="dc-badge">None</span></td>{{ end }}
-                      {{- if $hasActive }}<td><span x-show="item.isActive" class="dc-badge dc-badge-success">Yes</span><span x-show="!item.isActive" class="dc-badge">No</span></td>{{ end }}
-                      <td style="text-align: right;">
-                        <div style="display: flex; gap: 0.375rem; justify-content: flex-end;">
-                          {{- if $hasEC }}<button type="button" x-show="!item.emailConfirmed" @click="confirmEmail(item)" class="z-button z-button-small btn-ghost" :disabled="busyId === (item.id || item.Id)">Confirm email</button>{{ end }}
-                          <button type="button" @click="remove(item)" class="z-button z-button-small z-button-danger" :disabled="busyId === (item.id || item.Id)">Delete</button>
-                        </div>
-                      </td>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
+                </template>
+              </tbody>
+            </table>
           </div>
-        </template>
-      </div>
+        </div>
+      </template>
       {{- else }}
       <div class="data-card">
         <div class="dc-empty">
+          <div class="dc-empty-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+          </div>
           <p class="dc-empty-title">Auth is not configured</p>
           <p style="margin: 0 auto; max-width: 60ch;">This project does not declare a jwt auth entity, so there are no users to manage here. Add an auth block with type jwt and an entity that has email and password fields, then regenerate the admin panel.</p>
         </div>

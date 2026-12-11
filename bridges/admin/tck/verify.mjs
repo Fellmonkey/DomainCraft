@@ -192,6 +192,55 @@ for (const page of ["index.html", "auth.html", "database.html", "storage.html", 
   ok(!html.includes("—"), `${page}: no em dash in shipped copy`);
 }
 
+// --- 8. dc- console chrome contract ---------------------------------------
+// Cover headers, toolbar, pager and badge dot come from the page templates;
+// topbar/cmdk come from helpers (agent A). Topbar/cmdk checks run last so a
+// helpers lag cannot mask failures in the page-template checks above.
+const ordersPage = readPage("orders.html");
+ok(ordersPage.includes("dc-cover-title"), "orders.html: dc-cover-title present");
+ok(ordersPage.includes("dc-toolbar"), "orders.html: dc-toolbar present");
+ok(ordersPage.includes("dc-search"), "orders.html: dc-search present");
+ok(ordersPage.includes("dc-fchip"), "orders.html: enum filter chips present");
+ok(ordersPage.includes("dc-badge-dot"), "orders.html: enum badge carries dc-badge-dot");
+ok(ordersPage.includes("dc-skel-row"), "orders.html: dc-skel-row skeletons present");
+ok(ordersPage.includes("dc-pager"), "orders.html: dc-pager present");
+ok(ordersPage.includes("dc-page-input"), "orders.html: dc-page-input present");
+ok(ordersPage.includes('value="20"'), "orders.html: rows-per-page 20 offered");
+ok(ordersPage.includes('value="50"'), "orders.html: rows-per-page 50 offered");
+ok(ordersPage.includes('value="100"'), "orders.html: rows-per-page 100 offered");
+ok(!ordersPage.includes("% scroll"), "orders.html: no scroll-arrow percentage readout");
+ok(!ordersPage.includes("scroll-arrow"), "orders.html: no scroll-arrow block");
+ok(!ordersPage.includes("z-label"), "orders.html: no kit z-label in row badges");
+
+for (const page of ["auth.html", "database.html", "storage.html", "jobs.html"]) {
+  const html = readPage(page);
+  ok(html.includes("dc-cover-title"), `${page}: dc-cover-title present`);
+}
+ok(storagePage.includes("dc-toolbar"), "storage.html: dc-toolbar present");
+ok(jobsPage.includes("at least once"), "jobs.html: delivery badge wording kept");
+
+const productsFormPage = readPage("products-form.html");
+ok(productsFormPage.includes("dc-cover-title"), "products-form.html: dc-cover-title present");
+ok(productsFormPage.includes('href="products.html"'), "products-form.html: back link to products.html");
+
+ok(index.includes("totalCount"), "index.html: totalCount typed counter");
+ok(index.includes("typeof data.totalCount === 'number'"), "index.html: numeric totalCount guard");
+ok(index.includes("typeof data.total === 'number'"), "index.html: numeric total guard");
+
+for (const plural of entityPages) {
+  for (const suffix of ["", "-form"]) {
+    const page = `${plural}${suffix}.html`;
+    const html = readPage(page);
+    ok(!html.includes("—"), `${page}: no em dash in shipped copy`);
+  }
+}
+
+for (const page of ["index.html", "auth.html", "database.html", "storage.html", "jobs.html", "orders.html"]) {
+  const html = readPage(page);
+  ok(html.includes("dc-topbar"), `${page}: dc-topbar present`);
+  ok(html.includes("dc-cmdk"), `${page}: dc-cmdk present`);
+}
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
 console.log("✓ CERTIFIED — admin-alpine bridge honors the static contract");

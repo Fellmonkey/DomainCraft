@@ -4,6 +4,8 @@
 
 Drop-in `domain.yaml`, and out comes a ready-to-serve HTML console: an Overview dashboard, an Auth section, a Database schema explorer with per-entity row browsers, a Storage inventory, and a Jobs and Events page. No backend endpoints beyond the standard generated REST API, no Node tooling, no build step.
 
+Every page shares one shell: a fixed 48px topbar (breadcrumb, a `Cmd+K`/`Ctrl+K` command palette that jumps to any page or entity row browser, theme toggle, and a user chip whose menu shows the signed-in email, the role from `/me` when present, and Logout) over a 208px dark sidebar (grouped sections, an initial chip per entity). At 1024px and below the sidebar collapses to 56px icons with tooltips; at 640px and below it moves off-canvas behind a hamburger in the topbar.
+
 ## Quick Start
 
 ```bash
@@ -32,7 +34,7 @@ docker compose up admin   # http://localhost:3000
 
 | Section | Page | What it shows |
 |---------|------|---------------|
-| Overview | `index.html` | API health strip, per-entity row counts (list `totalCount`), Auth card (user total, confirmed-email count when the auth entity declares `emailConfirmed`), Storage card (file-field count), Jobs card (declared job count), signed-in user |
+| Overview | `index.html` | API health strip with dotted status badges, per-entity row counts (list `totalCount`), Auth card (user total, confirmed-email count when the auth entity declares `emailConfirmed`), Storage card (file-field count), Jobs card (declared job count), Schema card. Stat cards: icon chip, eyebrow label, tabular number |
 | Auth | `auth.html` | Users of the auth entity with role, email-confirmed and avatar badges; Confirm email (`PATCH` with `emailConfirmed: true`) and Delete actions; OAuth providers and roles declared in `auth.providers` / `auth.roles`. Rendered only as an explanation empty state when the project declares no jwt auth. The sidebar link is hidden in that case |
 | Database | `database.html` | Schema explorer generated from the IR: per entity, a field table (name, column, type, PK/required/unique/hidden/readonly/feature flags, relation target), declared indexes, entity features, and a link to the row browser |
 | Database / Rows | `<entity>.html`, `<entity>-form.html` | Per-entity row browser: table with enum status badges, create/view/edit/delete, CSV export, bulk delete, relation dropdowns |
@@ -52,11 +54,12 @@ Every data page ships the same states: skeleton loading rows, an error banner wi
 - **CSV export** + **bulk delete**.
 - **JWT auth** — bearer token in `localStorage`, auto-redirect on 401. Login/register pages only generated when auth is enabled; the Auth console section appears in the sidebar only then.
 - **Adjustable API URL** — set `window.API_BASE_URL` to point at any served backend.
-- **Theme** — persisted light/dark toggle from the UI kit.
+- **Command palette** — `Cmd+K`/`Ctrl+K` opens a generated index of static pages plus one entry per entity row browser; filter by typing, `Enter` or click navigates.
+- **Theme** — persisted light/dark toggle in the topbar (icon button). Both themes are covered by the same `--dc-*` token set; the sidebar stays dark in both.
 
 ## Stack Decision
 
-The console keeps the existing stack: **Alpine.js 3** for reactivity and the **0build UIkit** (kit CSS and `z-*` components) for presentation, both from CDN, plus Inter for type. The premium light palette from the starter frontend is mapped onto the kit's `--z-*` variables, so one token set drives the generated pages.
+The console keeps the existing stack: **Alpine.js 3** for reactivity and the **0build UIkit** (kit CSS and `z-*` components) for presentation, both from CDN, plus Inter for type. The starter palette (primary `#606ab3`, accent `#867001`) is expressed as `--dc-*` CSS tokens with explicit light and `html.dark` values, and mapped onto the kit's `--z-*` variables, so one token set drives the generated pages in both themes. The shell mechanics (48px topbar, 208px sidebar, tinted dot badges, command palette) follow BaaS consoles; the brand colors do not.
 
 **htmx is deliberately not added.** htmx swaps server-rendered HTML fragments, but the generated backends expose JSON REST endpoints only, so every page would still need client-side rendering of API responses. Alpine already does that, and running two reactive engines (Alpine state plus htmx swaps) in generated static pages whose only server is often `python -m http.server` is an anti-pattern: double rendering ownership, two debugging models, no capability gain. If a future backend bridge serves HTML fragments, that is the point to revisit.
 
@@ -80,7 +83,7 @@ Any backend that exposes these endpoints, whatever bridge generated it, works.
 
 ## Style Lock
 
-Generated pages follow `.tastemaker/style-lock.md` at the repository root of this worktree (scope: admin bridge): starter premium palette, Inter, 8px control radius, 12px card radius, hairline borders, flat surfaces, motion under 300ms on transform/opacity and color only, reduced-motion support, no em dashes in shipped copy.
+Generated pages follow `.tastemaker/style-lock.md` at the repository root of this worktree (scope: admin bridge): starter palette as `--dc-*` tokens (light canvas `#eef1fa`, surface white, dark canvas `#19191c`), Inter 400/500/600/700 only, 8px radius on controls and cards, full-radius pills for badges and search, hairline borders as the base separation with two shadow tokens (`--dc-shadow-card` for the login card, covers and stat-card hover; `--dc-shadow-pop` for menus and the command palette), motion at most 200ms `ease-out` on transform/opacity/color gated behind `(hover: hover) and (pointer: fine)` with a reduced-motion opacity-only fallback, no em dashes in shipped copy.
 
 ## Requirements
 

@@ -6,7 +6,7 @@
     document.addEventListener('alpine:init', () => {
       Alpine.data('entityForm', () => ({
         isEditing: false, itemId: null, loading: false, saving: false,
-        form: {}, relatedData: {}, alert: { show: false, message: '', type: 'success' },
+        form: {}, relatedData: {}, fileNames: {}, alert: { show: false, message: '', type: 'success' },
 
         async init() {
           {{- if .Project.HasAuth }}
@@ -51,6 +51,7 @@
         async uploadFile(field, event) {
           const file = event.target.files && event.target.files[0];
           if (!file) return;
+          this.fileNames[field] = file.name;
           const formData = new FormData();
           formData.append('file', file);
           try {
@@ -64,8 +65,9 @@
               const e = r ? await r.json().catch(() => ({})) : {};
               this.alert = { show: true, message: e.message || 'Upload failed', type: 'error' };
               event.target.value = '';
+              delete this.fileNames[field];
             }
-          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; }
+          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; delete this.fileNames[field]; }
         },
 
         async save() {
@@ -75,7 +77,7 @@
           {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
           {{- if .IsBoolean }}p['{{ .Name }}'] = !!this.form.{{ .Name }};
           {{- else if .IsArray }}p['{{ .Name }}'] = String(this.form.{{ .Name }} || '').split(',').map(s => s.trim()).filter(Boolean).map({{ if or (eq (.ArrayElementType) "int") (eq (.ArrayElementType) "bigint") (eq (.ArrayElementType) "float") (eq (.ArrayElementType) "decimal") }}Number{{ else if eq (.ArrayElementType) "boolean" }}v => v === 'true'{{ else }}s => s{{ end }});
-          {{- else if .IsJson }}try { p['{{ .Name }}'] = this.form.{{ .Name }} ? JSON.parse(this.form.{{ .Name }}) : null; } catch(e) { this.alert = { show: true, message: 'Invalid JSON for {{ humanize .Name }}', type: 'error' }; this.saving = false; return; }
+          {{- else if .IsJson }}try { p['{{ .Name }}'] = this.form.{{ .Name }} ? JSON.parse(this.form.{{ .Name }}) : null; } catch(e) { this.alert = { show: true, message: 'Invalid JSON for {{ humanize .Name | title }}', type: 'error' }; this.saving = false; return; }
           {{- else }}p['{{ .Name }}'] = this.form.{{ .Name }} || null;
           {{- end }}{{- end }}{{- end }}
           try {
@@ -97,24 +99,25 @@
     {{ template "sidebar" (dict "Project" .Project "Active" .Entity.Name) }}
 
     <main class="main-content" x-data="entityForm" x-init="init()">
-      <div class="page-header">
-        <div>
-          <a href="{{ lower .Entity.NamePlural }}.html" style="font-size: 0.8125rem; color: var(--z-muted-f); text-decoration: none; display: inline-flex; align-items: center; gap: 0.375rem; margin-bottom: 0.5rem; transition: color 0.15s;">
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
-            Back to {{ .Entity.NamePlural }}
+      <header class="dc-cover">
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <a href="{{ lower .Entity.NamePlural }}.html" class="dc-icon-btn" title="Back to {{ humanize .Entity.NamePlural | title }}" aria-label="Back to {{ humanize .Entity.NamePlural | title }}">
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
           </a>
-          <p class="dc-breadcrumb" style="margin-top: 0.25rem;">Database / Rows / {{ .Entity.NamePlural }}</p>
-          <h1 class="page-title" x-text="isEditing ? 'Edit {{ .Entity.Name }}' : 'Create {{ .Entity.Name }}'"></h1>
+          <div>
+            <h1 class="dc-cover-title" x-text="isEditing ? 'Edit {{ .Entity.Name }}' : 'Create {{ .Entity.Name }}'"></h1>
+            <p class="dc-cover-id dc-mono">/api/{{ lower .Entity.NamePlural }}</p>
+          </div>
         </div>
-      </div>
+      </header>
 
       {{ template "alert" . }}
 
       <template x-if="loading">
-        <div class="data-card" style="padding: 2rem; max-width: 720px;" aria-busy="true" aria-label="Loading form">
-          <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
-          <div class="dc-skeleton" style="height: 42px; margin-bottom: 0.75rem;"></div>
-          <div class="dc-skeleton" style="height: 42px;"></div>
+        <div class="data-card" style="padding: 2rem; max-width: 720px; display: flex; flex-direction: column; gap: 8px;" aria-busy="true" aria-label="Loading form">
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
         </div>
       </template>
 
@@ -122,7 +125,7 @@
         <div class="data-card" style="padding: 2rem; max-width: 720px;">
           <form @submit.prevent="save()" class="z-form-stacked">
             {{ template "formFields" . }}
-            <div style="display: flex; gap: 0.625rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--z-border);">
+            <div style="display: flex; gap: 0.625rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--dc-border);">
               <a href="{{ lower .Entity.NamePlural }}.html" class="z-button btn-ghost">Cancel</a>
               <button type="submit" class="z-button btn-primary" :disabled="saving">
                 <span x-show="saving">Saving...</span>

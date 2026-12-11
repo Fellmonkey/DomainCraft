@@ -51,10 +51,11 @@ func TestRenderMemoryAllocationBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	// 5554 allocs/op on CI after the admin BaaS console pages (5377 local;
-	// was 3595 before them). ~25% slack for patch releases; re-introducing
-	// per-call template parsing would add thousands.
-	const budget = 7200
+	// 7278 allocs/op local (~7500 on CI) after the admin console v2 pages
+	// (toolbar/pager/search per entity page); was 5554 after v1, 3595
+	// before the console. ~20% slack; re-introducing per-call template
+	// parsing would add thousands.
+	const budget = 9000
 	t.Logf("RenderMemory/admin: %g allocs/op (budget %g)", got, float64(budget))
 	if got > budget {
 		t.Errorf("RenderMemory allocations = %g, budget = %g", got, float64(budget))

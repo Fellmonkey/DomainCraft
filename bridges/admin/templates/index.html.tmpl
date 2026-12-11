@@ -27,7 +27,7 @@
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.data('overview', () => ({
-        health: null, me: null, healthError: false,
+        health: null, healthError: false,
         counts: { {{- range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}'{{ lower $e.NamePlural }}': null{{ end }} },
         countErrors: {},
         {{- if $hasConfirmed }}
@@ -77,38 +77,14 @@
             const h = await fetch(base.replace(/\/api$/, '') + '/health');
             if (h.ok) this.health = await h.json();
           } catch(e) { this.healthError = true; }
-          {{- if .Project.HasAuth }}
-          try {
-            const m = await Alpine.store('auth').api(this.apiBase + '/{{ .Project.Auth.Entity | lowercase }}/me');
-            if (m && m.ok) this.me = await m.json();
-          } catch(e) {}
-          {{- end }}
           await this.loadCounts();
         }
       }));
     });
   </script>
   <style>
-    .stat-card-count {
-      font-size: 1.5rem;
-      font-weight: 650;
-      letter-spacing: -0.02em;
-      color: var(--z-color);
-      line-height: 1.25;
-    }
-    .stat-card-skeleton {
-      height: 30px;
-      width: 72px;
-      margin: 2px 0 4px;
-    }
-    .section-heading {
-      font-size: 0.8125rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--z-muted-f);
-      margin: 2rem 0 0.75rem;
-    }
+    .stat-card-skeleton { height: 34px; width: 72px; margin: 2px 0 4px; }
+    .overview-heading { display: block; margin: 28px 0 12px; }
   </style>
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
@@ -117,17 +93,18 @@
     <main class="main-content" x-data="overview" x-init="init()">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Overview</h1>
+          <h1 class="dc-h1 page-title">Overview</h1>
           <p class="page-subtitle">{{ .Project.Name | pascalcase }} BaaS Console. Counts come from the live REST API.</p>
         </div>
       </div>
 
       <template x-if="health">
-        <div class="data-card" style="padding: 1.25rem; margin-bottom: 1.75rem;">
-          <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-            <span class="dc-badge" :class="health.status === 'Healthy' ? 'dc-badge-success' : 'dc-badge-danger'" x-text="'API: ' + health.status"></span>
+        <div class="dc-cover" style="margin-bottom: 24px;">
+          <span class="dc-section-label">API health</span>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
+            <span class="dc-badge" :class="health.status === 'Healthy' ? 'b-success' : 'b-danger'"><span class="dc-badge-dot" aria-hidden="true"></span><span x-text="'API: ' + health.status"></span></span>
             <template x-for="check in (health.checks || [])" :key="check.name">
-              <span class="dc-badge" :class="check.status === 'Healthy' ? 'dc-badge-success' : 'dc-badge-danger'" x-text="check.name + ': ' + check.status"></span>
+              <span class="dc-badge" :class="check.status === 'Healthy' ? 'b-success' : 'b-danger'"><span class="dc-badge-dot" aria-hidden="true"></span><span x-text="check.name + ': ' + check.status"></span></span>
             </template>
           </div>
         </div>
@@ -139,28 +116,30 @@
         </div>
       </template>
 
-      <h2 class="section-heading">Database rows</h2>
-      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem;">
+      <span class="dc-section-label overview-heading">Database rows</span>
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px;">
         {{- range .Project.Entities }}
-        <a href="{{ lower .NamePlural }}.html" class="stat-card">
-          <div class="stat-card-title">{{ .NamePlural }}</div>
-          <div class="dc-skeleton stat-card-skeleton" x-show="counts['{{ lower .NamePlural }}'] == null && !countErrors['{{ lower .NamePlural }}']" aria-hidden="true"></div>
-          <div class="stat-card-count" x-show="counts['{{ lower .NamePlural }}'] != null" x-text="counts['{{ lower .NamePlural }}']"></div>
-          <div class="stat-card-desc" x-show="countErrors['{{ lower .NamePlural }}']">Count unavailable</div>
-          <div class="stat-card-desc">Open row browser</div>
+        <a href="{{ lower .NamePlural }}.html" class="dc-stat-card stat-card">
+          <span class="dc-stat-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg></span>
+          <span class="dc-section-label">{{ .NamePlural }}</span>
+          <span class="dc-skel-row stat-card-skeleton" style="display: block;" x-show="counts['{{ lower .NamePlural }}'] == null && !countErrors['{{ lower .NamePlural }}']" aria-hidden="true"></span>
+          <span class="dc-stat-num" x-show="counts['{{ lower .NamePlural }}'] != null" x-text="counts['{{ lower .NamePlural }}']"></span>
+          <span class="stat-card-desc" style="display: block; margin-top: 4px;" x-show="countErrors['{{ lower .NamePlural }}']">Count unavailable</span>
+          <span class="stat-card-desc" style="display: block; margin-top: 4px;">Open row browser</span>
         </a>
         {{- end }}
       </div>
 
-      <h2 class="section-heading">Platform</h2>
-      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem;">
+      <span class="dc-section-label overview-heading">Platform</span>
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px;">
         {{- if .Project.HasAuth }}
-        <a href="auth.html" class="stat-card">
-          <div class="stat-card-title">Auth</div>
-          <div class="dc-skeleton stat-card-skeleton" x-show="counts['{{ $authPlural }}'] == null && !countErrors['{{ $authPlural }}']" aria-hidden="true"></div>
-          <div class="stat-card-count" x-show="counts['{{ $authPlural }}'] != null" x-text="counts['{{ $authPlural }}']"></div>
-          <div class="stat-card-desc" x-show="countErrors['{{ $authPlural }}']">User count unavailable</div>
-          <div class="stat-card-desc">
+        <a href="auth.html" class="dc-stat-card stat-card">
+          <span class="dc-stat-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg></span>
+          <span class="dc-section-label">Auth</span>
+          <span class="dc-skel-row stat-card-skeleton" style="display: block;" x-show="counts['{{ $authPlural }}'] == null && !countErrors['{{ $authPlural }}']" aria-hidden="true"></span>
+          <span class="dc-stat-num" x-show="counts['{{ $authPlural }}'] != null" x-text="counts['{{ $authPlural }}']"></span>
+          <span class="stat-card-desc" style="display: block; margin-top: 4px;" x-show="countErrors['{{ $authPlural }}']">User count unavailable</span>
+          <span class="stat-card-desc" style="display: block; margin-top: 4px;">
             {{- if $hasConfirmed }}
             <span x-show="confirmedCount != null" x-text="confirmedCount + ' confirmed email'"></span>
             <span x-show="confirmedCount == null && confirmedError">Confirmed count unavailable</span>
@@ -168,38 +147,31 @@
             {{- else }}
             {{ .Project.Auth.Entity }} users
             {{- end }}
-          </div>
-          <div class="stat-card-desc">{{ len .Project.Auth.Providers }} OAuth provider(s) declared</div>
+          </span>
+          <span class="stat-card-desc" style="display: block; margin-top: 2px;">{{ len .Project.Auth.Providers }} OAuth provider(s) declared</span>
         </a>
         {{- end }}
-        <a href="storage.html" class="stat-card">
-          <div class="stat-card-title">Storage</div>
-          <div class="stat-card-count">{{ $fileCount }}</div>
-          <div class="stat-card-desc">{{ if eq $fileCount 1 }}file field{{ else }}file fields{{ end }} declared across entities</div>
+        <a href="storage.html" class="dc-stat-card stat-card">
+          <span class="dc-stat-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></span>
+          <span class="dc-section-label">Storage</span>
+          <span class="dc-stat-num">{{ $fileCount }}</span>
+          <span class="stat-card-desc" style="display: block; margin-top: 4px;">{{ if eq $fileCount 1 }}file field{{ else }}file fields{{ end }} declared across entities</span>
         </a>
-        <a href="jobs.html" class="stat-card">
-          <div class="stat-card-title">Jobs</div>
-          <div class="stat-card-count">{{ len .Project.Jobs }}</div>
-          <div class="stat-card-desc">{{ if eq (len .Project.Jobs) 1 }}background job{{ else }}background jobs{{ end }} declared in project.jobs</div>
+        <a href="jobs.html" class="dc-stat-card stat-card">
+          <span class="dc-stat-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></span>
+          <span class="dc-section-label">Jobs</span>
+          <span class="dc-stat-num">{{ len .Project.Jobs }}</span>
+          <span class="stat-card-desc" style="display: block; margin-top: 4px;">{{ if eq (len .Project.Jobs) 1 }}background job{{ else }}background jobs{{ end }} declared in project.jobs</span>
         </a>
-        <a href="database.html" class="stat-card">
-          <div class="stat-card-title">Schema</div>
-          <div class="stat-card-count">{{ len .Project.Entities }}</div>
-          <div class="stat-card-desc">entities in the generated schema</div>
+        <a href="database.html" class="dc-stat-card stat-card">
+          <span class="dc-stat-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg></span>
+          <span class="dc-section-label">Schema</span>
+          <span class="dc-stat-num">{{ len .Project.Entities }}</span>
+          <span class="stat-card-desc" style="display: block; margin-top: 4px;">entities in the generated schema</span>
         </a>
       </div>
-
-      <template x-if="me">
-        <div class="data-card" style="padding: 1.25rem; margin-top: 2rem;">
-          <h2 class="page-title" style="font-size: 1rem; margin-bottom: 0.5rem;">Signed in as</h2>
-          <p style="font-size: 0.875rem; color: var(--z-muted-f); margin: 0;" x-text="me.Email || me.email || ''"></p>
-          <p style="font-size: 0.75rem; color: var(--z-muted-f); margin: 0.25rem 0 0;" x-text="'ID: ' + (me.Id || me.id || '')"></p>
-        </div>
-      </template>
     </main>
   </div>
-  <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
-  <script>window.zRuntime = window.zRuntime || {}; window.zApexCharts = window.ApexCharts;</script>
   {{ template "scripts" }}
 </body>
 </html>

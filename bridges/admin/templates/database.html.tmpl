@@ -7,62 +7,53 @@
   <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" "database") }}
     <main class="main-content">
-      <div class="page-header">
+      <header class="dc-cover">
         <div>
-          <p class="dc-breadcrumb">Database / Schema</p>
-          <h1 class="page-title">Schema</h1>
-          <p class="page-subtitle">Generated from domain.yaml at generation time. This page makes no API calls.</p>
+          <h1 class="dc-cover-title">Database schema</h1>
+          <p class="dc-cover-id dc-mono">{{ .Project.Database }}</p>
         </div>
-      </div>
-
-      <div class="data-card" style="padding: 1.5rem; margin-bottom: 1.5rem;">
-        <h2 class="page-title" style="font-size: 1rem; margin-bottom: 0.75rem;">{{ len .Project.Entities }} entities</h2>
-        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
-          {{- range .Project.Entities }}
-          <a href="#schema-{{ lower .Name }}" class="dc-badge dc-badge-info" style="text-decoration: none;">{{ .NamePlural }} ({{ len .Fields }} fields)</a>
-          {{- end }}
-        </div>
-        <p class="dc-hint" style="margin: 1rem 0 0;">Field flags: PK primary key, required not nullable, unique declared unique, hidden excluded from row data, feature injected by an entity feature. Open the row browser from each entity to work with live rows.</p>
-      </div>
+      </header>
 
       {{- range .Project.Entities }}
       <section class="data-card" id="schema-{{ lower .Name }}" style="padding: 1.5rem; margin-bottom: 1.5rem;">
         <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
           <div>
-            <h2 class="page-title" style="font-size: 1.25rem;">{{ .NamePlural }}</h2>
-            <p class="page-subtitle dc-mono">{{ .TableName }}</p>
+            <h2 class="dc-card-title">{{ humanize .NamePlural | title }}</h2>
+            <p class="dc-cover-id dc-mono">{{ .TableName }}</p>
             <div style="display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem;">
-              {{- if .HasFeature "audit" }}<span class="dc-badge">audit</span>{{ end }}
-              {{- if .HasFeature "audit_log" }}<span class="dc-badge">audit_log</span>{{ end }}
-              {{- if .HasFeature "soft_delete" }}<span class="dc-badge">soft_delete</span>{{ end }}
-              {{- if .HasFeature "optimistic_lock" }}<span class="dc-badge">optimistic_lock</span>{{ end }}
-              {{- if .HasFeature "event_sourced" }}<span class="dc-badge dc-badge-info">event_sourced</span>{{ end }}
-              {{- if .HasFeature "cacheable" }}<span class="dc-badge">cacheable</span>{{ end }}
+              {{- if .HasFeature "audit" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>audit</span>{{ end }}
+              {{- if .HasFeature "audit_log" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>audit_log</span>{{ end }}
+              {{- if .HasFeature "soft_delete" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>soft_delete</span>{{ end }}
+              {{- if .HasFeature "optimistic_lock" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>optimistic_lock</span>{{ end }}
+              {{- if .HasFeature "event_sourced" }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>event_sourced</span>{{ end }}
+              {{- if .HasFeature "cacheable" }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>cacheable</span>{{ end }}
             </div>
           </div>
           <a href="{{ lower .NamePlural }}.html" class="z-button z-button-small btn-ghost">Open row browser</a>
         </div>
 
         <div style="overflow-x: auto; margin-top: 1rem;">
-          <table class="z-table z-table-hover z-table-divider">
+          <table class="dc-table">
             <thead>
-              <tr><th>Field</th><th>Column</th><th>Type</th><th>Flags</th><th>Relation</th></tr>
+              <tr><th>Field</th><th>Column</th><th>Type</th><th>Flags</th></tr>
             </thead>
             <tbody>
               {{- range .Fields }}
               <tr>
-                <td class="dc-mono">{{ .Name }}</td>
-                <td class="dc-mono">{{ .ColumnName }}</td>
+                <td>{{ .Name }}</td>
+                <td class="dc-mono" style="color: var(--dc-text-3);">{{ .ColumnName }}</td>
                 <td class="dc-mono">{{ .DatabaseType }}</td>
                 <td>
-                  {{- if .IsPrimary }}<span class="dc-badge dc-badge-primary">PK</span> {{ end }}
-                  {{- if not .IsNullable }}<span class="dc-badge dc-badge-info">required</span> {{ end }}
-                  {{- if .IsUnique }}<span class="dc-badge dc-badge-warning">unique</span> {{ end }}
-                  {{- if .IsHidden }}<span class="dc-badge">hidden</span> {{ end }}
-                  {{- if .IsReadonly }}<span class="dc-badge">readonly</span> {{ end }}
-                  {{- if .IsFeatureField }}<span class="dc-badge">feature</span>{{ end }}
+                  <div style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
+                    {{- if .IsPrimary }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>PK</span>{{ end }}
+                    {{- if not .IsNullable }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>required</span>{{ end }}
+                    {{- if .IsUnique }}<span class="dc-badge b-warning"><span class="dc-badge-dot"></span>unique</span>{{ end }}
+                    {{- if .IsHidden }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>hidden</span>{{ end }}
+                    {{- if .IsReadonly }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>readonly</span>{{ end }}
+                    {{- if .IsFeatureField }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>feature</span>{{ end }}
+                    {{- if .IsRelation }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span><span class="dc-mono">relation: {{ .RelationTarget }}{{ if .IsMany }} (many){{ end }}</span></span>{{ end }}
+                  </div>
                 </td>
-                <td>{{ if .IsRelation }}{{ .RelationTarget }}{{ if .IsMany }} (many){{ end }}{{ else }}-{{ end }}</td>
               </tr>
               {{- end }}
             </tbody>
@@ -70,10 +61,10 @@
         </div>
 
         {{- if .Indexes }}
-        <h3 style="font-size: 0.875rem; font-weight: 600; margin: 1.25rem 0 0.5rem;">Indexes</h3>
-        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+        <div style="margin-top: 1rem;">
+          <div class="dc-section-label" style="margin-bottom: 0.375rem;">Indexes</div>
           {{- range .Indexes }}
-          <span class="dc-badge dc-mono">{{ .DatabaseName }}: {{ range $i, $f := .Fields }}{{ if $i }}, {{ end }}{{ $f }}{{ end }}{{ if .Unique }} (unique){{ end }}</span>
+          <p class="dc-mono" style="margin: 0.25rem 0; color: var(--dc-text-2);">{{ .DatabaseName }}: {{ range $i, $f := .Fields }}{{ if $i }}, {{ end }}{{ $f }}{{ end }}{{ if .Unique }} (unique){{ end }}</p>
           {{- end }}
         </div>
         {{- end }}

@@ -1,8 +1,10 @@
 {{- $hasFiles := false -}}
+{{- $fileCount := 0 -}}
 {{- range .Project.Entities -}}
 {{- range .Fields -}}
 {{- if eq .DatabaseType "file" -}}
 {{- $hasFiles = true -}}
+{{- $fileCount = add $fileCount 1 -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -15,6 +17,7 @@
       Alpine.data('storagePage', () => ({
         counts: {}, errors: {},
         apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        totalKeys() { return Object.values(this.counts).reduce((a, b) => a + (b || 0), 0); },
         async init() {
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
@@ -49,25 +52,38 @@
   <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" "storage") }}
     <main class="main-content" x-data="storagePage" x-init="init()">
-      <div class="page-header">
+      <header class="dc-cover">
         <div>
-          <p class="dc-breadcrumb">Storage</p>
-          <h1 class="page-title">Storage</h1>
-          <p class="page-subtitle">File fields declared in the domain. Counts below load from the live list endpoints.</p>
+          <h1 class="dc-cover-title">Storage</h1>
+          <p class="dc-cover-id dc-mono">POST /api/files/upload</p>
         </div>
-      </div>
+      </header>
 
-      <div class="data-card" style="padding: 1.5rem; margin-bottom: 1.5rem;">
-        <h2 class="page-title" style="font-size: 1rem; margin-bottom: 0.5rem;">How uploads work</h2>
-        <p class="dc-hint" style="margin: 0;">Forms in this console upload to <span class="dc-mono">POST /api/files/upload</span> and store the returned key in the file field. Open the row browser for an entity to view, replace or clear a stored file key.</p>
+      <div class="dc-toolbar" style="margin-bottom: 24px;">
+        <span class="dc-mono">/api/files/upload</span>
+        <span style="color: var(--dc-text-3); font-size: 0.8125rem;">{{ $fileCount }} file {{ if eq $fileCount 1 }}field{{ else }}fields{{ end }}</span>
       </div>
 
       {{- if $hasFiles }}
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+        <div class="dc-stat-card stat-card">
+          <div class="dc-section-label">File fields</div>
+          <span class="dc-stat-num">{{ $fileCount }}</span>
+          <div class="stat-card-desc">Declared across entities</div>
+        </div>
+        <div class="dc-stat-card stat-card">
+          <div class="dc-section-label">Stored keys</div>
+          <span class="dc-skel-row" style="display: block; margin-top: 4px;" x-show="Object.keys(counts).length === 0 && Object.keys(errors).length === 0" aria-hidden="true"></span>
+          <span class="dc-stat-num" x-show="Object.keys(counts).length > 0 || Object.keys(errors).length > 0" x-text="totalKeys()"></span>
+          <div class="stat-card-desc">Rows with a stored file key</div>
+        </div>
+      </div>
+
       <div class="data-card">
         <div style="overflow-x: auto;">
-          <table class="z-table z-table-hover z-table-divider">
+          <table class="dc-table">
             <thead>
-              <tr><th>Entity field</th><th>Type</th><th>Rows with a file</th><th>Row browser</th></tr>
+              <tr><th>File field</th><th>Rows with a file</th><th>Row browser</th></tr>
             </thead>
             <tbody>
               {{- range .Project.Entities }}
@@ -76,13 +92,12 @@
               {{- if eq .DatabaseType "file" }}
               <tr>
                 <td class="dc-mono">{{ $e.Name }}.{{ .Name }}</td>
-                <td class="dc-mono">{{ .DatabaseType }}</td>
-                <td>
+                <td class="num">
                   <span class="dc-skeleton" style="display: inline-block; height: 14px; width: 48px;" x-show="counts['{{ $e.Name }}.{{ .Name }}'] == null && !errors['{{ $e.Name }}.{{ .Name }}']" aria-hidden="true"></span>
                   <span x-show="counts['{{ $e.Name }}.{{ .Name }}'] != null" x-text="counts['{{ $e.Name }}.{{ .Name }}']"></span>
-                  <span x-show="errors['{{ $e.Name }}.{{ .Name }}']" class="dc-badge dc-badge-danger">Unavailable</span>
+                  <span x-show="errors['{{ $e.Name }}.{{ .Name }}']" class="dc-badge b-danger"><span class="dc-badge-dot"></span>Unavailable</span>
                 </td>
-                <td><a href="{{ lower $e.NamePlural }}.html" class="z-button z-button-small btn-ghost">Open {{ $e.NamePlural }}</a></td>
+                <td><a href="{{ lower $e.NamePlural }}.html" class="z-button z-button-small btn-ghost">Open browser</a></td>
               </tr>
               {{- end }}
               {{- end }}
@@ -94,6 +109,9 @@
       {{- else }}
       <div class="data-card">
         <div class="dc-empty">
+          <div class="dc-empty-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 0-2-2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+          </div>
           <p class="dc-empty-title">No file fields declared</p>
           <p style="margin: 0;">No entity in this domain declares a file field. Add one with the file type to a field definition and regenerate to see it listed here.</p>
         </div>
