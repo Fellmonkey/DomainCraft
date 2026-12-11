@@ -81,4 +81,19 @@ export interface RegisterRequest {
   password: string;
 }
 {{ end }}
+{{ if .Project.Auth.Endpoints.HasVerify }}
+export interface VerifyEmailRequest {
+  token: string;
+}
+{{ end }}
+{{ if .Project.Auth.Endpoints.HasReset }}
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+export interface ResetPasswordRequest {
+  token: string;
+  password: string;
+}
+{{ end }}
 {{ end }}

@@ -37,6 +37,28 @@ public interface IAuthService
     /// (or the first declared role) in a single transaction.
     /// </summary>
     Task<{{ $auth }}?> SetupFirstAdminAsync(string email, string password, CancellationToken cancellationToken = default);
+{{- if .Project.Auth.Endpoints.HasVerify }}
+
+    /// <summary>
+    /// Sends the verification email when the account exists and is not yet
+    /// confirmed. Always completes without revealing whether the email exists.
+    /// </summary>
+    Task RequestEmailVerificationAsync(string email, CancellationToken cancellationToken = default);
+
+    /// <summary>Confirms the account for a valid verification token. Returns false on an invalid/expired token.</summary>
+    Task<bool> VerifyEmailAsync(string token, CancellationToken cancellationToken = default);
+{{- end }}
+{{- if .Project.Auth.Endpoints.HasReset }}
+
+    /// <summary>
+    /// Sends the password-reset email when the account exists. Always
+    /// completes without revealing whether the email exists (anti-enumeration).
+    /// </summary>
+    Task RequestPasswordResetAsync(string email, CancellationToken cancellationToken = default);
+
+    /// <summary>Sets a new password for a valid reset token. Returns false on an invalid/expired token.</summary>
+    Task<bool> ResetPasswordAsync(string token, string newPassword, CancellationToken cancellationToken = default);
+{{- end }}
 {{- if and .Project.Auth .Project.Auth.Providers }}
 
     /// <summary>

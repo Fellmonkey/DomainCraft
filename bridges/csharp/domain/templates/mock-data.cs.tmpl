@@ -24,10 +24,10 @@ public static class MockData
 {{- if .Records }}
 {{- $entity := .Name }}
     /// <summary>Mock {{ $entity | pluralize | lower }} ({{ len .Records }} record(s)).</summary>
-    public static List<{{ $entity }}> {{ $entity | pluralize | pascalcase }}() => new()
+    public static List<{{ $.Project.Name | pascalcase }}.Domain.Entities.{{ $entity }}> {{ $entity | pluralize | pascalcase }}() => new()
     {
 {{- range .Records }}
-        new {{ $entity }}
+        new {{ $.Project.Name | pascalcase }}.Domain.Entities.{{ $entity }}
         {
 {{- range .Fields }}
 {{- if .IsRelation }}

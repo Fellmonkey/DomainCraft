@@ -1114,6 +1114,7 @@ func TestBuildSaaSBlocksReachIR(t *testing.T) {
 			Entity:    "User",
 			Roles:     []string{"Admin", "User"},
 			Providers: []string{"github", "google", "gitlab"},
+			Endpoints: parser.AuthEndpoints{Verify: new(true), Reset: new(true)},
 		},
 		EntityOrder: []string{"User"},
 		Entities: map[string]*parser.ParsedEntity{
@@ -1153,7 +1154,20 @@ func TestBuildSaaSBlocksReachIR(t *testing.T) {
 	if project.Deploy == nil || project.Deploy.Target != "fly" {
 		t.Errorf("Deploy = %+v, want fly target", project.Deploy)
 	}
+	if !project.Auth.Endpoints.HasVerify || !project.Auth.Endpoints.HasReset {
+		t.Errorf("Auth.Endpoints = %+v, want verify+reset enabled", project.Auth.Endpoints)
+	}
+	ops := make(map[string]bool)
+	for _, ep := range project.AuthEndpoints() {
+		ops[ep.Operation] = true
+	}
+	for _, want := range []string{"login", "register", "me", "setup", "verify", "forgot", "reset"} {
+		if !ops[want] {
+			t.Errorf("AuthEndpoints() missing operation %q (got %v)", want, ops)
+		}
+	}
 }
+
 
 func TestBuildDetachesSeedFromParsedSchema(t *testing.T) {
 	t.Parallel()

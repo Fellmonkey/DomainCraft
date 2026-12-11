@@ -1853,6 +1853,39 @@ function testSaasBase() {
       r.status === 302 && (r.headers['Location'] || '').includes('github.com/login/oauth/authorize'),
   });
 
+  // Password reset (auth.endpoints.reset): forgot always answers the same
+  // 202 (anti-enumeration) for known and unknown emails; a bogus token is a
+  // 400, never a 500. Token delivery itself is mail-provider territory and
+  // is certified by generation + compile tests, not over HTTP here.
+  res = http.post(
+    `${API_URL}/api/user/forgot-password`,
+    JSON.stringify({ email: 'user@test.com' }),
+    HEADERS
+  );
+  check(res, {
+    'forgot-password returns 202 for a known email': (r) =>
+      r.status === 202 && (parseBody(r).message || '').includes('reset link'),
+  });
+
+  res = http.post(
+    `${API_URL}/api/user/forgot-password`,
+    JSON.stringify({ email: 'ghost@nowhere.test' }),
+    HEADERS
+  );
+  check(res, {
+    'forgot-password returns identical 202 for an unknown email': (r) =>
+      r.status === 202 && (parseBody(r).message || '').includes('reset link'),
+  });
+
+  res = http.post(
+    `${API_URL}/api/user/reset-password`,
+    JSON.stringify({ token: 'not-a-real-token', password: 'NewSecret123!' }),
+    HEADERS
+  );
+  check(res, {
+    'reset-password with a bogus token returns 400': (r) => r.status === 400,
+  });
+
   // The callback without a provider ticket is an authentication failure,
   // not a crash and not a token.
   res = http.get(`${API_URL}/api/user/oauth/google-callback`);

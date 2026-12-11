@@ -102,10 +102,41 @@ migration commands); `--dry-run` prints without running.
   rate-limit budget is spent). Full suite verified locally (docker + k6,
   143/143 checks) and `dotnet build` of the generated full-blocks project.
 
+## Follow-up gaps closed (`feat/saas-gaps`)
+
+- **Custom actions scaffold**: every `csharp-rest` project now ships a
+  developer-owned `CustomController.cs` (webhook sample with signature +
+  idempotency guidance, raw-body first) — the supported home for endpoints
+  the model does not describe.
+- **OAuth → SPA redirect**: with `Auth:FrontendUrl` configured (generated
+  from the first CORS origin, overridable via `Auth__FrontendUrl`), the
+  callback redirects to `<frontend>/auth/callback#token=…` instead of
+  returning JSON. The react bridge gained `oauthStartUrl`/`beginOAuth`.
+- **Auth lifecycle**: opt-in `auth.endpoints.verify/reset` (default off, so
+  existing models generate byte-identical code). Stateless HMAC tokens
+  bound to the password hash (reset is effectively single-use), `verify` /
+  `resend-verification` / `forgot-password` (202, anti-enumeration) /
+  `reset-password`, login refuses unconfirmed accounts when verify is on
+  and the auth entity declares a boolean `emailConfirmed` field (validator
+  enforces it). Verified live against docker (register → 401 → token from
+  log mail → verify/reset → login; token reuse rejected).
+- **React runtime TCK**: new hermetic target `react-rest-runtime`
+  (`bridges/typescript/react/tck/`) certifies generated hook behavior
+  (token lifecycle, optimistic rollback) against a stubbed fetch.
+- **Endpoint path casing**: IR auth paths are lowercased
+  (`api/user/login`), matching every bridge's registered route — found by
+  the new runtime TCK.
+
+Still deferred, deliberately: tenant two-hop `@Owner` list scoping
+(reference apps design v1 domains around direct FKs), refresh tokens,
+`file` field type. The SaaS reference application lives in a separate
+repository (`domaincraft-saas-starter`), generated from one canonical
+`domain.yaml` per stack axis — see that repo's README for the combo model.
+
 ## Known limitations / follow-ups
 
-- OAuth callback returns the JWT as JSON (like password login); redirecting
-  it into an SPA via fragment/query is bridge UX work, left out here.
+- OAuth callback returns the JWT as JSON unless `Auth:FrontendUrl` is
+  configured, in which case it redirects into the SPA (see follow-up above).
 - Real-provider sign-in needs real client credentials; TCK certifies the
   redirect + failure paths with the placeholder, not a live Google flow.
 - Email `log` provider ignores `from` (logging implementation has no

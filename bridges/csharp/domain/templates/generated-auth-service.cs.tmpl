@@ -4,6 +4,7 @@
 {{- $authPk := "Id" }}
 {{- $authPkType := "Guid" }}
 {{- $roleProp := "" }}
+{{- $confirmedProp := "" }}
 
 {{- $firstRole := "" }}
 {{- range .Project.Auth.Roles }}
@@ -14,6 +15,7 @@
 {{- if $authEntity.PrimaryKey }}{{ $authPk = $authEntity.PrimaryKey.Name | pascalcase }}{{ $authPkType = languageType $authEntity.PrimaryKey.DatabaseType false }}{{ end }}
 {{- range $authEntity.Fields }}
 {{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "role") }}{{ $roleProp = .Name | pascalcase }}{{ end }}
+{{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "emailconfirmed") }}{{ $confirmedProp = .Name | pascalcase }}{{ end }}
 {{- end }}
 {{- end }}
 using {{ $proj }}.Application.Repositories;
@@ -22,6 +24,12 @@ using {{ $proj }}.Application.Services;
 using {{ $proj }}.Domain.Entities;
 using {{ $proj }}.Domain.Shared;
 using Microsoft.Extensions.DependencyInjection;
+{{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
+using {{ $proj }}.Application.Email;
+using Microsoft.Extensions.Configuration;
+using System.Security.Cryptography;
+using System.Text;
+{{- end }}
 
 namespace {{ $proj }}.Application.Services;
 
@@ -68,6 +76,12 @@ public partial class AuthService : IAuthService
         {
             return null;
         }
+{{- if and .Project.Auth.Endpoints.HasVerify $confirmedProp }}
+        if (!entity.{{ $confirmedProp }})
+        {
+            return null;
+        }
+{{- end }}
         return entity;
     }
 
@@ -124,10 +138,25 @@ public partial class AuthService : IAuthService
         var existing = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
         if (existing != null)
         {
+{{- if $confirmedProp }}
+            // The provider verified mailbox ownership for this sign-in.
+            if (!existing.{{ $confirmedProp }})
+            {
+                existing.{{ $confirmedProp }} = true;
+                _repository.Update(existing);
+                await _repository.SaveChangesAsync(cancellationToken);
+            }
+{{- end }}
             return existing;
         }
 
-        return await RegisterAsync(email, Guid.NewGuid().ToString("N"), cancellationToken);
+        var created = await RegisterAsync(email, Guid.NewGuid().ToString("N"), cancellationToken);
+{{- if $confirmedProp }}
+        created.{{ $confirmedProp }} = true;
+        _repository.Update(created);
+        await _repository.SaveChangesAsync(cancellationToken);
+{{- end }}
+        return created;
     }
 {{- end }}
 
@@ -155,6 +184,8 @@ public partial class AuthService : IAuthService
             {{- if and (not .IsPrimary) (not .IsRelation) (not (.IsFeatureField)) (not (eq (.Name | lower) "email")) (not (eq (.Name | lower) "password")) }}
             {{- if eq (.Name | lower) "role" }}
             {{ .Name | pascalcase }} = {{ if .IsEnum }}{{ .EnumTypeName }}.{{ $firstRole }}{{ else }}"{{ $firstRole }}"{{ end }},
+            {{- else if and $confirmedProp (eq (.Name | pascalcase) $confirmedProp) }}
+            {{ .Name | pascalcase }} = true,
             {{- else if or .DefaultValue (not .IsNullable) }}
             {{ .Name | pascalcase }} = {{ template "defaultValueExpression" . }},
             {{- end }}
@@ -173,4 +204,195 @@ public partial class AuthService : IAuthService
         await _repository.SaveChangesAsync(cancellationToken);
         return entity;
     }
+{{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
+
+    // --- email verification / password reset (auth.endpoints.verify/reset) ---
+    // Stateless HMAC-signed tokens bound to the current password hash: a
+    // reset token stops working once the password changes (effective
+    // single-use), and the purpose segment keeps verify/reset tokens apart.
+{{- if .Project.Auth.Endpoints.HasVerify }}
+
+    public async Task RequestEmailVerificationAsync(string email, CancellationToken cancellationToken = default)
+    {
+        var entity = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
+        if (entity == null)
+        {
+            return;
+        }
+{{- if $confirmedProp }}
+        if (entity.{{ $confirmedProp }})
+        {
+            return;
+        }
+{{- end }}
+        var token = CreateAuthToken(entity, "verify-email", TimeSpan.FromHours(24));
+        await SendAuthEmailAsync(entity.Email, "Verify your email", AuthEmailBody("verify-email", token), cancellationToken);
+    }
+
+    public async Task<bool> VerifyEmailAsync(string token, CancellationToken cancellationToken = default)
+    {
+        var entity = await ValidateAuthTokenAsync(token, "verify-email", cancellationToken);
+        if (entity == null)
+        {
+            return false;
+        }
+{{- if $confirmedProp }}
+        entity.{{ $confirmedProp }} = true;
+        _repository.Update(entity);
+        await _repository.SaveChangesAsync(cancellationToken);
+{{- end }}
+        return true;
+    }
+{{- end }}
+{{- if .Project.Auth.Endpoints.HasReset }}
+
+    public async Task RequestPasswordResetAsync(string email, CancellationToken cancellationToken = default)
+    {
+        var entity = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
+        if (entity == null)
+        {
+            return;
+        }
+        var token = CreateAuthToken(entity, "reset-password", TimeSpan.FromHours(1));
+        await SendAuthEmailAsync(entity.Email, "Reset your password", AuthEmailBody("reset-password", token), cancellationToken);
+    }
+
+    public async Task<bool> ResetPasswordAsync(string token, string newPassword, CancellationToken cancellationToken = default)
+    {
+        var entity = await ValidateAuthTokenAsync(token, "reset-password", cancellationToken);
+        if (entity == null)
+        {
+            return false;
+        }
+        entity.Password = _passwordHasher.HashPassword(newPassword);
+{{- if $confirmedProp }}
+        // Proving mailbox ownership via the emailed token confirms the email too.
+        entity.{{ $confirmedProp }} = true;
+{{- end }}
+        _repository.Update(entity);
+        await _repository.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+{{- end }}
+
+    private string AuthSigningKey()
+        => Services.GetService<IConfiguration>()?["Jwt:Secret"] ?? "";
+
+    private static string TokenFingerprint(string passwordHash)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(passwordHash)))[..16];
+
+    private string CreateAuthToken({{ $auth }} entity, string purpose, TimeSpan lifetime)
+    {
+        var expires = DateTimeOffset.UtcNow.Add(lifetime).ToUnixTimeSeconds();
+        var payload = $"{purpose}:{entity.{{ $authPk }}}:{expires}:{TokenFingerprint(entity.Password)}";
+        var payload64 = Base64UrlEncode(Encoding.UTF8.GetBytes(payload));
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(AuthSigningKey()));
+        var signature = Base64UrlEncode(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload64)));
+        return $"{payload64}.{signature}";
+    }
+
+    private async Task<{{ $auth }}?> ValidateAuthTokenAsync(string token, string purpose, CancellationToken cancellationToken)
+    {
+        var key = AuthSigningKey();
+        if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(token))
+        {
+            return null;
+        }
+        var parts = token.Split('.');
+        if (parts.Length != 2)
+        {
+            return null;
+        }
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key));
+        var expected = Base64UrlEncode(hmac.ComputeHash(Encoding.UTF8.GetBytes(parts[0])));
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(parts[1])))
+        {
+            return null;
+        }
+        string payload;
+        try
+        {
+            payload = Encoding.UTF8.GetString(Base64UrlDecode(parts[0]));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        var segments = payload.Split(':');
+        if (segments.Length != 4 || segments[0] != purpose)
+        {
+            return null;
+        }
+        if (!long.TryParse(segments[2], out var expires) || DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expires)
+        {
+            return null;
+        }
+{{- if eq $authPkType "long" }}
+        if (!long.TryParse(segments[1], out var parsedId))
+        {
+            return null;
+        }
+        object id = parsedId;
+{{- else if eq $authPkType "int" }}
+        if (!int.TryParse(segments[1], out var parsedId))
+        {
+            return null;
+        }
+        object id = parsedId;
+{{- else }}
+        if (!Guid.TryParse(segments[1], out var parsedId))
+        {
+            return null;
+        }
+        object id = parsedId;
+{{- end }}
+        var entity = await _repository.GetByIdAsync(id, cancellationToken);
+        if (entity == null)
+        {
+            return null;
+        }
+        return TokenFingerprint(entity.Password) == segments[3] ? entity : null;
+    }
+
+    private static string Base64UrlEncode(byte[] bytes)
+        => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static byte[] Base64UrlDecode(string value)
+    {
+        var padded = value.Replace('-', '+').Replace('_', '/');
+        padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
+        return Convert.FromBase64String(padded);
+    }
+
+    private string AuthEmailBody(string purpose, string token)
+    {
+        var frontendUrl = Services.GetService<IConfiguration>()?["Auth:FrontendUrl"];
+        if (!string.IsNullOrWhiteSpace(frontendUrl))
+        {
+            var path = purpose == "verify-email" ? "/auth/verify-email" : "/auth/reset-password";
+            return $"Open {frontendUrl.TrimEnd('/')}{path}?token={Uri.EscapeDataString(token)}";
+        }
+        var lifetime = purpose == "verify-email" ? "24 hours" : "1 hour";
+        return $"Token: {token} (valid {lifetime})";
+    }
+
+    private async Task SendAuthEmailAsync(string to, string subject, string body, CancellationToken cancellationToken)
+    {
+        // Best-effort by design: request endpoints answer identically whether
+        // or not the account exists (anti-enumeration), so a mail failure must
+        // never change the response.
+        try
+        {
+            var email = Services.GetService<IEmailService>();
+            if (email != null)
+            {
+                await email.SendAsync(to, subject, body, cancellationToken);
+            }
+        }
+        catch (Exception)
+        {
+            // Swallowed on purpose — see the comment above.
+        }
+    }
+{{- end }}
 }

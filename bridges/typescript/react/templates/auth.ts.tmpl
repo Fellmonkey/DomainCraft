@@ -5,7 +5,7 @@
 import { useMutation, useQuery, useQueryClient, type UseMutationOptions, type UseQueryOptions } from "@tanstack/react-query";
 import { api, ApiError, setToken } from "./client";
 import { can, type EntityName, type PermissionOp } from "./permissions";
-import type { {{ if $auth.Endpoints.HasLogin }}AuthResponse, LoginRequest, {{ end }}{{ if or $auth.Endpoints.HasRegister $auth.Endpoints.HasSetup }}RegisterRequest, {{ end }}{{ $auth.Entity }} } from "./types";
+import type { {{ if $auth.Endpoints.HasLogin }}AuthResponse, LoginRequest, {{ end }}{{ if or $auth.Endpoints.HasRegister $auth.Endpoints.HasSetup }}RegisterRequest, {{ end }}{{ if $auth.Endpoints.HasVerify }}VerifyEmailRequest, {{ end }}{{ if or $auth.Endpoints.HasReset $auth.Endpoints.HasVerify }}ForgotPasswordRequest, {{ end }}{{ if $auth.Endpoints.HasReset }}ResetPasswordRequest, {{ end }}{{ if $auth.Providers }}AuthProvider, {{ end }}{{ $auth.Entity }} } from "./types";
 
 // Auth endpoint paths come from the core's endpoint contract
 // (Project.AuthEndpoints) — only endpoints enabled in domain.yaml exist here.
@@ -97,6 +97,85 @@ export function useMe(options?: Omit<UseQueryOptions<{{ $auth.Entity }}>, "query
 }
 {{ end }}
 
+{{ if $auth.Providers }}
+/** Path of the backend OAuth challenge route for a provider — navigate the
+ * browser there to start sign-in (the backend redirects back to the SPA
+ * with the JWT in the URL fragment when Auth:FrontendUrl is configured). */
+export function oauthStartUrl(provider: AuthProvider): string {
+{{- if $auth.Endpoints.HasLogin }}
+  return `${AUTH_ROUTES.login.replace(/\/login$/, "")}/oauth/${provider}`;
+{{- else }}
+  return `api/{{ $auth.Entity | lower }}/oauth/${provider}`;
+{{- end }}
+}
+
+/** Starts external sign-in in the browser (full-page navigation). */
+export function beginOAuth(provider: AuthProvider): void {
+  window.location.href = oauthStartUrl(provider);
+}
+{{ end }}
+{{ if $auth.Endpoints.HasVerify }}
+
+export function verifyEmail(input: VerifyEmailRequest): Promise<void> {
+  return api<void>(AUTH_ROUTES.verify, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function useVerifyEmail(options?: Omit<UseMutationOptions<void, Error, VerifyEmailRequest>, "mutationFn">) {
+  return useMutation({
+    mutationFn: verifyEmail,
+    ...options,
+    onSuccess: (...args) => {
+      options?.onSuccess?.(...args);
+    },
+  });
+}
+{{ end }}
+{{ if $auth.Endpoints.HasVerify }}
+
+export function resendVerification(input: ForgotPasswordRequest): Promise<void> {
+  return api<void>(AUTH_ROUTES.resend, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function useResendVerification(options?: Omit<UseMutationOptions<void, Error, ForgotPasswordRequest>, "mutationFn">) {
+  return useMutation({
+    mutationFn: resendVerification,
+    ...options,
+    onSuccess: (...args) => {
+      options?.onSuccess?.(...args);
+    },
+  });
+}
+{{ end }}
+{{ if $auth.Endpoints.HasReset }}
+
+export function forgotPassword(input: ForgotPasswordRequest): Promise<void> {
+  return api<void>(AUTH_ROUTES.forgot, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function useForgotPassword(options?: Omit<UseMutationOptions<void, Error, ForgotPasswordRequest>, "mutationFn">) {
+  return useMutation({
+    mutationFn: forgotPassword,
+    ...options,
+    onSuccess: (...args) => {
+      options?.onSuccess?.(...args);
+    },
+  });
+}
+
+export function resetPassword(input: ResetPasswordRequest): Promise<void> {
+  return api<void>(AUTH_ROUTES.reset, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function useResetPassword(options?: Omit<UseMutationOptions<void, Error, ResetPasswordRequest>, "mutationFn">) {
+  return useMutation({
+    mutationFn: resetPassword,
+    ...options,
+    onSuccess: (...args) => {
+      options?.onSuccess?.(...args);
+    },
+  });
+}
+{{ end }}
 /** Role-based permission guard for UI. This is a client-side affordance only —
  * the server is authoritative. */
 {{ if $auth.Endpoints.HasMe }}

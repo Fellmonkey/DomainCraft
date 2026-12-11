@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DomainCraft/DomainCraft/internal/parser"
+	"github.com/DomainCraft/DomainCraft/internal/testutil"
 )
 
 func saasAuthSchema(t *testing.T) *parser.ParsedSchema {
@@ -66,6 +67,52 @@ func TestValidateSaaSBlocksRejectInvalid(t *testing.T) {
 			schema := saasAuthSchema(t)
 			tt.mutate(schema)
 			errs := New(schema).Validate()
+			if !hasValidationError(errs, tt.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tt.wantErr, errs)
+			}
+		})
+	}
+}
+
+func TestValidateAuthLifecycleEndpoints(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		mutate  func(*parser.ParsedSchema)
+		wantErr string // empty = valid
+	}{
+		{"verify without jwt", func(s *parser.ParsedSchema) {
+			s.Auth.Type = "none"
+			s.Auth.Endpoints.Verify = new(true)
+		}, "auth.endpoints.verify/reset require auth.type"},
+		{"reset without jwt", func(s *parser.ParsedSchema) {
+			s.Auth.Type = "none"
+			s.Auth.Endpoints.Reset = new(true)
+		}, "auth.endpoints.verify/reset require auth.type"},
+		{"verify without emailConfirmed field", func(s *parser.ParsedSchema) {
+			s.Auth.Endpoints.Verify = new(true)
+		}, "emailConfirmed"},
+		{"verify with emailConfirmed field", func(s *parser.ParsedSchema) {
+			s.Auth.Endpoints.Verify = new(true)
+			s.Entities["User"].Fields["emailConfirmed"] = testutil.MustParsedField(t, "emailConfirmed", "boolean [required, default:false]")
+			s.Entities["User"].FieldOrder = append(s.Entities["User"].FieldOrder, "emailConfirmed")
+		}, ""},
+		{"reset alone needs no extra field", func(s *parser.ParsedSchema) {
+			s.Auth.Endpoints.Reset = new(true)
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			schema := saasAuthSchema(t)
+			tt.mutate(schema)
+			errs := New(schema).Validate()
+			if tt.wantErr == "" {
+				if got := nonWarnings(errs); len(got) != 0 {
+					t.Fatalf("expected valid, got %v", got)
+				}
+				return
+			}
 			if !hasValidationError(errs, tt.wantErr) {
 				t.Fatalf("expected error containing %q, got %v", tt.wantErr, errs)
 			}

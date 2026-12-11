@@ -1,0 +1,56 @@
+/*
+ * DomainCraft - developer-owned scaffold: this file is generated ONCE and
+ * never overwritten. It is the supported home for endpoints your domain
+ * model does not describe — provider webhooks (Stripe, etc.), file
+ * uploads, one-off operations. Add more plain controller files next to
+ * this one in src/WebApi/Controllers/; ASP.NET discovers them like any
+ * other controller. Delete the sample actions you do not need.
+ */
+{{- $proj := .Project.Name | pascalcase }}
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+
+namespace {{ $proj }}.WebApi.Controllers;
+
+/// <summary>
+/// Custom actions scaffold. Inject generated services (I{Entity}Service,
+/// IAuthService, IEmailService, repositories) through the constructor —
+/// they are all registered in DI. For extra registrations, add a
+/// developer-owned partial class file next to the generated
+/// ServiceCollectionExtensions.g.cs instead of editing Program.cs wiring.
+/// </summary>
+[ApiController]
+[Route("api/custom")]
+public class CustomController : ControllerBase
+{
+    // Liveness probe for your custom surface. Remove when unused.
+    [HttpGet("ping")]
+    [AllowAnonymous]
+    public IActionResult Ping() => Ok(new { status = "ok" });
+
+    /// <summary>
+    /// Sample provider-webhook receiver. Before trusting ANY payload:
+    /// 1) verify the provider signature over the RAW request body
+    ///    (read Request.Body verbatim first — do not bind a DTO before
+    ///    verification, model binding consumes the body);
+    /// 2) make processing idempotent — persist the provider event id in a
+    ///    unique-indexed field (e.g. an event entity from domain.yaml) and
+    ///    skip events you have already applied;
+    /// 3) do slow work in a background job (Hangfire is registered when
+    ///    project.jobs are declared), not inline in the request;
+    /// 4) normalise every failure to a 400/401 — never echo exceptions.
+    /// Replace the stub body with your provider's handling.
+    /// </summary>
+    [HttpPost("webhooks/incoming")]
+    [AllowAnonymous]
+    public async Task<IActionResult> IncomingWebhook()
+    {
+        using var reader = new StreamReader(Request.Body);
+        var rawBody = await reader.ReadToEndAsync();
+        // TODO: verify the provider signature over rawBody, then apply the
+        // event idempotently; return 400 on verification failure.
+        _ = rawBody;
+        return Accepted(new { received = true });
+    }
+}

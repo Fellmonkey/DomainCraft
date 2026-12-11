@@ -19,6 +19,9 @@ auth:
   type: jwt
   roles: [Admin, User]
   providers: [google, github]
+  endpoints:
+    verify: true
+    reset: true
 entities:
   User:
     fields:
@@ -45,6 +48,10 @@ func TestParseSaaSBlocks(t *testing.T) {
 	if len(schema.Auth.Providers) != 2 || schema.Auth.Providers[0] != "google" || schema.Auth.Providers[1] != "github" {
 		t.Errorf("Auth.Providers = %v, want [google github]", schema.Auth.Providers)
 	}
+	if !schema.Auth.Endpoints.HasVerify() || !schema.Auth.Endpoints.HasReset() {
+		t.Errorf("verify/reset endpoints must parse as enabled: verify=%v reset=%v",
+			schema.Auth.Endpoints.HasVerify(), schema.Auth.Endpoints.HasReset())
+	}
 }
 
 func TestParseSaaSBlocksAbsentUseDefaults(t *testing.T) {
@@ -65,6 +72,12 @@ entities:
 	if len(schema.Project.Jobs) != 0 || schema.Project.Email != nil || len(schema.Auth.Providers) != 0 {
 		t.Errorf("absent SaaS blocks must stay empty: jobs=%v email=%v providers=%v",
 			schema.Project.Jobs, schema.Project.Email, schema.Auth.Providers)
+	}
+	// Verify/reset are opt-in: absent keys must stay disabled so existing
+	// models generate byte-identical auth code.
+	if schema.Auth.Endpoints.HasVerify() || schema.Auth.Endpoints.HasReset() {
+		t.Errorf("absent verify/reset endpoints must stay disabled: verify=%v reset=%v",
+			schema.Auth.Endpoints.HasVerify(), schema.Auth.Endpoints.HasReset())
 	}
 }
 
