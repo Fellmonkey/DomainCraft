@@ -119,3 +119,4 @@ generated file ownership tests (bridges/csharp/transport/rest/templates/tests.Au
 internal/renderer/go_defaults_test.go::TestGoRestCreatePresetsDeclaredDefaults	#16	go-rest create rejected fields with declared defaults (status) as REQUIRED instead of applying the default
 internal/bridge/embed_freshness_test.go::TestEnsureBridgeStaleCacheFallsBackToEmbedded	#15	stale bridge cache predating this binary shadowed embedded bridges and generation emitted the raw type name file
 internal/ir/query_test.go::TestAuditTimestampsAreSortable	#17	sort=-createdAt/-updatedAt rejected with 400 because SortableFields excluded audit feature fields
+internal/renderer/datetime_filter_test.go::TestCsharpRestDatetimeFilterParsingAndAuditFilterable	#18	C# datetime filters rejected ISO values with colons and 500'd on date-only values (Unspecified kind to Npgsql)
