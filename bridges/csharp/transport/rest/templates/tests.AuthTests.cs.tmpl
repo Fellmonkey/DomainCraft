@@ -14,12 +14,14 @@
 {{- $meEnabled := false }}
 {{- $hasVerify := false }}
 {{- $hasReset := false }}
+{{- $hasRefresh := false }}
 {{- if .Project.HasAuth }}
 {{- $registerEnabled = .Project.Auth.Endpoints.HasRegister }}
 {{- $loginEnabled = .Project.Auth.Endpoints.HasLogin }}
 {{- $meEnabled = .Project.Auth.Endpoints.HasMe }}
 {{- $hasVerify = .Project.Auth.Endpoints.HasVerify }}
 {{- $hasReset = .Project.Auth.Endpoints.HasReset }}
+{{- $hasRefresh = .Project.Auth.Endpoints.HasRefresh }}
 {{- end }}
 using System;
 using System.Linq;
@@ -207,6 +209,91 @@ public partial class ApiTests
 
         var verifyWithResetToken = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/verify-email", new { token = resetToken });
         Assert.Equal(HttpStatusCode.BadRequest, verifyWithResetToken.StatusCode);
+    }
+{{- end }}
+{{- end }}
+{{- if and $hasRefresh $registerEnabled $loginEnabled }}
+    // ===== Refresh tokens (auth.endpoints.refresh) =====
+
+    private async Task<string> RegisterAndLoginRefreshTokenAsync(string email)
+    {
+        var register = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/register", new { email, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.Created, register.StatusCode);
+{{ if $hasVerify }}        await VerifyCapturedEmailAsync(email);
+{{ end }}        var login = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/login", new { email, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var content = await login.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var refreshToken = content.GetProperty("refreshToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(refreshToken));
+        return refreshToken!;
+    }
+
+    [Fact]
+    public async Task Auth_Refresh_RotatesToken_OldTokenRejected()
+    {
+        var email = $"test_{Guid.NewGuid():N}@example.com";
+        var oldRefreshToken = await RegisterAndLoginRefreshTokenAsync(email);
+
+        var first = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/refresh", new { refreshToken = oldRefreshToken });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var firstContent = await first.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var newRefreshToken = firstContent.GetProperty("refreshToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(newRefreshToken));
+        Assert.NotEqual(oldRefreshToken, newRefreshToken);
+
+        // Rotation: the presented token was revoked on redeem.
+        var reuse = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/refresh", new { refreshToken = oldRefreshToken });
+        Assert.Equal(HttpStatusCode.Unauthorized, reuse.StatusCode);
+
+        // The replacement token keeps the session alive.
+        var second = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/refresh", new { refreshToken = newRefreshToken });
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task Auth_Logout_RevokesRefreshToken()
+    {
+        var email = $"test_{Guid.NewGuid():N}@example.com";
+        var refreshToken = await RegisterAndLoginRefreshTokenAsync(email);
+
+        var logout = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/logout", new { refreshToken });
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+
+        var refresh = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/refresh", new { refreshToken });
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+
+        // Logout is idempotent: revoking again still answers 204.
+        var logoutAgain = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/logout", new { refreshToken });
+        Assert.Equal(HttpStatusCode.NoContent, logoutAgain.StatusCode);
+    }
+{{- if $hasReset }}
+
+    [Fact]
+    public async Task Auth_PasswordReset_RevokesAllRefreshTokens()
+    {
+        var email = $"test_{Guid.NewGuid():N}@example.com";
+        var refreshToken = await RegisterAndLoginRefreshTokenAsync(email);
+
+        var forgot = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/forgot-password", new { email });
+        Assert.Equal(HttpStatusCode.Accepted, forgot.StatusCode);
+        var resetToken = LatestAuthToken(email, "Reset");
+
+        var reset = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/reset-password", new { token = resetToken, password = "NewPassword123!" });
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+
+        // Every outstanding refresh token died with the password change.
+        var refresh = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/refresh", new { refreshToken });
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+
+        // A fresh login with the new password mints a working token again.
+        var login = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/login", new { email, password = "NewPassword123!" });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var content = await login.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var newRefreshToken = content.GetProperty("refreshToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(newRefreshToken));
+
+        var refreshAfterLogin = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/refresh", new { refreshToken = newRefreshToken });
+        Assert.Equal(HttpStatusCode.OK, refreshAfterLogin.StatusCode);
     }
 {{- end }}
 {{- end }}
