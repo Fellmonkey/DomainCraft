@@ -4,10 +4,13 @@
 {{- $hasDecimal := false -}}
 {{- $hasJSON := false -}}
 {{- $hasTime := false -}}
+{{- $hasDomainRef := false }}
 {{- range .Entity.Fields }}
 {{- if .IsDecimal }}{{ $hasDecimal = true }}{{ end }}
 {{- if .IsDate }}{{ $hasDecimal = true }}{{ end }}
 {{- if and .IsArray (eq (.ArrayElementType) "date") }}{{ $hasDecimal = true }}{{ end }}
+{{- if or .IsEnum .IsDecimal .IsDate }}{{ $hasDomainRef = true }}{{ end }}
+{{- if and .IsArray (or (eq (.ArrayElementType) "decimal") (eq (.ArrayElementType) "date")) }}{{ $hasDomainRef = true }}{{ end }}
 {{- if or .IsJson .IsJsonB }}{{ $hasJSON = true }}{{ end }}
 {{- if .IsDateTime }}{{ $hasTime = true }}{{ end }}
 {{- if and .IsArray (eq (.ArrayElementType) "datetime") }}{{ $hasTime = true }}{{ end }}
@@ -60,34 +63,10 @@ import (
 {{- if $needEvents }}
 	"{{ .Project.Name | lower }}/internal/events"
 {{- end }}
-)
-
-// {{ .Name }} is the stored {{ .Name }} row. JSON tags are the camelCase wire
-// names; hidden and sensitive (password) fields never serialize.
-type {{ .Name }} struct {
-{{- range .Entity.Fields }}{{ if not .IsMany }}
-	{{ .Name | pascalcase }} {{ template "goFieldType" . }} `json:"{{ if or .IsHidden .IsSensitive }}-{{ else }}{{ .Name | camelcase }}{{ end }}"`
-{{- end }}{{ end }}
-{{- range .Entity.RelationsOut }}{{ if .IsMany }}
-	{{ .FieldName | pascalcase }} []*{{ .TargetEntity.Name }} `json:"{{ .FieldName | camelcase }}"`
-{{- end }}{{ end }}
-}
-
-const {{ .Name }}Columns = `{{ $first := true }}{{ range $f := .Entity.Fields }}{{ if not $f.IsMany }}{{ if not $first }},{{ end }}"{{ $e.TableName }}"."{{ $f.ColumnName }}"{{ $first = false }}{{ end }}{{ end }}`
-
-// {{ .Name }}Hooks is the developer customization point for {{ .Name }}
-// mutations (Generation Gap: implementations live in internal/hooks).
-type {{ .Name }}Hooks interface {
-	OnBeforeCreate(ctx context.Context, e *{{ .Name }}) error
-	OnAfterCreate(ctx context.Context, e *{{ .Name }}) error
-	OnBeforeUpdate(ctx context.Context, e *{{ .Name }}) error
-	OnAfterUpdate(ctx context.Context, e *{{ .Name }}) error
-	OnBeforeDelete(ctx context.Context, e *{{ .Name }}) error
-	OnAfterDelete(ctx context.Context, e *{{ .Name }}) error
-{{- range .Entity.Actions }}
-	On{{ .Name | pascalcase }}Action(ctx context.Context, e *{{ $e.Name }}, in *{{ $e.Name }}{{ .Name | pascalcase }}Input) error
+{{- if $hasDomainRef }}
+	"{{ .Project.Name | lower }}/internal/domain"
 {{- end }}
-}
+)
 
 func scan{{ .Name }}(row interface{ Scan(dest ...any) error }) (*{{ .Name }}, error) {
 	e := &{{ .Name }}{ {{- range .Entity.RelationsOut }}{{ if .IsMany }}{{ .FieldName | pascalcase }}: []*{{ .TargetEntity.Name }}{}, {{ end }}{{ end }}}
@@ -136,11 +115,11 @@ func scan{{ .Name }}(row interface{ Scan(dest ...any) error }) (*{{ .Name }}, er
 {{- $v := printf "v_%s" ($f.Name | pascalcase) }}
 {{- if $f.IsArray }}
 {{- if $f.IsEnum }}
-	e.{{ $f.Name | pascalcase }} = sliceFromStrings[{{ $f.EnumTypeName }}]({{ $v }})
+	e.{{ $f.Name | pascalcase }} = sliceFromStrings[domain.{{ $f.EnumTypeName }}]({{ $v }})
 {{- else if eq ($f.ArrayElementType) "decimal" }}
-	e.{{ $f.Name | pascalcase }} = decimalsFromNumerics({{ $v }})
+	e.{{ $f.Name | pascalcase }} = domain.DecimalsFromNumerics({{ $v }})
 {{- else if eq ($f.ArrayElementType) "date" }}
-	e.{{ $f.Name | pascalcase }} = datesToStrings({{ $v }})
+	e.{{ $f.Name | pascalcase }} = domain.DatesToStrings({{ $v }})
 {{- else }}
 	e.{{ $f.Name | pascalcase }} = {{ $v }}
 {{- end }}
@@ -148,21 +127,21 @@ func scan{{ .Name }}(row interface{ Scan(dest ...any) error }) (*{{ .Name }}, er
 {{- if $f.IsNullable }}
 	e.{{ $f.Name | pascalcase }} = enumPtr[{{ $f.EnumTypeName }}]({{ $v }})
 {{- else }}
-	e.{{ $f.Name | pascalcase }} = {{ $f.EnumTypeName }}({{ $v }})
+	e.{{ $f.Name | pascalcase }} = domain.{{ $f.EnumTypeName }}({{ $v }})
 {{- end }}
 {{- else if or $f.IsJson $f.IsJsonB }}
 	e.{{ $f.Name | pascalcase }} = {{ $v }}
 {{- else if $f.IsDecimal }}
 {{- if $f.IsNullable }}
-	e.{{ $f.Name | pascalcase }} = numericPtrToDecimal({{ $v }})
+	e.{{ $f.Name | pascalcase }} = domain.NumericPtrToDecimal({{ $v }})
 {{- else }}
-	e.{{ $f.Name | pascalcase }} = numericToDecimal({{ $v }})
+	e.{{ $f.Name | pascalcase }} = domain.NumericToDecimal({{ $v }})
 {{- end }}
 {{- else if $f.IsDate }}
 {{- if $f.IsNullable }}
-	e.{{ $f.Name | pascalcase }} = datePtrString({{ $v }})
+	e.{{ $f.Name | pascalcase }} = domain.DatePtrString({{ $v }})
 {{- else }}
-	e.{{ $f.Name | pascalcase }} = dateString({{ $v }})
+	e.{{ $f.Name | pascalcase }} = domain.DateString({{ $v }})
 {{- end }}
 {{- else }}
 	e.{{ $f.Name | pascalcase }} = {{ $v }}
@@ -247,7 +226,7 @@ func (s *Store) update{{ .Name }}(ctx context.Context, db DBTX, e *{{ .Name }}) 
 
 func (s *Store) delete{{ .Name }}(ctx context.Context, db DBTX, e *{{ .Name }}) error {
 {{- if .Entity.HasSoftDelete }}
-	tag, err := db.Exec(ctx, `UPDATE "{{ .Entity.TableName }}" SET "deleted_at" = now() WHERE "{{ $pk.ColumnName }}" = $1 AND "deleted_at" IS NULL`, e.{{ $pk.Name | pascalcase }})
+	tag, err := db.Exec(ctx, `UPDATE "{{ .Entity.TableName }}" SET "deleted_at" = now(){{ if .Entity.HasAudit }}, "updated_at" = now(){{ end }} WHERE "{{ $pk.ColumnName }}" = $1 AND "deleted_at" IS NULL`, e.{{ $pk.Name | pascalcase }})
 {{- else }}
 	tag, err := db.Exec(ctx, `DELETE FROM "{{ .Entity.TableName }}" WHERE "{{ $pk.ColumnName }}" = $1`, e.{{ $pk.Name | pascalcase }})
 {{- end }}
@@ -308,131 +287,9 @@ func applyDefaults{{ .Name }}(e *{{ .Name }}) {
 {{- end }}{{ end }}
 }
 
-// --- input DTO (presence-detecting pointers) ---
-
-type {{ .Name }}Input struct {
-{{- range .Entity.CreateFields }}{{ if not .IsMany }}
-	{{ .Name | pascalcase }} {{ if .IsArray }}{{ template "goFieldType" . }}{{ else if .IsEnum }}*string{{ else if or .IsJson .IsJsonB }}json.RawMessage{{ else }}*{{ languageType .DatabaseType false }}{{ end }} `json:"{{ .Name | camelcase }},omitempty"`
-{{- end }}{{ end }}
-{{- if $isAuthEntity }}
-	Password *string `json:"password,omitempty"`
-{{- end }}
-{{- if .Entity.HasOptimisticLock }}
-	Version *int64 `json:"version,omitempty"`
-{{- end }}
-}
-
-{{- range .Entity.Actions }}
-
-// {{ $e.Name }}{{ .Name | pascalcase }}Input is the declared input of the
-// {{ .Name }} action.
-type {{ $e.Name }}{{ .Name | pascalcase }}Input struct {
-{{- range .Input }}
-	{{ .Name | pascalcase }} {{ if .IsArray }}{{ template "goFieldType" . }}{{ else if .IsEnum }}*string{{ else if or .IsJson .IsJsonB }}json.RawMessage{{ else }}*{{ languageType .DatabaseType false }}{{ end }} `json:"{{ .Name | camelcase }},omitempty"`
-{{- end }}
-}
-{{- end }}
-
-// ApplyInput copies a full create/update input onto the entity.
-func (e *{{ .Name }}) ApplyInput(in *{{ .Name }}Input) {
-{{- range .Entity.CreateFields }}{{ if not .IsMany }}
-{{- if .IsArray }}
-	e.{{ .Name | pascalcase }} = in.{{ .Name | pascalcase }}
-{{- else if or .IsJson .IsJsonB }}
-	e.{{ .Name | pascalcase }} = in.{{ .Name | pascalcase }}
-{{- else if .IsEnum }}
-{{- if .IsNullable }}
-	e.{{ .Name | pascalcase }} = enumPtr[{{ .EnumTypeName }}](in.{{ .Name | pascalcase }})
-{{- else }}
-	e.{{ .Name | pascalcase }} = {{ .EnumTypeName }}(valOrZero(in.{{ .Name | pascalcase }}))
-{{- end }}
-{{- else if .IsNullable }}
-	e.{{ .Name | pascalcase }} = in.{{ .Name | pascalcase }}
-{{- else }}
-	e.{{ .Name | pascalcase }} = valOrZero(in.{{ .Name | pascalcase }})
-{{- end }}
-{{- end }}{{ end }}
-}
-
-// ApplyPatch copies only the patchable fields that were actually sent.
-func (e *{{ .Name }}) ApplyPatch(in *{{ .Name }}Input) {
-{{- range .Entity.PatchFields }}
-{{- if .IsNullable }}
-	if in.{{ .Name | pascalcase }} != nil {
-		e.{{ .Name | pascalcase }} = in.{{ .Name | pascalcase }}
-	}
-{{- else }}
-	if in.{{ .Name | pascalcase }} != nil {
-		e.{{ .Name | pascalcase }} = valOrZero(in.{{ .Name | pascalcase }})
-	}
-{{- end }}
-{{- end }}
-}
-
-// --- query schema (spec/query.md runtime surface) ---
-
-var {{ .Name }}Schema = EntitySchema{
-	Table:      QuoteIdent("{{ .Entity.TableName }}"),
-	PKColumn:   QuoteIdent("{{ $e.TableName }}") + "." + QuoteIdent("{{ $pk.ColumnName }}"),
-	PKKind:     "{{ if or $pk.IsInteger $pk.IsBigInt }}int{{ else if $pk.IsUuid }}uuid{{ else }}text{{ end }}",
-	SoftDelete: {{ if .Entity.HasSoftDelete }}true{{ else }}false{{ end }},
-	Searchable: []string{ {{- range .Entity.SearchableFields }}QuoteIdent("{{ $e.TableName }}") + "." + QuoteIdent("{{ .ColumnName }}"), {{ end }}},
-	Sortable: map[string]string{
-		{{- range .Entity.SortableFields }}
-		"{{ .Name | lower }}": QuoteIdent("{{ $e.TableName }}") + "." + QuoteIdent("{{ .ColumnName }}"),
-		{{- end }}
-	},
-	Paths: map[string]PathSpec{
-{{- range $spec := .Entity.FilterablePaths }}
-{{- $kind := toString $spec.Kind }}
-{{- if eq $kind "scalar" }}
-{{- range $e.Fields }}{{ if eq .Name $spec.Path }}
-		"{{ $spec.Path | lower }}": {Expr: QuoteIdent("{{ $e.TableName }}") + "." + QuoteIdent("{{ .ColumnName }}"), Kind: "scalar", LeafKind: "{{ template "leafKind" . }}", Ops: map[string]bool{ {{- range $spec.Operators }}"{{ . }}": true, {{ end }} }{{ if .IsEnum }}, Enum: map[string]string{ {{- range $.Project.EnumValues .EnumTypeName }}"{{ .WireValue }}": "{{ .WireValue }}", {{ if ne (lower .Name) .WireValue }}"{{ lower .Name }}": "{{ .WireValue }}", {{ end }}{{ end }} }{{ end }} },
-{{- end }}{{ end }}
-{{- else if eq $kind "relation" }}
-{{- $segs := splitList "." $spec.Path }}
-{{- range $ri, $r := $e.RelationsOut }}
-{{- if eq (($r.NavigationName | camelcase)) (index $segs 0) }}
-{{- range $r.TargetEntity.Fields }}{{ if eq .Name (index $segs 1) }}
-		"{{ $spec.Path | lower }}": {Expr: "t{{ $ri }}." + QuoteIdent("{{ .ColumnName }}"), Kind: "relation", LeafKind: "{{ template "leafKind" . }}", Ops: map[string]bool{ {{- range $spec.Operators }}"{{ . }}": true, {{ end }} }{{ if .IsEnum }}, Enum: map[string]string{ {{- range $.Project.EnumValues .EnumTypeName }}"{{ .WireValue }}": "{{ .WireValue }}", {{ if ne (lower .Name) .WireValue }}"{{ lower .Name }}": "{{ .WireValue }}", {{ end }}{{ end }} }{{ end }}, Alias: "t{{ $ri }}", Join: "LEFT JOIN " + QuoteIdent("{{ $r.TargetEntity.TableName }}") + " t{{ $ri }} ON t{{ $ri }}." + QuoteIdent("{{ $r.TargetEntity.PrimaryKey.ColumnName }}") + " = " + QuoteIdent("{{ $e.TableName }}") + "." + QuoteIdent("{{ $r.ForeignKeyColumnName }}"){{ if $r.TargetEntity.HasSoftDelete }} + " AND t{{ $ri }}." + QuoteIdent("deleted_at") + " IS NULL"{{ end }} },
-{{- end }}{{ end }}
-{{- end }}{{ end }}
-{{- else if eq $kind "json" }}
-{{- range $e.Fields }}{{ if eq .Name $spec.Path }}
-		"{{ $spec.Path | lower }}": {Expr: QuoteIdent("{{ $e.TableName }}") + "." + QuoteIdent("{{ .ColumnName }}"), Kind: "json", LeafKind: "text", JSONKind: "{{ if .IsJsonB }}jsonb{{ else }}json{{ end }}", Ops: map[string]bool{ {{- range $spec.Operators }}"{{ . }}": true, {{ end }} }},
-{{- end }}{{ end }}
-{{- end }}
-{{- end }}
-	},
-}
-
-var {{ .Name }}IncludeNames = map[string]bool{
-{{- range .Entity.RelationsOut }}{{ if .IsMany }}
-	"{{ .FieldName | camelcase }}": true,
-{{- end }}{{ end }}
-}
-
-func resolveIncludes{{ .Name }}(include []string) (map[string]bool, error) {
-	out := map[string]bool{}
-	if include == nil {
-		for name := range {{ .Name }}IncludeNames {
-			out[name] = true
-		}
-		return out, nil
-	}
-	for _, name := range include {
-		if !{{ .Name }}IncludeNames[name] {
-			return nil, ErrInvalidInclude
-		}
-		out[name] = true
-	}
-	return out, nil
-}
-
 // --- exported CRUD with hooks, defaults and outbox ---
 
 func (s *Store) Create{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
-	applyDefaults{{ .Name }}(e)
 	if h := s.{{ .Name }}Hooks; h != nil {
 		if err := h.OnBeforeCreate(ctx, e); err != nil {
 			return err
@@ -457,8 +314,10 @@ func (s *Store) Create{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
 	}
 {{- end }}
 	if h := s.{{ .Name }}Hooks; h != nil {
-		if err := h.OnAfterCreate(ctx, e); err != nil {
-			return err
+		// Post-commit hook: log failures instead of reporting them to a
+		// client whose write already succeeded.
+		if err := h.OnAfterCreate(ctx, e); err != nil && s.Logger != nil {
+			s.Logger.Error("OnAfterCreate failed", "error", err)
 		}
 	}
 	return nil
@@ -489,8 +348,8 @@ func (s *Store) Update{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
 	}
 {{- end }}
 	if h := s.{{ .Name }}Hooks; h != nil {
-		if err := h.OnAfterUpdate(ctx, e); err != nil {
-			return err
+		if err := h.OnAfterUpdate(ctx, e); err != nil && s.Logger != nil {
+			s.Logger.Error("OnAfterUpdate failed", "error", err)
 		}
 	}
 	return nil
@@ -521,8 +380,8 @@ func (s *Store) Delete{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
 	}
 {{- end }}
 	if h := s.{{ .Name }}Hooks; h != nil {
-		if err := h.OnAfterDelete(ctx, e); err != nil {
-			return err
+		if err := h.OnAfterDelete(ctx, e); err != nil && s.Logger != nil {
+			s.Logger.Error("OnAfterDelete failed", "error", err)
 		}
 	}
 	return nil

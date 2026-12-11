@@ -13,27 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"{{ .Project.Name | lower }}/internal/domain"
 )
 
-// StoredObject is one stored blob plus the content type recorded at upload.
-type StoredObject struct {
-	Content     io.ReadCloser
-	ContentType string
-	Size        int64
-}
-
-// Service is the file-storage port behind the /api/files surface. The
-// default implementation keeps objects on local disk (Storage:RootPath,
-// mounted as a volume in docker-compose); swap it for S3/Blob/GCS in
-// internal/app without touching callers.
-type Service interface {
-	Put(ctx context.Context, key string, content io.Reader, contentType string) error
-	Get(ctx context.Context, key string) (*StoredObject, error)
-	Delete(ctx context.Context, key string) error
-}
-
-// LocalService stores objects as files under a root directory, with a
-// "<key>.meta.json" sidecar carrying the upload-time content type.
+// LocalService is the default domain.StorageService implementation: objects
+// on local disk (Storage:RootPath, mounted as a volume in docker-compose),
+// with a "<key>.meta.json" sidecar carrying the upload-time content type.
+// Swap it for S3/Blob/GCS in internal/app without touching callers.
 type LocalService struct {
 	Root string
 }
@@ -105,7 +92,7 @@ func (s *LocalService) Put(ctx context.Context, key string, content io.Reader, c
 }
 
 // Get returns the stored object, or (nil, nil) when the key does not exist.
-func (s *LocalService) Get(ctx context.Context, key string) (*StoredObject, error) {
+func (s *LocalService) Get(ctx context.Context, key string) (*domain.StoredObject, error) {
 	path := s.ResolvePath(key)
 	info, err := os.Stat(path)
 	if err != nil {
@@ -118,7 +105,7 @@ func (s *LocalService) Get(ctx context.Context, key string) (*StoredObject, erro
 	if err != nil {
 		return nil, err
 	}
-	return &StoredObject{Content: file, ContentType: s.readContentType(path), Size: info.Size()}, nil
+	return &domain.StoredObject{Content: file, ContentType: s.readContentType(path), Size: info.Size()}, nil
 }
 
 func (s *LocalService) Delete(ctx context.Context, key string) error {

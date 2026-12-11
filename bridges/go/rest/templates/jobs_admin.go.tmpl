@@ -29,7 +29,7 @@ func registerJobsAdminRoutes(mux *http.ServeMux, d *Deps) {
 			return
 		}
 		if !hasAnyRoleList(r, []string{"{{ $adminRole }}"}) {
-			writeForbidden(w)
+			writeForbidden(w, r)
 			return
 		}
 {{- end }}

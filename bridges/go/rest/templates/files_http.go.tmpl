@@ -18,6 +18,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"path"
@@ -59,7 +61,7 @@ func (d *Deps) isFileAdmin(r *http.Request) bool {
 func (d *Deps) canAccessFile(r *http.Request, key string, isDelete bool) bool {
 	if idx := strings.Index(key, "_"); idx > 1 && key[0] == 'u' {
 		owner := key[1:idx]
-		if uid := currentUserID(r); uid != "" && owner == sanitizeUserID(uid) {
+		if uid := currentUserID(r); uid != "" && owner == fileOwnerTag(uid) {
 			return true
 		}
 		return d.isFileAdmin(r)
@@ -67,16 +69,12 @@ func (d *Deps) canAccessFile(r *http.Request, key string, isDelete bool) bool {
 	return !isDelete || d.isFileAdmin(r)
 }
 
-func sanitizeUserID(userID string) string {
-	var sb strings.Builder
-	for _, c := range userID {
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' {
-			sb.WriteRune(c)
-		} else {
-			sb.WriteRune('-')
-		}
-	}
-	return sb.String()
+// fileOwnerTag derives the key prefix segment from the user id: a truncated
+// SHA-256 hex digest, so arbitrary id characters cannot collide (unlike a
+// sanitize-to-dashes mapping) and the raw id never appears in storage keys.
+func fileOwnerTag(userID string) string {
+	sum := sha256.Sum256([]byte(userID))
+	return hex.EncodeToString(sum[:])[:16]
 }
 {{- end }}
 
@@ -99,7 +97,7 @@ func (d *Deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w, r)
 		return
 	}
-	key := "u" + sanitizeUserID(uid) + "_" + newGuid() + ext
+	key := "u" + fileOwnerTag(uid) + "_" + newGuid() + ext
 {{- else }}
 	key := newGuid() + ext
 {{- end }}

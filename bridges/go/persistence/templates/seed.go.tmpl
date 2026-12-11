@@ -1,11 +1,14 @@
 {{- $seedHasPassword := false -}}
 {{- $seedHasTime := false -}}
 {{- $seedHasJSON := false -}}
+{{- $seedHasDecimal := false -}}
 {{- range .SeedData.Entities }}
 {{- $sn := .Name }}
 {{- range .Records }}{{ range .Fields }}
 {{- if eq (.Field | lower) "password" }}{{ $seedHasPassword = true }}{{ end }}
 {{- if eq .Kind "json" }}{{ $seedHasJSON = true }}{{ end }}
+{{- if eq .Kind "decimal" }}{{ $seedHasDecimal = true }}{{ end }}
+{{- if and (eq .Kind "array") (eq .ElementType "decimal") }}{{ $seedHasDecimal = true }}{{ end }}
 {{- end }}{{ end }}
 {{- range $.Project.Entities }}{{ if eq .Name $sn }}{{ range .Fields }}
 {{- if .IsDateTime }}{{ $seedHasTime = true }}{{ end }}
@@ -23,6 +26,8 @@ package store
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5"
 {{- if $seedHasJSON }}
 	"encoding/json"
 {{- end }}
@@ -31,6 +36,9 @@ import (
 {{- end }}
 {{- if and .Project.HasAuth $seedHasPassword }}
 	"{{ .Project.Name | lower }}/internal/authn"
+{{- end }}
+{{- if $seedHasDecimal }}
+	"{{ .Project.Name | lower }}/internal/domain"
 {{- end }}
 )
 
@@ -41,6 +49,12 @@ import (
 // would. ON CONFLICT DO NOTHING keeps it idempotent across restarts;
 // password-typed values are bcrypt-hashed unless already bcrypt hashes.
 func (s *Store) Seed(ctx context.Context) error {
+	return s.WithTx(ctx, func(tx pgx.Tx) error {
+		return s.seedTx(ctx, tx)
+	})
+}
+
+func (s *Store) seedTx(ctx context.Context, tx pgx.Tx) error {
 {{- range .SeedData.Entities }}
 {{- $seedEntity := . }}
 {{- range $.Project.Entities }}
@@ -49,7 +63,7 @@ func (s *Store) Seed(ctx context.Context) error {
 {{- range $seedEntity.Records }}
 {{- $rec := . }}
 	{
-		if _, err := s.Pool.Exec(ctx,
+		if _, err := tx.Exec(ctx,
 			`INSERT INTO "{{ $ent.TableName }}" ({{ $first := true }}{{ range $ent.Fields }}{{ if not .IsMany }}{{ if not $first }}, {{ end }}"{{ .ColumnName }}"{{ $first = false }}{{ end }}{{ end }}) VALUES ({{ $n := 0 }}{{ range $ent.Fields }}{{ if not .IsMany }}{{ $n = add $n 1 }}{{ if gt $n 1 }}, {{ end }}${{ $n }}{{ end }}{{ end }}) ON CONFLICT DO NOTHING`,
 			{{- range $f := $ent.Fields }}{{ if not $f.IsMany }}
 			{{- $sv := index $rec.Fields 0 }}

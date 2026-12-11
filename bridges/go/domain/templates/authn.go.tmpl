@@ -55,10 +55,16 @@ func Issue(secret, issuer, audience string, expiryMinutes int, userID, email, ro
 	return token.SignedString([]byte(secret))
 }
 
+// NormalizeEmail canonicalizes an email for storage and lookup
+// (trim + lowercase) so case variants cannot become duplicate accounts.
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 // Validate parses and verifies a token (signature, issuer, audience,
 // lifetime, 10s clock skew like the C# bridge).
 func Validate(secret, issuer, audience, tokenString string) (*Claims, error) {
-	parser := jwt.NewParser(jwt.WithLeeway(10*time.Second), jwt.WithIssuer(issuer), jwt.WithAudience(audience))
+	parser := jwt.NewParser(jwt.WithLeeway(10*time.Second), jwt.WithIssuer(issuer), jwt.WithAudience(audience), jwt.WithValidMethods([]string{"HS256"}))
 	token, err := parser.ParseWithClaims(tokenString, &Claims{}, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])

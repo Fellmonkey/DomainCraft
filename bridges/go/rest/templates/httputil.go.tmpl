@@ -9,6 +9,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -88,11 +89,15 @@ func hasAnyRoleList(r *http.Request, roles []string) bool { return false }
 {{- end }}
 
 // parsePagination reads page/pageSize|limit with the clamp semantics of
-// spec/query.md (invalid numbers clamp, never error).
+// spec/query.md: sizes clamp to [1, maxPageSize], page to >= 1 (explicit
+// pageSize=0 clamps to 1, an absent one falls back to the default).
 func parsePagination(r *http.Request) (page int, pageSize int) {
 	q := r.URL.Query()
 	page = atoiOr(q.Get("page"), 1)
-	pageSize = atoiOr(q.Get("pageSize"), defaultPageSize)
+	pageSize = defaultPageSize
+	if v := q.Get("pageSize"); v != "" {
+		pageSize = atoiOr(v, 1)
+	}
 	if v := q.Get("limit"); v != "" {
 		pageSize = atoiOr(v, pageSize)
 	}
@@ -100,7 +105,7 @@ func parsePagination(r *http.Request) (page int, pageSize int) {
 		page = 1
 	}
 	if pageSize < 1 {
-		pageSize = defaultPageSize
+		pageSize = 1
 	}
 	if pageSize > maxPageSize {
 		pageSize = maxPageSize
@@ -130,6 +135,8 @@ func parseListParams(r *http.Request) store.ListParams {
 	if v := r.URL.Query().Get("cursor"); v != "" {
 		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
 			p.Cursor = &n
+		} else {
+			p.CursorInvalid = true
 		}
 	}
 	if r.URL.Query().Has("include") {
@@ -145,11 +152,17 @@ func parseListParams(r *http.Request) store.ListParams {
 }
 
 // decodeBody JSON-decodes the request body into dst. Malformed JSON is a
-// 400 validation problem; an empty body decodes as an empty object.
+// 400 validation problem, oversized bodies a 413; an empty body decodes as
+// an empty object.
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	defer r.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 10<<20))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeOperationError(w, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE", "Request body exceeds the size limit")
+			return false
+		}
 		writeValidationErrors(w, []store.FieldError{
 			{Field: "", Code: "VALIDATION_FAILED", Message: "Request body could not be read"},
 		})
@@ -171,8 +184,13 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 // that are arrays/scalars are INVALID_PATCH per spec/errors.md).
 func readJSONObject(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	defer r.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 10<<20))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeOperationError(w, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE", "Request body exceeds the size limit")
+			return nil, false
+		}
 		writeOperationError(w, http.StatusBadRequest, "INVALID_PATCH", "Patch body must be a JSON object")
 		return nil, false
 	}

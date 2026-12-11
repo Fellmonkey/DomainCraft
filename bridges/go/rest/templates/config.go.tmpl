@@ -18,8 +18,12 @@ import (
 // an environment variable; the baked defaults mirror the C# bridge's
 // appsettings so both stacks behave the same under the same deployment.
 type Config struct {
-	Port        int
-	DatabaseURL string
+	Port             int
+	DatabaseURL      string
+	DatabaseMaxConns int
+	// TrustedProxies lists direct peers whose X-Forwarded-For is honored
+	// for rate limiting (exact IPs or "*"); empty trusts nobody.
+	TrustedProxies []string
 {{- if .Project.HasAuth }}
 	JWTSecret           string
 	JWTIssuer           string
@@ -29,6 +33,11 @@ type Config struct {
 {{- range .Project.Auth.Providers }}
 	OAuth{{ .Scheme }}ClientID     string
 	OAuth{{ .Scheme }}ClientSecret string
+	// Endpoint overrides (empty = provider defaults); useful for
+	// provider-mock tests and regional/proxied endpoints.
+	OAuth{{ .Scheme }}AuthURL     string
+	OAuth{{ .Scheme }}TokenURL    string
+	OAuth{{ .Scheme }}UserInfoURL string
 {{- end }}
 {{- end }}
 	CORSAllowedOrigins []string
@@ -48,8 +57,10 @@ type Config struct {
 
 func Load() Config {
 	cfg := Config{
-		Port:        envInt("PORT", {{ if .Project.Deploy.Port }}{{ .Project.Deploy.Port }}{{ else }}8080{{ end }}),
-		DatabaseURL: envOr("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/{{ $dbName }}?sslmode=disable"),
+		Port:             envInt("PORT", {{ if .Project.Deploy.Port }}{{ .Project.Deploy.Port }}{{ else }}8080{{ end }}),
+		DatabaseURL:      databaseURL(),
+		DatabaseMaxConns: envInt("DATABASE_MAX_CONNS", 20),
+		TrustedProxies:   splitCSV(os.Getenv("TRUSTED_PROXIES")),
 {{- if .Project.HasAuth }}
 		JWTSecret:            os.Getenv("JWT_SECRET"),
 		JWTIssuer:            envOr("JWT_ISSUER", "{{ $proj }}-api"),
@@ -63,6 +74,13 @@ func Load() Config {
 {{- range .Project.Auth.Providers }}
 		OAuth{{ .Scheme }}ClientID:     os.Getenv("OAUTH_{{ .Scheme | upper }}_CLIENT_ID"),
 		OAuth{{ .Scheme }}ClientSecret: os.Getenv("OAUTH_{{ .Scheme | upper }}_CLIENT_SECRET"),
+		OAuth{{ .Scheme }}AuthURL:     os.Getenv("OAUTH_{{ .Scheme | upper }}_AUTH_URL"),
+		OAuth{{ .Scheme }}TokenURL:    os.Getenv("OAUTH_{{ .Scheme | upper }}_TOKEN_URL"),
+{{- if eq .Name "google" }}
+		OAuth{{ .Scheme }}UserInfoURL: envOr("OAUTH_{{ .Scheme | upper }}_USERINFO_URL", "https://openidconnect.googleapis.com/v1/userinfo"),
+{{- else }}
+		OAuth{{ .Scheme }}UserInfoURL: envOr("OAUTH_{{ .Scheme | upper }}_USERINFO_URL", "https://api.github.com/user/emails"),
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if .Project.CORS }}
@@ -88,6 +106,20 @@ func Load() Config {
 {{- end }}
 	}
 	return cfg
+}
+
+// databaseURL resolves DATABASE_URL; the baked-in dev default (with
+// well-known credentials) applies only under APP_ENV=development, so a
+// production boot without the variable fails fast instead of silently
+// connecting to a default database.
+func databaseURL() string {
+	if v := strings.TrimSpace(os.Getenv("DATABASE_URL")); v != "" {
+		return v
+	}
+	if os.Getenv("APP_ENV") == "development" {
+		return "postgres://postgres:postgres@localhost:5432/{{ $dbName }}?sslmode=disable"
+	}
+	return ""
 }
 
 func envOr(key, fallback string) string {

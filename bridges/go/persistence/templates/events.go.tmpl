@@ -12,22 +12,12 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+
+	"{{ .Project.Name | lower }}/internal/domain"
 )
 
-// Event is a typed domain event (one generated struct per IR event type).
-type Event interface {
-	EventName() string
-}
-
 // Handler consumes one published event.
-type Handler func(ctx context.Context, event Event) error
-
-// Publisher is the event port: the transactional outbox relay (when outbox
-// is enabled) and direct post-commit publishes both go through it, then
-// event jobs subscribed to the event name are dispatched.
-type Publisher interface {
-	Publish(ctx context.Context, event Event) error
-}
+type Handler func(ctx context.Context, event domain.Event) error
 
 // Dispatcher is the default Publisher: it logs every event and runs the
 // handlers registered for its name in registration order. The first handler
@@ -52,7 +42,7 @@ func (d *Dispatcher) Register(eventName string, h Handler) {
 
 // Decode reconstructs a typed event from its outbox payload (the relay
 // path: name + JSON payload -> typed struct).
-func Decode(name string, payload []byte) (Event, error) {
+func Decode(name string, payload []byte) (domain.Event, error) {
 	switch name {
 {{- range .Project.EventsList }}
 	case "{{ .Name }}":
@@ -66,7 +56,7 @@ func Decode(name string, payload []byte) (Event, error) {
 	return nil, fmt.Errorf("unknown event %q", name)
 }
 
-func (d *Dispatcher) Publish(ctx context.Context, event Event) error {
+func (d *Dispatcher) Publish(ctx context.Context, event domain.Event) error {
 	if d.Logger != nil {
 		d.Logger.Info("event published", "event", event.EventName())
 	}
@@ -74,9 +64,20 @@ func (d *Dispatcher) Publish(ctx context.Context, event Event) error {
 	handlers := append([]Handler(nil), d.handlers[event.EventName()]...)
 	d.mu.RUnlock()
 	for _, h := range handlers {
-		if err := h(ctx, event); err != nil {
+		if err := callHandler(ctx, h, event); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// callHandler isolates handler panics: a panicking event job becomes a
+// publish error (outbox redelivery/backoff), never a process crash.
+func callHandler(ctx context.Context, h Handler, event domain.Event) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("event handler panicked: %v", rec)
+		}
+	}()
+	return h(ctx, event)
 }

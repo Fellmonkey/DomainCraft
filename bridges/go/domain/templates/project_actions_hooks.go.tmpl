@@ -1,0 +1,28 @@
+/*
+ * DomainCraft scaffold — generated ONCE, then owned by you.
+ * Regeneration never overwrites this file. Implement the declared
+ * project-level webhook receivers here; the generated HTTP layer passes
+ * the raw request body and writes back the status/payload you return
+ * (status 0 means 202 Accepted). Return a *domain.HookError to reject
+ * with 400 HOOK_REJECTED. The ProjectActionHooks interface itself lives
+ * in internal/domain (ports.go).
+ */
+package hooks
+
+import (
+	"context"
+	"net/http"
+)
+
+// DefaultProjectActionHooks is the no-op implementation of
+// domain.ProjectActionHooks: every receiver accepts with 202 and no
+// payload. Edit freely.
+type DefaultProjectActionHooks struct{}
+
+{{- range .Project.Actions }}
+func (DefaultProjectActionHooks) On{{ .Name | pascalcase }}(ctx context.Context, body []byte, headers map[string][]string) (int, any, error) {
+	// TODO: verify the provider signature from headers (e.g.
+	// Stripe-Signature) before trusting the body.
+	return http.StatusAccepted, nil, nil
+}
+{{- end }}

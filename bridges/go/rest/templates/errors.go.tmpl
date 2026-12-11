@@ -52,7 +52,10 @@ func writeUnauthorized(w http.ResponseWriter, r *http.Request) {
 	writeOperationError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Unauthorized")
 }
 
-func writeForbidden(w http.ResponseWriter) {
+func writeForbidden(w http.ResponseWriter, r *http.Request) {
+	if tokenExpired(r) {
+		w.Header().Set("X-Token-Expired", "true")
+	}
 	writeOperationError(w, http.StatusForbidden, "FORBIDDEN", "Forbidden")
 }
 

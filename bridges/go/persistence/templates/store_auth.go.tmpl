@@ -14,25 +14,26 @@ package store
 
 import (
 	"context"
+	"errors"
 {{- if or (eq $pk.DatabaseType "int") (eq $pk.DatabaseType "bigint") }}
 	"strconv"
 {{- end }}
+	"github.com/jackc/pgx/v5"
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 	"time"
-{{- end }}
-{{- if .Project.Auth.Endpoints.HasRefresh }}
-	"github.com/jackc/pgx/v5"
+
 	"{{ .Project.Name | lower }}/internal/authn"
 {{- end }}
+	"{{ .Project.Name | lower }}/internal/domain"
 )
 
 // AuthUser is the auth entity ({{ $authType }}) as stored.
 type AuthUser = {{ $authType }}
 
-// FindAuthByEmail loads an account by exact email (the C# bridge compares
-// the stored address verbatim as well).
+// FindAuthByEmail loads a live (non-soft-deleted) account by its normalized
+// email (callers normalize via authn.NormalizeEmail).
 func (s *Store) FindAuthByEmail(ctx context.Context, email string) (*AuthUser, error) {
-	row := s.Pool.QueryRow(ctx, `SELECT `+{{ $authType }}Columns+` FROM {{ printf "%q" $authEntity.TableName }} WHERE "{{ $emailCol }}" = $1`, email)
+	row := s.Pool.QueryRow(ctx, `SELECT `+{{ $authType }}Columns+` FROM {{ printf "%q" $authEntity.TableName }} WHERE "{{ $emailCol }}" = $1{{ if $authEntity.HasSoftDelete }} AND "deleted_at" IS NULL{{ end }}`, email)
 	user, err := scan{{ $authType }}(row)
 	if err != nil {
 		if isNotFound(err) {
@@ -62,16 +63,64 @@ func (s *Store) FindAuthByPKString(ctx context.Context, pk string) (*AuthUser, e
 	return s.get{{ $authType }}ByPK(ctx, s.Pool, id)
 }
 
-// AuthAnyExists reports whether any account exists (setup bootstrap gate).
-func (s *Store) AuthAnyExists(ctx context.Context) (bool, error) {
-	var exists bool
-	query := `SELECT EXISTS(SELECT 1 FROM {{ printf "%q" $authEntity.TableName }}`
+// InsertFirstAuth creates the account only while no live account exists.
+// Existence check and insert run in one transaction under an advisory lock,
+// so concurrent setup calls cannot both bootstrap an admin.
+func (s *Store) InsertFirstAuth(ctx context.Context, user *AuthUser) (bool, error) {
+	applyDefaults{{ $authType }}(user)
+	created := false
+	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(918273645)); err != nil {
+			return err
+		}
+		var exists bool
+		query := `SELECT EXISTS(SELECT 1 FROM {{ printf "%q" $authEntity.TableName }}`
 {{- if $authEntity.HasSoftDelete }}
-	query += ` WHERE "deleted_at" IS NULL`
+		query += ` WHERE "deleted_at" IS NULL`
 {{- end }}
-	query += `)`
-	err := s.Pool.QueryRow(ctx, query).Scan(&exists)
-	return exists, MapPgError(err)
+		query += `)`
+		if err := tx.QueryRow(ctx, query).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+		if err := s.insert{{ $authType }}(ctx, tx, user); err != nil {
+			return err
+		}
+		created = true
+		return nil
+	})
+	if err != nil {
+		mapped := s.map{{ $authType }}Err(err)
+		var conflict *domain.ConflictError
+		if errors.As(mapped, &conflict) && conflict.Code == "UNIQUE_CONFLICT" {
+			return false, domain.ErrEmailTaken
+		}
+		return false, mapped
+	}
+	return created, nil
+}
+
+// ApplyPasswordReset persists the loaded account (new password hash,
+// confirmation) and revokes every outstanding refresh session in the same
+// transaction.
+func (s *Store) ApplyPasswordReset(ctx context.Context, user *AuthUser) error {
+	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+		if err := s.update{{ $authType }}(ctx, tx, user); err != nil {
+			return err
+		}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+		_, err := tx.Exec(ctx, `UPDATE "auth_refresh_tokens" SET "revoked_at" = now() WHERE "user_id" = $1 AND "revoked_at" IS NULL`, user.{{ $pk.Name | pascalcase }})
+		return err
+{{- else }}
+		return nil
+{{- end }}
+	})
+	if err != nil {
+		return s.map{{ $authType }}Err(err)
+	}
+	return nil
 }
 
 // InsertAuth inserts a new account (register/setup/external sign-in) with
@@ -79,7 +128,12 @@ func (s *Store) AuthAnyExists(ctx context.Context) (bool, error) {
 func (s *Store) InsertAuth(ctx context.Context, user *AuthUser) error {
 	applyDefaults{{ $authType }}(user)
 	if err := s.insert{{ $authType }}(ctx, s.Pool, user); err != nil {
-		return s.map{{ $authType }}Err(err)
+		mapped := s.map{{ $authType }}Err(err)
+		var conflict *domain.ConflictError
+		if errors.As(mapped, &conflict) && conflict.Code == "UNIQUE_CONFLICT" {
+			return domain.ErrEmailTaken
+		}
+		return mapped
 	}
 	return nil
 }
@@ -124,26 +178,49 @@ func (s *Store) CreateRefreshToken(ctx context.Context, userPK string) (string, 
 	return raw, nil
 }
 
-// RedeemRefreshToken atomically revokes the presented token (rotation) and
-// returns the owning user's PK string, or ("", false) when the token is
-// unknown, expired or already revoked.
-func (s *Store) RedeemRefreshToken(ctx context.Context, raw string) (string, bool, error) {
-	var userPK {{ languageType $pk.DatabaseType false }}
-	err := s.Pool.QueryRow(ctx,
-		`UPDATE "auth_refresh_tokens" SET "revoked_at" = now()
-		 WHERE "token_hash" = $1 AND "revoked_at" IS NULL AND "expires_at" > now()
-		 RETURNING "user_id"`, authn.HashRefreshToken(raw)).Scan(&userPK)
+// RotateRefreshToken atomically revokes the presented token and mints its
+// replacement in one transaction, returning the new raw token and the
+// owning user's PK string. ok=false when the presented token is unknown,
+// expired or already revoked.
+func (s *Store) RotateRefreshToken(ctx context.Context, raw string) (string, string, bool, error) {
+	newRaw, err := authn.NewRefreshToken()
 	if err != nil {
-		if isNotFoundRefresh(err) {
-			return "", false, nil
-		}
-		return "", false, MapPgError(err)
+		return "", "", false, err
 	}
+	var userPKOut string
+	var ok bool
+	err = s.WithTx(ctx, func(tx pgx.Tx) error {
+		var userPK {{ languageType $pk.DatabaseType false }}
+		err := tx.QueryRow(ctx,
+			`UPDATE "auth_refresh_tokens" SET "revoked_at" = now()
+			 WHERE "token_hash" = $1 AND "revoked_at" IS NULL AND "expires_at" > now()
+			 RETURNING "user_id"`, authn.HashRefreshToken(raw)).Scan(&userPK)
+		if err != nil {
+			if isNotFoundRefresh(err) {
+				return nil
+			}
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO "auth_refresh_tokens" ("id", "user_id", "token_hash", "expires_at") VALUES ($1, $2, $3, $4)`,
+			NewUUID(), userPK, authn.HashRefreshToken(newRaw), time.Now().Add(authn.RefreshTokenTTL)); err != nil {
+			return err
+		}
 {{- if or (eq $pk.DatabaseType "int") (eq $pk.DatabaseType "bigint") }}
-	return strconv.FormatInt(userPK, 10), true, nil
+		userPKOut = strconv.FormatInt(userPK, 10)
 {{- else }}
-	return userPK, true, nil
+		userPKOut = userPK
 {{- end }}
+		ok = true
+		return nil
+	})
+	if err != nil {
+		return "", "", false, MapPgError(err)
+	}
+	if !ok {
+		return "", "", false, nil
+	}
+	return newRaw, userPKOut, true, nil
 }
 
 // RevokeRefreshToken revokes one token (logout; idempotent).

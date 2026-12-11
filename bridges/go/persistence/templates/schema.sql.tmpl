@@ -134,10 +134,13 @@ CREATE TABLE "outbox_messages" (
     "aggregate_id" varchar(64) NOT NULL,
     "payload_json" jsonb NOT NULL,
     "occurred_at" timestamptz NOT NULL,
-    "processed_at" timestamptz
+    "processed_at" timestamptz,
+    "attempts" integer NOT NULL DEFAULT 0,
+    "next_attempt_at" timestamptz
 );
 CREATE INDEX "ix_outbox_messages_processed_at" ON "outbox_messages" ("processed_at");
 CREATE INDEX "ix_outbox_messages_event_type" ON "outbox_messages" ("event_type");
+CREATE INDEX "ix_outbox_messages_next_attempt_at" ON "outbox_messages" ("next_attempt_at");
 {{- end }}
 
 -- +goose Down

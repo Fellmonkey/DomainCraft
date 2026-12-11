@@ -15,18 +15,14 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"{{ .Project.Name | lower }}/internal/config"
-	"{{ .Project.Name | lower }}/internal/email"
-	{{- if or .Project.HasAuth .Project.Actions }}
-	"{{ .Project.Name | lower }}/internal/hooks"
-	{{- end }}
+	"{{ .Project.Name | lower }}/internal/domain"
 	{{- if .Project.HasJobs }}
 	"{{ .Project.Name | lower }}/internal/jobs"
 	{{- end }}
-	{{- if .Project.HasFiles }}
-	"{{ .Project.Name | lower }}/internal/storage"
-	{{- end }}
+	
 	"{{ .Project.Name | lower }}/internal/store"
 )
 
@@ -39,16 +35,16 @@ const (
 type Deps struct {
 	Cfg    config.Config
 	Store  *store.Store
-	Mailer email.Mailer
+	Mailer domain.Mailer
 	Logger *slog.Logger
 {{- if .Project.HasAuth }}
-	AuthHooks hooks.AuthHooks
+	AuthService *domain.AuthService
 {{- end }}
 {{- if .Project.Actions }}
-	ProjectActionHooks hooks.ProjectActionHooks
+	ProjectActionHooks domain.ProjectActionHooks
 {{- end }}
 {{- if .Project.HasFiles }}
-	Storage storage.Service
+	Storage domain.StorageService
 {{- end }}
 {{- if .Project.HasJobs }}
 	Jobs *jobs.Registry
@@ -61,7 +57,8 @@ type Deps struct {
 // versioning → rate limit → authentication parsing → handlers (each route
 // adds its own authorization requirements from the permission plan).
 func Register(mux *http.ServeMux, deps *Deps) http.Handler {
-	registerHealth(mux, deps)
+	healthMux := http.NewServeMux()
+	registerHealth(healthMux, deps)
 {{- if .Project.HasAuth }}
 	registerAuthRoutes(mux, deps)
 {{- end }}
@@ -77,21 +74,35 @@ func Register(mux *http.ServeMux, deps *Deps) http.Handler {
 {{- if .Project.HasJobs }}
 	registerJobsAdminRoutes(mux, deps)
 {{- end }}
+	// Catch-all: unmatched routes get the canonical JSON 404 envelope
+	// instead of ServeMux's plain-text body.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeNotFound(w)
+	})
 
 	handler := http.Handler(mux)
 	handler = Chain(handler,
 		Recover(deps.Logger),
+		RequestLogger(deps.Logger),
 		SecurityHeaders,
-		CORS(deps.Cfg.CORSAllowedOrigins),
 {{- if .Project.HasVersioning }}
 		Versioning("{{ .Project.Versioning.DefaultVersion }}"),
 {{- end }}
+		CORS(deps.Cfg.CORSAllowedOrigins),
 {{- if .Project.HasRateLimit }}
-		NewRateLimiter("{{ .Project.RateLimit.Policy }}", {{ .Project.RateLimit.PermitLimit }}, {{ .Project.RateLimit.WindowSeconds }}).Middleware,
+		NewRateLimiter("{{ .Project.RateLimit.Policy }}", {{ .Project.RateLimit.PermitLimit }}, {{ .Project.RateLimit.WindowSeconds }}, deps.Cfg.TrustedProxies).Middleware,
 {{- end }}
 {{- if .Project.HasAuth }}
 		Authn(deps.Cfg),
 {{- end }}
 	)
-	return handler
+	// Health probes bypass rate limiting/versioning entirely: they are
+	// infrastructure traffic, not API traffic.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/health") {
+			healthMux.ServeHTTP(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
 }

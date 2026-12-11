@@ -1,21 +1,5 @@
 {{- $authType := .Project.Auth.Entity -}}
-{{- $authEntity := .Project.AuthEntity -}}
-{{- $pk := $authEntity.PrimaryKey -}}
 {{- $authRoute := .Project.Auth.Entity | lower -}}
-{{- $pwField := "" -}}
-{{- $emailField := "" -}}
-{{- $confirmedField := "" -}}
-{{- $roleField := "" -}}
-{{- range $authEntity.Fields }}
-{{- if eq (.Name | lower) "password" }}{{ $pwField = . }}{{ end }}
-{{- if eq (.Name | lower) "email" }}{{ $emailField = . }}{{ end }}
-{{- if eq (.Name | lower) "emailconfirmed" }}{{ $confirmedField = . }}{{ end }}
-{{- if eq (.Name | lower) "role" }}{{ $roleField = . }}{{ end }}
-{{- end }}
-{{- $hasVerify := and .Project.Auth.Endpoints.HasVerify $confirmedField -}}
-{{- $setupRoleMember := "" -}}
-{{- range .Project.Auth.Roles }}{{ if eq . "Admin" }}{{ $setupRoleMember = "Admin" }}{{ end }}{{ end }}
-{{- if not $setupRoleMember }}{{ $setupRoleMember = index .Project.Auth.Roles 0 }}{{ end }}
 {{- $hasGoogle := false -}}
 {{- $hasGithub := false -}}
 {{- range .Project.Auth.Providers }}
@@ -32,6 +16,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 {{- if $hasGoogle }}
 	"golang.org/x/oauth2/google"
 {{- end }}
@@ -50,7 +36,7 @@ import (
 {{- if .Project.Auth.Providers }}
 	"golang.org/x/oauth2"
 {{- end }}
-	"{{ .Project.Name | lower }}/internal/authn"
+	"{{ .Project.Name | lower }}/internal/domain"
 	"{{ .Project.Name | lower }}/internal/store"
 )
 
@@ -59,94 +45,27 @@ type authCredentialsRequest struct {
 	Password string `json:"password"`
 }
 
-func (d *Deps) issueToken(user *store.{{ $authType }}) (string, error) {
-{{- if $roleField }}
-{{- if $roleField.IsEnum }}
-	role := store.{{ $roleField.EnumTypeName }}(user.{{ $roleField.Name | pascalcase }}).MemberName()
-{{- else if $roleField.IsNullable }}
-	role := ""
-	if user.{{ $roleField.Name | pascalcase }} != nil {
-		role = *user.{{ $roleField.Name | pascalcase }}
+// writeAuthValidationError maps auth-service validation sentinels to the
+// canonical fieldErrors body. Returns false when err is not one of them.
+func writeAuthValidationError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, domain.ErrInvalidEmail):
+		writeValidationErrors(w, []store.FieldError{
+			{Field: "email", Code: "EMAIL", Message: "must be a valid email address"},
+		})
+		return true
+	case errors.Is(err, domain.ErrWeakPassword):
+		writeValidationErrors(w, []store.FieldError{
+			{Field: "password", Code: "MIN_LENGTH", Message: "must be at least 8 characters"},
+		})
+		return true
+	case errors.Is(err, domain.ErrPasswordTooLong):
+		writeValidationErrors(w, []store.FieldError{
+			{Field: "password", Code: "MAX_LENGTH", Message: "must be at most 72 bytes"},
+		})
+		return true
 	}
-{{- else }}
-	role := string(user.{{ $roleField.Name | pascalcase }})
-{{- end }}
-{{- else }}
-	role := ""
-{{- end }}
-	return authn.Issue(d.Cfg.JWTSecret, d.Cfg.JWTIssuer, d.Cfg.JWTAudience, d.Cfg.JWTExpirationMinutes,
-		fmt.Sprintf("%v", user.{{ $pk.Name | pascalcase }}), user.{{ $emailField.Name | pascalcase }}, role)
-}
-
-// newAuthUser builds an account row with model defaults for required fields
-// (RegisterAsync parity with the C# bridge).
-func (d *Deps) newAuthUser(email, passwordHash string) *store.{{ $authType }} {
-	u := &store.{{ $authType }}{
-		{{ $emailField.Name | pascalcase }}: email,
-		{{ $pwField.Name | pascalcase }}: passwordHash,
-	}
-{{- range $authEntity.Fields }}
-{{- $lname := .Name | lower }}
-{{- if and (not .IsNullable) (not .IsPrimary) (not .IsFeatureField) (ne $lname "email") (ne $lname "password") (ne $lname "role") (ne $lname "emailconfirmed") }}
-	u.{{ .Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" . "Project" $.Project) }}
-{{- end }}
-{{- end }}
-{{- if $roleField }}
-{{- if $roleField.IsEnum }}
-{{- if $roleField.DefaultValue }}
-	u.{{ $roleField.Name | pascalcase }} = store.{{ $roleField.EnumTypeName }}("{{ template "enumWireValue" (dict "Values" ($.Project.EnumValues $roleField.EnumTypeName) "Member" $roleField.DefaultValue) }}")
-{{- end }}
-{{- else if and $roleField.DefaultValue (not $roleField.IsNullable) }}
-	u.{{ $roleField.Name | pascalcase }} = {{ printf "%q" $roleField.DefaultValue }}
-{{- end }}
-{{- end }}
-	return u
-}
-
-func (d *Deps) setConfirmed(u *store.{{ $authType }}) {
-{{- if $confirmedField }}
-{{- if $confirmedField.IsNullable }}
-	v := true
-	u.{{ $confirmedField.Name | pascalcase }} = &v
-{{- else }}
-	u.{{ $confirmedField.Name | pascalcase }} = true
-{{- end }}
-{{- end }}
-}
-
-func (d *Deps) isConfirmed(u *store.{{ $authType }}) bool {
-{{- if $confirmedField }}
-{{- if $confirmedField.IsNullable }}
-	return u.{{ $confirmedField.Name | pascalcase }} != nil && *u.{{ $confirmedField.Name | pascalcase }}
-{{- else }}
-	return u.{{ $confirmedField.Name | pascalcase }}
-{{- end }}
-{{- else }}
-	return true
-{{- end }}
-}
-
-func (d *Deps) sendAuthEmail(ctx context.Context, u *store.{{ $authType }}, purpose, subject string) {
-	pk := fmt.Sprintf("%v", u.{{ $pk.Name | pascalcase }})
-	var token string
-	var expires string
-	if purpose == authn.PurposeVerifyEmail {
-		token = authn.MakeToken(d.Cfg.JWTSecret, purpose, pk, authn.VerifyTokenTTL, u.{{ $pwField.Name | pascalcase }})
-		expires = "24 hours"
-	} else {
-		token = authn.MakeToken(d.Cfg.JWTSecret, purpose, pk, authn.ResetTokenTTL, u.{{ $pwField.Name | pascalcase }})
-		expires = "1 hour"
-	}
-	var body string
-	if d.Cfg.AuthFrontendURL != "" {
-		link := strings.TrimSuffix(d.Cfg.AuthFrontendURL, "/") + "/auth/" + purpose + "?token=" + token
-		body = "Use this link (valid " + expires + "): " + link + "\n\nToken: " + token
-	} else {
-		body = "Token: " + token + " (valid " + expires + ")"
-	}
-	if err := d.Mailer.Send(ctx, u.{{ $emailField.Name | pascalcase }}, subject, body); err != nil && d.Logger != nil {
-		d.Logger.Warn("auth email send failed", "error", err, "purpose", purpose)
-	}
+	return false
 }
 
 func (d *Deps) register{{ $authType }}(w http.ResponseWriter, r *http.Request) {
@@ -154,40 +73,16 @@ func (d *Deps) register{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, in) {
 		return
 	}
-	if d.AuthHooks != nil {
-		if err := d.AuthHooks.OnBeforeRegister(r.Context(), in.Email); err != nil {
-			d.handleStoreError(w, r, err)
+	if _, err := d.AuthService.Register(r.Context(), in.Email, in.Password); err != nil {
+		if writeAuthValidationError(w, err) {
 			return
 		}
-	}
-	existing, err := d.Store.FindAuthByEmail(r.Context(), in.Email)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	if existing != nil {
-		writeOperationError(w, http.StatusConflict, "CONFLICT", "Email already registered")
-		return
-	}
-	hash, err := authn.HashPassword(in.Password)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	user := d.newAuthUser(in.Email, hash)
-	if err := d.Store.InsertAuth(r.Context(), user); err != nil {
-		var conflict *store.ConflictError
-		if errors.As(err, &conflict) && conflict.Code == "UNIQUE_CONFLICT" {
+		if errors.Is(err, domain.ErrEmailTaken) {
 			writeOperationError(w, http.StatusConflict, "CONFLICT", "Email already registered")
 			return
 		}
 		d.handleStoreError(w, r, err)
 		return
-	}
-	if d.AuthHooks != nil {
-		if err := d.AuthHooks.OnAfterRegister(r.Context(), user); err != nil && d.Logger != nil {
-			d.Logger.Error("OnAfterRegister failed", "error", err)
-		}
 	}
 	writeJSON(w, http.StatusCreated, nil)
 }
@@ -197,33 +92,14 @@ func (d *Deps) setup{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, in) {
 		return
 	}
-	any, err := d.Store.AuthAnyExists(r.Context())
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	if any {
-		writeOperationError(w, http.StatusConflict, "CONFLICT", "Setup already complete")
-		return
-	}
-	hash, err := authn.HashPassword(in.Password)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	user := d.newAuthUser(in.Email, hash)
-{{- if $roleField }}
-{{- if $roleField.IsEnum }}
-	user.{{ $roleField.Name | pascalcase }} = store.{{ $roleField.EnumTypeName }}("{{ template "enumWireValue" (dict "Values" ($.Project.EnumValues $roleField.EnumTypeName) "Member" $setupRoleMember) }}")
-{{- else if $roleField.IsNullable }}
-	role := "{{ $setupRoleMember }}"
-	user.{{ $roleField.Name | pascalcase }} = &role
-{{- else }}
-	user.{{ $roleField.Name | pascalcase }} = "{{ $setupRoleMember }}"
-{{- end }}
-{{- end }}
-	d.setConfirmed(user)
-	if err := d.Store.InsertAuth(r.Context(), user); err != nil {
+	if _, err := d.AuthService.SetupFirstAdmin(r.Context(), in.Email, in.Password); err != nil {
+		if writeAuthValidationError(w, err) {
+			return
+		}
+		if errors.Is(err, domain.ErrSetupComplete) || errors.Is(err, domain.ErrEmailTaken) {
+			writeOperationError(w, http.StatusConflict, "CONFLICT", "Setup already complete")
+			return
+		}
 		d.handleStoreError(w, r, err)
 		return
 	}
@@ -235,46 +111,28 @@ func (d *Deps) login{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, in) {
 		return
 	}
-	user, err := d.Store.FindAuthByEmail(r.Context(), in.Email)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	hash := ""
-	if user != nil {
-		hash = user.{{ $pwField.Name | pascalcase }}
-	}
-	// Constant-time anti-enumeration (dummy compare for unknown emails).
-	ok := authn.CheckPasswordConstantTime(hash, in.Password)
-	if user == nil || !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid credentials"})
-		return
-	}
-{{- if .Project.Auth.Endpoints.HasVerify }}
-	if !d.isConfirmed(user) {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid credentials"})
-		return
-	}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+	_, token, refresh, err := d.AuthService.Login(r.Context(), in.Email, in.Password)
+{{- else }}
+	_, token, _, err := d.AuthService.Login(r.Context(), in.Email, in.Password)
 {{- end }}
-	token, err := d.issueToken(user)
 	if err != nil {
+		if errors.Is(err, domain.ErrInvalidCredentials) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid credentials"})
+			return
+		}
 		d.handleStoreError(w, r, err)
 		return
 	}
 	resp := map[string]any{"token": token}
 {{- if .Project.Auth.Endpoints.HasRefresh }}
-	refresh, err := d.Store.CreateRefreshToken(r.Context(), fmt.Sprintf("%v", user.{{ $pk.Name | pascalcase }}))
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
 	resp["refreshToken"] = refresh
 {{- end }}
 	writeJSON(w, http.StatusOK, resp)
 }
 
 func (d *Deps) me{{ $authType }}(w http.ResponseWriter, r *http.Request) {
-	user, err := d.Store.FindAuthByPKString(r.Context(), currentUserID(r))
+	user, err := d.AuthService.Me(r.Context(), currentUserID(r))
 	if err != nil {
 		d.handleStoreError(w, r, err)
 		return
@@ -294,26 +152,11 @@ func (d *Deps) verifyEmail{{ $authType }}(w http.ResponseWriter, r *http.Request
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	pk, ok := authn.TokenPK(in.Token)
-	if !ok {
-		writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired verification token")
-		return
-	}
-	user, err := d.Store.FindAuthByPKString(r.Context(), pk)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	if user == nil {
-		writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired verification token")
-		return
-	}
-	if _, ok := authn.VerifyToken(d.Cfg.JWTSecret, authn.PurposeVerifyEmail, in.Token, user.{{ $pwField.Name | pascalcase }}); !ok {
-		writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired verification token")
-		return
-	}
-	d.setConfirmed(user)
-	if err := d.Store.UpdateAuth(r.Context(), user); err != nil {
+	if err := d.AuthService.VerifyEmail(r.Context(), in.Token); err != nil {
+		if errors.Is(err, domain.ErrInvalidToken) {
+			writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired verification token")
+			return
+		}
 		d.handleStoreError(w, r, err)
 		return
 	}
@@ -327,13 +170,9 @@ func (d *Deps) resendVerification{{ $authType }}(w http.ResponseWriter, r *http.
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	user, err := d.Store.FindAuthByEmail(r.Context(), in.Email)
-	if err != nil {
+	if err := d.AuthService.ResendVerification(r.Context(), in.Email); err != nil {
 		d.handleStoreError(w, r, err)
 		return
-	}
-	if user != nil && !d.isConfirmed(user) {
-		d.sendAuthEmail(r.Context(), user, authn.PurposeVerifyEmail, "Verify your email")
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"message": "If an account exists for that email, a verification link has been sent"})
 }
@@ -347,13 +186,9 @@ func (d *Deps) forgotPassword{{ $authType }}(w http.ResponseWriter, r *http.Requ
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	user, err := d.Store.FindAuthByEmail(r.Context(), in.Email)
-	if err != nil {
+	if err := d.AuthService.ForgotPassword(r.Context(), in.Email); err != nil {
 		d.handleStoreError(w, r, err)
 		return
-	}
-	if user != nil {
-		d.sendAuthEmail(r.Context(), user, authn.PurposeResetPassword, "Reset your password")
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"message": "If an account exists for that email, a reset link has been sent"})
 }
@@ -366,41 +201,17 @@ func (d *Deps) resetPassword{{ $authType }}(w http.ResponseWriter, r *http.Reque
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	pk, ok := authn.TokenPK(in.Token)
-	if !ok {
-		writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired reset token")
-		return
-	}
-	user, err := d.Store.FindAuthByPKString(r.Context(), pk)
-	if err != nil {
+	if err := d.AuthService.ResetPassword(r.Context(), in.Token, in.Password); err != nil {
+		if writeAuthValidationError(w, err) {
+			return
+		}
+		if errors.Is(err, domain.ErrInvalidToken) {
+			writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired reset token")
+			return
+		}
 		d.handleStoreError(w, r, err)
 		return
 	}
-	if user == nil {
-		writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired reset token")
-		return
-	}
-	if _, ok := authn.VerifyToken(d.Cfg.JWTSecret, authn.PurposeResetPassword, in.Token, user.{{ $pwField.Name | pascalcase }}); !ok {
-		writeOperationError(w, http.StatusBadRequest, "BAD_REQUEST", "Invalid or expired reset token")
-		return
-	}
-	hash, err := authn.HashPassword(in.Password)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	user.{{ $pwField.Name | pascalcase }} = hash
-	d.setConfirmed(user)
-	if err := d.Store.UpdateAuth(r.Context(), user); err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-{{- if .Project.Auth.Endpoints.HasRefresh }}
-	if err := d.Store.RevokeAllRefreshTokens(r.Context(), fmt.Sprintf("%v", user.{{ $pk.Name | pascalcase }})); err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-{{- end }}
 	writeJSON(w, http.StatusOK, map[string]any{"message": "Password reset"})
 }
 {{- end }}
@@ -413,7 +224,7 @@ func (d *Deps) refresh{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	userPK, ok, err := d.Store.RedeemRefreshToken(r.Context(), in.RefreshToken)
+	_, access, newRefresh, ok, err := d.AuthService.Refresh(r.Context(), in.RefreshToken)
 	if err != nil {
 		d.handleStoreError(w, r, err)
 		return
@@ -422,26 +233,7 @@ func (d *Deps) refresh{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid or expired refresh token"})
 		return
 	}
-	user, err := d.Store.FindAuthByPKString(r.Context(), userPK)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid or expired refresh token"})
-		return
-	}
-	token, err := d.issueToken(user)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	refresh, err := d.Store.CreateRefreshToken(r.Context(), userPK)
-	if err != nil {
-		d.handleStoreError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": token, "refreshToken": refresh})
+	writeJSON(w, http.StatusOK, map[string]any{"token": access, "refreshToken": newRefresh})
 }
 
 func (d *Deps) logout{{ $authType }}(w http.ResponseWriter, r *http.Request) {
@@ -451,7 +243,7 @@ func (d *Deps) logout{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 	// Logout is fire-and-forget: an unreadable body still answers 204.
 	data, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	_ = json.Unmarshal(data, &in)
-	if err := d.Store.RevokeRefreshToken(r.Context(), in.RefreshToken); err != nil {
+	if err := d.AuthService.Logout(r.Context(), in.RefreshToken); err != nil {
 		d.handleStoreError(w, r, err)
 		return
 	}
@@ -473,22 +265,27 @@ func (d *Deps) oauth{{ $scheme }}Config() *oauth2.Config {
 		clientSecret = "not-configured"
 	}
 {{- if eq $pname "google" }}
-	return &oauth2.Config{
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		Endpoint:     google.Endpoint,
-		RedirectURL:  "",
-		Scopes:       []string{"openid", "email", "profile"},
-	}
+	endpoint := google.Endpoint
 {{- else }}
+	endpoint := endpoints.GitHub
+{{- end }}
+	if d.Cfg.OAuth{{ $scheme }}AuthURL != "" {
+		endpoint.AuthURL = d.Cfg.OAuth{{ $scheme }}AuthURL
+	}
+	if d.Cfg.OAuth{{ $scheme }}TokenURL != "" {
+		endpoint.TokenURL = d.Cfg.OAuth{{ $scheme }}TokenURL
+	}
+	scopes := []string{"openid", "email", "profile"}
+{{- if eq $pname "github" }}
+	scopes = []string{"user:email"}
+{{- end }}
 	return &oauth2.Config{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
-		Endpoint:     endpoints.GitHub,
+		Endpoint:     endpoint,
 		RedirectURL:  "",
-		Scopes:       []string{"user:email"},
+		Scopes:       scopes,
 	}
-{{- end }}
 }
 
 func (d *Deps) oauth{{ $scheme }}Start(w http.ResponseWriter, r *http.Request) {
@@ -496,10 +293,11 @@ func (d *Deps) oauth{{ $scheme }}Start(w http.ResponseWriter, r *http.Request) {
 	conf.RedirectURL = oauthRedirectURL(r, "/api/{{ $authRoute }}/oauth/{{ $pname }}-callback")
 	state := store.NewUUID()
 	http.SetCookie(w, &http.Cookie{
-		Name:     "oauth_state",
+		Name:     "oauth_state_{{ $pname }}",
 		Value:    state,
 		Path:     "/api/{{ $authRoute }}/oauth",
 		HttpOnly: true,
+		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   600,
 	})
@@ -510,8 +308,15 @@ func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request
 	fail := func(status int, message string) {
 		writeJSON(w, status, map[string]any{"message": message})
 	}
-	cookie, err := r.Cookie("oauth_state")
-	if err != nil || cookie.Value == "" || cookie.Value != r.URL.Query().Get("state") {
+	cookie, err := r.Cookie("oauth_state_{{ $pname }}")
+	// State is single-use: clear the cookie whatever happens next.
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oauth_state_{{ $pname }}",
+		Path:     "/api/{{ $authRoute }}/oauth",
+		HttpOnly: true,
+		MaxAge:   -1,
+	})
+	if err != nil || cookie.Value == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(r.URL.Query().Get("state"))) != 1 {
 		fail(http.StatusUnauthorized, "External authentication failed")
 		return
 	}
@@ -522,12 +327,13 @@ func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request
 	}
 	conf := d.oauth{{ $scheme }}Config()
 	conf.RedirectURL = oauthRedirectURL(r, "/api/{{ $authRoute }}/oauth/{{ $pname }}-callback")
-	tok, err := conf.Exchange(r.Context(), code)
+	exchangeCtx := context.WithValue(r.Context(), oauth2.HTTPClient, &http.Client{Timeout: 10 * time.Second})
+	tok, err := conf.Exchange(exchangeCtx, code)
 	if err != nil {
 		fail(http.StatusUnauthorized, "External authentication failed")
 		return
 	}
-	email, err := d.fetch{{ $scheme }}Email(r.Context(), conf, tok)
+	email, err := d.fetch{{ $scheme }}Email(exchangeCtx, conf, tok)
 	if err != nil {
 		fail(http.StatusUnauthorized, "External authentication failed")
 		return
@@ -536,12 +342,12 @@ func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request
 		fail(http.StatusBadRequest, "External account has no email address")
 		return
 	}
-	user, err := d.loginOrRegisterExternal(r.Context(), email)
+	user, err := d.AuthService.LoginOrRegisterExternal(r.Context(), email)
 	if err != nil {
 		d.handleStoreError(w, r, err)
 		return
 	}
-	token, err := d.issueToken(user)
+	token, err := d.AuthService.IssueToken(user)
 	if err != nil {
 		d.handleStoreError(w, r, err)
 		return
@@ -557,7 +363,7 @@ func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request
 {{- if eq $pname "google" }}
 func (d *Deps) fetch{{ $scheme }}Email(ctx context.Context, conf *oauth2.Config, tok *oauth2.Token) (string, error) {
 	client := conf.Client(ctx, tok)
-	resp, err := client.Get("https://openidconnect.googleapis.com/v1/userinfo")
+	resp, err := client.Get(d.Cfg.OAuth{{ $scheme }}UserInfoURL)
 	if err != nil {
 		return "", err
 	}
@@ -566,17 +372,24 @@ func (d *Deps) fetch{{ $scheme }}Email(ctx context.Context, conf *oauth2.Config,
 		return "", fmt.Errorf("userinfo status %d", resp.StatusCode)
 	}
 	var info struct {
-		Email string `json:"email"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"email_verified"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		return "", err
+	}
+	// Only a provider-verified address may sign in or link an account:
+	// an unverified email would let anyone register it at the provider
+	// and take over the matching local account.
+	if !info.EmailVerified {
+		return "", nil
 	}
 	return info.Email, nil
 }
 {{- else }}
 func (d *Deps) fetch{{ $scheme }}Email(ctx context.Context, conf *oauth2.Config, tok *oauth2.Token) (string, error) {
 	client := conf.Client(ctx, tok)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.Cfg.OAuth{{ $scheme }}UserInfoURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -597,13 +410,11 @@ func (d *Deps) fetch{{ $scheme }}Email(ctx context.Context, conf *oauth2.Config,
 	if err := json.NewDecoder(resp.Body).Decode(&emails); err != nil {
 		return "", err
 	}
-	var fallback string
+	// Only verified addresses may sign in: an unverified GitHub email
+	// (anyone can add one) must never identify a local account.
 	for _, e := range emails {
 		if e.Primary && e.Verified && e.Email != "" {
 			return e.Email, nil
-		}
-		if fallback == "" && e.Email != "" {
-			fallback = e.Email
 		}
 	}
 	for _, e := range emails {
@@ -611,7 +422,7 @@ func (d *Deps) fetch{{ $scheme }}Email(ctx context.Context, conf *oauth2.Config,
 			return e.Email, nil
 		}
 	}
-	return fallback, nil
+	return "", nil
 }
 {{- end }}
 {{- end }}
@@ -622,36 +433,6 @@ func oauthRedirectURL(r *http.Request, path string) string {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host + path
-}
-
-func (d *Deps) loginOrRegisterExternal(ctx context.Context, email string) (*store.{{ $authType }}, error) {
-	user, err := d.Store.FindAuthByEmail(ctx, email)
-	if err != nil {
-		return nil, err
-	}
-	if user != nil {
-		if !d.isConfirmed(user) {
-			d.setConfirmed(user)
-			if err := d.Store.UpdateAuth(ctx, user); err != nil {
-				return nil, err
-			}
-		}
-		return user, nil
-	}
-	hash, err := authn.HashPassword(store.NewUUID())
-	if err != nil {
-		return nil, err
-	}
-	user = d.newAuthUser(email, hash)
-	d.setConfirmed(user)
-	if err := d.Store.InsertAuth(ctx, user); err != nil {
-		var conflict *store.ConflictError
-		if errors.As(err, &conflict) && conflict.Code == "UNIQUE_CONFLICT" {
-			return d.Store.FindAuthByEmail(ctx, email)
-		}
-		return nil, err
-	}
-	return user, nil
 }
 
 func registerAuthRoutes(mux *http.ServeMux, d *Deps) {

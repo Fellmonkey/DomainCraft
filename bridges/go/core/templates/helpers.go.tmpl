@@ -69,8 +69,8 @@ Decimal({{ printf "%q" $f.DefaultValue }})
 {{- $acc := printf "%s.%s" .Recv ($f.Name | pascalcase) -}}
 {{- if $f.IsArray -}}
 {{- if $f.IsEnum }}sliceStrings({{ $acc }})
-{{- else if eq ($f.ArrayElementType) "decimal" }}numericsOf({{ $acc }})
-{{- else if eq ($f.ArrayElementType) "date" }}stringsToDates({{ $acc }})
+{{- else if eq ($f.ArrayElementType) "decimal" }}domain.NumericsOf({{ $acc }})
+{{- else if eq ($f.ArrayElementType) "date" }}domain.StringsToDates({{ $acc }})
 {{- else }}{{ $acc }}{{ end }}
 {{- else if $f.IsEnum -}}
 {{- if $f.IsNullable }}strVal({{ $acc }})
@@ -116,10 +116,20 @@ derefValue({{ $acc }})
 {{- /* C# parity: [Required] on a non-nullable value type (int/bool/decimal/
      datetime) never fires — a missing JSON value binds to zero. Only
      reference-like fields (string/enum/uuid/date/array/json) can be absent. */ -}}
-{{- if and (not $partial) (or $f.IsText $f.IsEnum $f.IsUuid $f.IsDate $f.IsArray $f.IsJson $f.IsJsonB) }}
+{{- if not $partial }}
+{{- if or $f.IsText $f.IsEnum $f.IsUuid $f.IsDate }}
+	if {{ $acc }} == nil || *{{ $acc }} == "" {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if or $f.IsJson $f.IsJsonB }}
+	if len({{ $acc }}) == 0 {
+		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
+	}
+{{- else if $f.IsArray }}
 	if {{ $acc }} == nil {
 		errs = append(errs, FieldError{Field: "{{ $camel }}", Code: {{ $code }}, Message: {{ $msg }}})
 	}
+{{- end }}
 {{- end }}
 {{- else if eq .Kind "email" }}
 	if {{ $acc }} != nil && *{{ $acc }} != "" && !validEmail(*{{ $acc }}) {
@@ -178,6 +188,20 @@ derefValue({{ $acc }})
 			break
 		}
 	}
+{{- else if eq ($f.ArrayElementType) "date" }}
+	for _, el := range {{ $acc }} {
+		if _, err := time.Parse("2006-01-02", el); err != nil {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "DATE", Message: "must be a valid date (YYYY-MM-DD)"})
+			break
+		}
+	}
+{{- else if eq ($f.ArrayElementType) "uuid" }}
+	for _, el := range {{ $acc }} {
+		if !IsUUID(el) {
+			errs = append(errs, FieldError{Field: "{{ $camel }}", Code: "UUID", Message: "must be a valid UUID"})
+			break
+		}
+	}
 {{- end }}
 {{- else if $f.IsEnum }}
 	if {{ $acc }} != nil && *{{ $acc }} != "" {
@@ -224,7 +248,7 @@ derefValue({{ $acc }})
 {{- else if eq $kind "enum" -}}
 "{{ template "enumWireValue" (dict "Values" .EnumValues "Member" (toString $value)) }}"
 {{- else if eq $kind "decimal" -}}
-Decimal({{ printf "%q" (toString $value) }})
+{{- if .Local }}Decimal({{ printf "%q" (toString $value) }}){{ else }}domain.Decimal({{ printf "%q" (toString $value) }}){{ end }}
 {{- else if eq $kind "json" -}}
 json.RawMessage({{ printf "%q" (jsonValue $value) }})
 {{- else if eq $kind "text" -}}

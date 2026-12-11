@@ -105,7 +105,7 @@ func RequireRoles(roles ...string) Middleware {
 				return
 			}
 			if !hasAnyRoleList(r, roles) {
-				writeForbidden(w)
+				writeForbidden(w, r)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -141,18 +141,22 @@ type fixedWindow struct {
 }
 
 // RateLimiter is an in-memory per-IP limiter: fixed window counters, or a
-// sliding log of timestamps when policy is "sliding".
+// sliding log of timestamps when policy is "sliding". X-Forwarded-For is
+// honored only when the direct peer is a configured trusted proxy
+// (TRUSTED_PROXIES; "*" trusts all). Expired per-IP entries are swept when
+// the maps grow past a cap so spoofed IPs cannot grow memory unboundedly.
 type RateLimiter struct {
-	policy string
-	permit int
-	window time.Duration
+	policy  string
+	permit  int
+	window  time.Duration
+	trusted []string
 
 	mu    sync.Mutex
 	fixed map[string]*fixedWindow
 	log   map[string][]time.Time
 }
 
-func NewRateLimiter(policy string, permit int, windowSeconds int) *RateLimiter {
+func NewRateLimiter(policy string, permit int, windowSeconds int, trustedProxies []string) *RateLimiter {
 	if permit <= 0 {
 		permit = 100
 	}
@@ -160,31 +164,67 @@ func NewRateLimiter(policy string, permit int, windowSeconds int) *RateLimiter {
 		windowSeconds = 60
 	}
 	return &RateLimiter{
-		policy: policy,
-		permit: permit,
-		window: time.Duration(windowSeconds) * time.Second,
-		fixed:  map[string]*fixedWindow{},
-		log:    map[string][]time.Time{},
+		policy:  policy,
+		permit:  permit,
+		window:  time.Duration(windowSeconds) * time.Second,
+		trusted: trustedProxies,
+		fixed:   map[string]*fixedWindow{},
+		log:     map[string][]time.Time{},
 	}
 }
 
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if first := strings.TrimSpace(strings.Split(xff, ",")[0]); first != "" {
-			return first
-		}
-	}
+func (l *RateLimiter) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	trusted := false
+	for _, p := range l.trusted {
+		if p == "*" || p == host {
+			trusted = true
+			break
+		}
+	}
+	if trusted {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			if first := strings.TrimSpace(strings.Split(xff, ",")[0]); first != "" {
+				return first
+			}
+		}
 	}
 	return host
+}
+
+func (l *RateLimiter) sweep(now time.Time) {
+	if len(l.fixed) > 4096 {
+		for ip, st := range l.fixed {
+			if now.Sub(st.start) >= l.window {
+				delete(l.fixed, ip)
+			}
+		}
+	}
+	if len(l.log) > 4096 {
+		cutoff := now.Add(-l.window)
+		for ip, hits := range l.log {
+			kept := hits[:0]
+			for _, ts := range hits {
+				if ts.After(cutoff) {
+					kept = append(kept, ts)
+				}
+			}
+			if len(kept) == 0 {
+				delete(l.log, ip)
+			} else {
+				l.log[ip] = kept
+			}
+		}
+	}
 }
 
 // Middleware rejects over-limit requests with 429 + Retry-After.
 func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if retryAfter, limited := l.allow(clientIP(r), time.Now()); limited {
+		if retryAfter, limited := l.allow(l.clientIP(r), time.Now()); limited {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			writeOperationError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many requests")
 			return
@@ -196,6 +236,7 @@ func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 func (l *RateLimiter) allow(ip string, now time.Time) (int, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.sweep(now)
 	if l.policy == "sliding" {
 		cutoff := now.Add(-l.window)
 		hits := l.log[ip]
@@ -255,11 +296,7 @@ func CORS(origins []string) Middleware {
 			if isPreflight {
 				if allowed {
 					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-					reqHeaders := r.Header.Get("Access-Control-Request-Headers")
-					if reqHeaders == "" {
-						reqHeaders = "Authorization, Content-Type, X-Api-Version"
-					}
-					w.Header().Set("Access-Control-Allow-Headers", reqHeaders)
+					w.Header().Set("Access-Control-Allow-Headers", filterPreflightHeaders(r.Header.Get("Access-Control-Request-Headers")))
 					w.Header().Set("Access-Control-Max-Age", "86400")
 				}
 				w.WriteHeader(http.StatusNoContent)
@@ -268,6 +305,51 @@ func CORS(origins []string) Middleware {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// filterPreflightHeaders intersects the requested headers with the API's
+// allowlist instead of reflecting them verbatim.
+func filterPreflightHeaders(requested string) string {
+	allowed := map[string]bool{
+		"authorization": true, "content-type": true, "x-api-version": true,
+		"if-match": true, "accept": true, "origin": true,
+	}
+	var out []string
+	for _, h := range strings.Split(requested, ",") {
+		h = strings.TrimSpace(h)
+		if h != "" && allowed[strings.ToLower(h)] {
+			out = append(out, h)
+		}
+	}
+	if len(out) == 0 {
+		return "Authorization, Content-Type, X-Api-Version"
+	}
+	return strings.Join(out, ", ")
+}
+
+// RequestLogger logs one structured line per request (method, path, status,
+// duration). User identity is intentionally not logged here.
+func RequestLogger(logger *slog.Logger) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r)
+			if logger != nil {
+				logger.Info("http request", "method", r.Method, "path", r.URL.Path, "status", rec.status, "duration_ms", time.Since(start).Milliseconds())
+			}
+		})
+	}
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
 }
 
 func originAllowed(origins []string, origin string) (allowed bool, wildcard bool) {
