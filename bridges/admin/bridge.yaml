@@ -53,5 +53,13 @@ templates:
     target: "admin/jobs.html"
 
   - for: project
+    source: templates/activity.html.tmpl
+    target: "admin/activity.html"
+
+  - for: project
+    source: templates/settings.html.tmpl
+    target: "admin/settings.html"
+
+  - for: project
     source: templates/docker-compose.override.yml.tmpl
     target: "docker-compose.override.yml"

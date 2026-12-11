@@ -12,14 +12,29 @@
   <style>
     .dc-ent-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
     .dc-ent-sort-chev { flex: none; transform-origin: 50% 50%; transition: transform 180ms var(--dc-ease), opacity 180ms var(--dc-ease), color 180ms var(--dc-ease); }
+    .dc-ent2-cell { cursor: text; }
+    .dc-ent2-cell-input { box-sizing: border-box; width: 100%; min-width: 120px; height: 32px; padding: 0 8px; border: 1px solid var(--dc-primary); border-radius: var(--dc-radius); background: var(--dc-surface); color: var(--dc-text); font: inherit; font-size: 13px; transition: border-color 180ms var(--dc-ease); }
+    .dc-ent2-cell-input:focus { outline: none; border-color: var(--dc-primary); box-shadow: 0 0 0 3px rgba(96, 106, 179, 0.16); }
+    .dc-ent2-cell-check { width: 16px; height: 16px; min-width: 0; padding: 0; accent-color: var(--dc-primary); cursor: pointer; }
+    .dc-ent2-drawer-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(24, 26, 35, 0.45); animation: dc-ent2-fade 200ms var(--dc-ease); }
+    .dc-ent2-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 91; width: min(640px, 92vw); height: 100dvh; overflow-y: auto; box-sizing: border-box; padding: 20px 24px 32px; background: var(--dc-surface); border-left: 1px solid var(--dc-border-strong); box-shadow: var(--dc-shadow-pop); color: var(--dc-text); animation: dc-ent2-drawer-in 200ms var(--dc-ease); }
+    .dc-ent2-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .dc-ent2-drawer-title { margin: 0; font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; color: var(--dc-text); }
+    @keyframes dc-ent2-drawer-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+    @keyframes dc-ent2-fade { from { opacity: 0; } to { opacity: 1; } }
     @media (hover: hover) and (pointer: fine) {
       .dc-ent-sort:hover { color: var(--dc-text); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .dc-ent2-drawer { animation: none; }
+      .dc-ent2-drawer-backdrop { animation: dc-ent2-fade 120ms ease-out; }
     }
   </style>
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.data('entityList', () => ({
         items: [], loading: true, loadError: '', showModal: false, editingItem: null, form: {}, saving: false,
+        editingCell: null, editingValue: null, cellSaving: false,
         alert: { show: false, message: '', type: 'success' }, relatedData: {}, fileNames: {}, filePreviews: {}, jsonErrors: {},
         fkQuery: {}, fkOptions: {}, fkOpen: {}, presetFilters: [], duplicatingId: null,
         selectedIds: [], viewItem: null, viewTab: 'details', viewFiles: {}, viewRelations: {},
@@ -34,6 +49,18 @@
           '{{ .Name }}'
           {{- end }}
         ],
+        EDITABLE: {
+          {{- $firstEdit := true -}}
+          {{- range .Entity.Fields -}}
+          {{- $kind := "" -}}
+          {{- if .IsBoolean }}{{ $kind = "checkbox" }}{{ else if .IsDate }}{{ $kind = "date" }}{{ else if .IsDateTime }}{{ $kind = "datetime-local" }}{{ else if .IsNumeric }}{{ $kind = "number" }}{{ else if or .IsString .IsTextOnly }}{{ $kind = "text" }}{{ end -}}
+          {{- if and $kind (not .IsPrimary) (not .IsReadonly) (not .IsHidden) (not (.IsFeatureField)) (not .IsRelation) (not .IsArray) (not .IsEnum) (not .IsJson) (ne .DatabaseType "file") -}}
+          {{- if not $firstEdit }}, {{ end -}}
+          {{- $firstEdit = false -}}
+          '{{ .Name }}': { kind: '{{ $kind }}' }
+          {{- end -}}
+          {{- end }}
+        },
         RELATIONS: {
           {{- $firstRel := true -}}
           {{- range $r := .Entity.RelationsOut -}}
@@ -132,6 +159,92 @@
           else { this.sortField = ''; this.sortDir = ''; }
           this.page = 1;
           this.load();
+        },
+
+        isEditable(field) { return !!((this.EDITABLE || {})[field]); },
+
+        isEditing(item, field) {
+          if (!this.editingCell || !item) return false;
+          return String(this.editingCell.id) === String(item.id ?? item.Id ?? '') && this.editingCell.field === field;
+        },
+
+        cellKind(field) {
+          const meta = (this.EDITABLE || {})[field];
+          return meta ? meta.kind : '';
+        },
+
+        startCellEdit(item, field, ev) {
+          if (!this.isEditable(field) || this.cellSaving || this.isEditing(item, field)) return;
+          const kind = this.cellKind(field);
+          let value = item[field];
+          if (kind === 'checkbox') value = !!value;
+          else if (kind === 'date' && value != null && value !== '') value = String(value).slice(0, 10);
+          else if (kind === 'datetime-local' && value != null && value !== '') value = String(value).slice(0, 16);
+          else if (value == null) value = '';
+          this.editingCell = { id: item.id ?? item.Id, field: field };
+          this.editingValue = value;
+          const cell = ev && ev.currentTarget ? ev.currentTarget : null;
+          this.$nextTick(() => {
+            const input = cell ? cell.querySelector('input') : document.querySelector('[data-dc-ent2-input]');
+            if (input) { input.focus(); if (input.select) input.select(); }
+          });
+        },
+
+        cancelCellEdit() {
+          this.editingCell = null;
+          this.editingValue = null;
+        },
+
+        async saveCellEdit(item, field) {
+          if (!this.editingCell || !this.isEditing(item, field) || this.cellSaving) return;
+          const kind = this.cellKind(field);
+          let value = this.editingValue;
+          if (kind === 'checkbox') value = !!value;
+          else if (kind === 'number') {
+            if (value === '' || value == null) value = null;
+            else {
+              value = Number(value);
+              if (isNaN(value)) {
+                this.alert = { show: true, message: 'Invalid number for ' + field, type: 'error' };
+                this.cancelCellEdit();
+                return;
+              }
+            }
+          } else if (kind === 'datetime-local') {
+            if (value) {
+              const parsed = new Date(value);
+              value = isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+            } else value = null;
+          } else if (kind === 'date') {
+            value = value ? String(value) : null;
+          } else {
+            value = value === '' || value == null ? null : String(value);
+          }
+          const originalValue = item[field];
+          if (value === originalValue) { this.cancelCellEdit(); return; }
+          const id = item.id ?? item.Id;
+          this.cellSaving = true;
+          this.editingCell = null;
+          item[field] = value;
+          try {
+            const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+            const r = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ [field]: value }) });
+            if (r && r.ok) {
+              const saved = await r.json().catch(() => null);
+              if (saved && typeof saved === 'object' && field in saved) item[field] = saved[field];
+            } else {
+              item[field] = originalValue;
+              const e = r ? await r.json().catch(() => ({})) : {};
+              this.alert = { show: true, message: e.message || 'Save failed', type: 'error' };
+              setTimeout(() => this.alert.show = false, 3000);
+            }
+          } catch(e) {
+            item[field] = originalValue;
+            this.alert = { show: true, message: e.message, type: 'error' };
+            setTimeout(() => this.alert.show = false, 3000);
+          }
+          this.editingValue = null;
+          this.cellSaving = false;
         },
 
         badgeClass(v) {
@@ -433,15 +546,12 @@
 
         closeView() {
           this.viewItem = null; this.focusedId = ''; this.viewTab = 'details'; this.viewFiles = {}; this.viewRelations = {};
-          const el = document.getElementById('viewModal');
-          if (el) { const m = zUIkit.modal(el); if (m) m.hide(); }
         },
 
         openView(item) {
           this.viewItem = item;
           this.viewTab = 'details'; this.viewFiles = {}; this.viewRelations = {};
           this.loadViewFiles(item);
-          this.$nextTick(() => zUIkit.modal(document.getElementById('viewModal')).show());
         },
 
         async loadViewFiles(item) {
@@ -751,12 +861,15 @@
                       <td><input type="checkbox" :checked="isSelected(item)" @change="toggleSelect(item)" style="cursor: pointer;"></td>
                       {{- range .Entity.Fields }}
                       {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
+                      {{- $cellEditable := and (not .IsReadonly) (not .IsEnum) (not .IsJson) (not .IsArray) (ne .DatabaseType "file") (or .IsBoolean .IsDate .IsDateTime .IsNumeric .IsString .IsTextOnly) -}}
                       {{- if .IsRelation }}
                       <td>
                         <template x-if="item.{{ .Name }}">
                           <a class="dc-badge b-neutral" style="text-decoration: none;" :href="fkHref('{{ .Name }}', item.{{ .Name }})"><span class="dc-badge-dot"></span><span x-text="fkLabel(item, '{{ .Name }}')"></span></a>
                         </template>
                       </td>
+                      {{- else if and .IsBoolean $cellEditable }}
+                      <td class="dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="checkbox" class="dc-ent2-cell-input dc-ent2-cell-check" data-dc-ent2-input x-model="editingValue" @change="editingValue = $event.target.checked; saveCellEdit(item, '{{ .Name }}')" @blur="saveCellEdit(item, '{{ .Name }}')" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span class="dc-badge b-success" x-show="item.{{ .Name }}"><span class="dc-badge-dot"></span>Yes</span><span class="dc-badge b-neutral" x-show="!item.{{ .Name }}"><span class="dc-badge-dot"></span>No</span></template></td>
                       {{- else if .IsBoolean }}
                       <td><span class="dc-badge b-success" x-show="item.{{ .Name }}"><span class="dc-badge-dot"></span>Yes</span><span class="dc-badge b-neutral" x-show="!item.{{ .Name }}"><span class="dc-badge-dot"></span>No</span></td>
                       {{- else if .IsArray }}
@@ -765,14 +878,22 @@
                       <td x-text="item.{{ .Name }} ? JSON.stringify(item.{{ .Name }}) : ''" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></td>
                       {{- else if .IsEnum }}
                       <td><span class="dc-badge" :class="badgeClass(item.{{ .Name }})"><span class="dc-badge-dot"></span><span x-text="item.{{ .Name }}"></span></span></td>
+                      {{- else if and .IsDate $cellEditable }}
+                      <td class="dc-mono dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="date" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="fmtDate(item.{{ .Name }})"></span></template></td>
                       {{- else if .IsDate }}
                       <td class="dc-mono" x-text="fmtDate(item.{{ .Name }})"></td>
+                      {{- else if and .IsDateTime $cellEditable }}
+                      <td class="dc-mono dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="datetime-local" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="fmtDateTime(item.{{ .Name }})"></span></template></td>
                       {{- else if .IsDateTime }}
                       <td class="dc-mono" x-text="fmtDateTime(item.{{ .Name }})"></td>
                       {{- else if .IsUuid }}
                       <td class="dc-mono" x-text="item.{{ .Name }}"></td>
+                      {{- else if and .IsNumeric $cellEditable }}
+                      <td class="num dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="number" step="any" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="item.{{ .Name }}"></span></template></td>
                       {{- else if .IsNumeric }}
                       <td class="num" x-text="item.{{ .Name }}"></td>
+                      {{- else if and (or .IsString .IsTextOnly) $cellEditable }}
+                      <td class="dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="text" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="item.{{ .Name }}"></span></template></td>
                       {{- else }}
                       <td x-text="item.{{ .Name }}"></td>
                       {{- end }}
@@ -850,14 +971,20 @@
         </div>
       </div>
 
-      <div class="z-modal" id="viewModal" data-z-modal>
-        <div class="z-modal-dialog z-modal-body" style="border-radius: var(--dc-radius); max-width: 760px;">
-          <div class="z-modal-header" style="padding: 1.5rem 1.5rem 0;">
-            <h2 class="z-modal-title" style="font-size: 1.125rem; font-weight: 600;" x-text="viewItem ? '{{ .Entity.Name }} · ' + (viewItem.name || viewItem.Name || viewItem.email || viewItem.title || viewItem.Title || viewItem.id || viewItem.Id) : ''"></h2>
-            <p class="dc-mono" style="margin: 0.25rem 0 0; color: var(--dc-text-3);" x-text="viewItem ? (viewItem.id || viewItem.Id || '') : ''"></p>
-            <button class="z-modal-close" type="button" @click="closeView()"></button>
+      <template x-if="viewItem">
+        <div>
+          <div class="dc-ent2-drawer-backdrop" @click="closeView()"></div>
+          <aside class="dc-ent2-drawer" role="dialog" aria-modal="true" aria-label="Row details" @keydown.escape.window="closeView()">
+          <div class="dc-ent2-drawer-head">
+            <div style="min-width: 0;">
+              <h2 class="dc-ent2-drawer-title" x-text="viewItem ? '{{ .Entity.Name }} · ' + (viewItem.name || viewItem.Name || viewItem.email || viewItem.title || viewItem.Title || viewItem.id || viewItem.Id) : ''"></h2>
+              <p class="dc-mono" style="margin: 0.25rem 0 0; color: var(--dc-text-3);" x-text="viewItem ? (viewItem.id || viewItem.Id || '') : ''"></p>
+            </div>
+            <button type="button" class="dc-icon-btn" @click="closeView()" aria-label="Close details" title="Close">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+            </button>
           </div>
-          <div class="z-modal-body" style="padding: 1.5rem;">
+          <div>
             <div class="dc-tabs dc-side-tabs" role="tablist" aria-label="Row details">
               <button type="button" role="tab" :aria-selected="viewTab === 'details'" :class="viewTab === 'details' && 'active'" @click="viewTab = 'details'">Details</button>
               <button type="button" role="tab" :aria-selected="viewTab === 'raw'" :class="viewTab === 'raw' && 'active'" @click="viewTab = 'raw'">Raw JSON</button>
@@ -930,8 +1057,9 @@
               </template>
             </div>
           </div>
+          </aside>
         </div>
-      </div>
+      </template>
     </main>
   </div>
   {{ template "scripts" }}

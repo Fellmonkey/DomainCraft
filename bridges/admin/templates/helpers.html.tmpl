@@ -476,6 +476,21 @@
   }
   .dc-cmdk-badge { flex: none; font-size: 12px; color: var(--dc-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .dc-cmdk-time { flex: none; font-size: 12px; color: var(--dc-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dc-cmdk-recgroup { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px 2px; font-size: 12px; font-weight: 600; color: var(--dc-text-2); }
+  .dc-shortcuts-panel { max-width: 420px; }
+  .dc-shortcuts { padding: 4px 8px 16px; }
+  .dc-shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 7px 12px; font-size: 13px; color: var(--dc-text-2); }
+  .dc-shortcut-keys { display: flex; gap: 4px; flex: none; }
+  .dc-cmdk-kbd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--dc-text-2);
+    background: var(--dc-surface-2);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    padding: 0 6px;
+    line-height: 18px;
+  }
 
   @media (hover: hover) and (pointer: fine) {
     .dc-cmdk-item:hover { background: var(--dc-surface-2); }
@@ -1020,13 +1035,14 @@
 {{- else if eq .Active "database" }}{{- $crumb = "Schema" -}}
 {{- else if eq .Active "storage" }}{{- $crumb = "Storage" -}}
 {{- else if eq .Active "jobs" }}{{- $crumb = "Jobs and Events" -}}
+{{- else if eq .Active "activity" }}{{- $crumb = "Activity" -}}
 {{- else if eq .Active "api" }}{{- $crumb = "API Explorer" -}}
 {{- else if eq .Active "checks" }}{{- $crumb = "Domain checks" -}}
 {{- end -}}
 {{- range .Project.Entities -}}{{- if eq .Name $.Active }}{{- $crumb = .NamePlural -}}{{- $parent = "Database" -}}{{- end -}}{{- end -}}
 <header class="dc-topbar"
   x-data="{
-    q: '', open: false, sel: 0,
+    q: '', open: false, shortcutsOpen: false, sel: 0,
     pages: [
       { label: 'Overview', href: 'index.html', group: 'Console' },
       {{- if .Project.HasAuth }}
@@ -1036,12 +1052,14 @@
       { label: 'API Explorer', href: 'api.html', group: 'Database' },
       { label: 'Domain checks', href: 'checks.html', group: 'Database' },
       { label: 'Storage', href: 'storage.html', group: 'Storage' },
-      { label: 'Jobs and Events', href: 'jobs.html', group: 'Automation' }
+      { label: 'Jobs and Events', href: 'jobs.html', group: 'Automation' },
+      { label: 'Activity', href: 'activity.html', group: 'Automation' }
     ],
     entities: [
       {{- range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}{ label: '{{ $e.NamePlural }}', href: '{{ lower $e.NamePlural }}.html', plural: '{{ lower $e.NamePlural }}', fields: {{ len $e.Fields }}, initial: '{{ printf "%.1s" $e.Name | upper }}' }{{ end }}
     ],
     recordCounts: {}, recordsLoaded: false, recordsLoading: false, recent: [],
+    recordGroupsCache: [], recordQuery: '', recSearchLoading: false, _recordTimer: null, _recordSeq: 0,
     apiBase: (window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api').replace(/\/+$/, ''),
     filteredPages() {
       const needle = this.q.trim().toLowerCase();
@@ -1063,9 +1081,89 @@
     recentOffset() { return this.q.trim() ? 0 : this.recentItems().length; },
     visibleItems() {
       const rec = this.q.trim() ? [] : this.recentItems();
-      return rec.concat(this.filteredPages(), this.filteredEntities());
+      return rec.concat(this.filteredPages(), this.filteredEntities(), this.recordFlatItems());
     },
     filteredItems() { return this.visibleItems(); },
+    recordGroupsForQuery() {
+      const needle = this.q.trim();
+      if (needle.length < 2 || needle !== this.recordQuery) return [];
+      return this.recordGroupsCache;
+    },
+    recordFlatItems() {
+      const out = [];
+      this.recordGroupsForQuery().forEach((g) => { g.hits.forEach((h) => out.push(h)); });
+      return out;
+    },
+    recordsBase() { return this.recentOffset() + this.filteredPages().length + this.filteredEntities().length; },
+    recordShortId(id) {
+      const s = String(id || '');
+      return s.length > 8 ? s.slice(0, 8) + '…' : s;
+    },
+    recordLabel(row) {
+      const candidates = ['name', 'title', 'email', 'slug'];
+      for (const c of candidates) {
+        const cap = c.charAt(0).toUpperCase() + c.slice(1);
+        let v = row[c];
+        if (v === null || v === undefined || v === '') v = row[cap];
+        if (v !== null && v !== undefined && v !== '') return String(v);
+      }
+      const id = row.id !== undefined ? row.id : row.Id;
+      return this.recordShortId(id === null || id === undefined ? '' : String(id));
+    },
+    scheduleRecordSearch() {
+      if (this._recordTimer) clearTimeout(this._recordTimer);
+      this._recordTimer = setTimeout(() => { this.searchRecords(this.q.trim()); }, 250);
+    },
+    async searchRecords(query) {
+      if (!query || query.length < 2) return;
+      if (query === this.recordQuery) return;
+      const seq = ++this._recordSeq;
+      this.recSearchLoading = true;
+      const base = this.apiBase.replace(/\/+$/, '');
+      const results = await Promise.all(this.entities.map(async (ent) => {
+        try {
+          const url = base + '/' + ent.plural + '?search=' + encodeURIComponent(query) + '&pageSize=3';
+          let r = null;
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') r = await auth.api(url);
+          else r = await fetch(url);
+          if (!r || !r.ok) return null;
+          const d = await r.json();
+          const rows = Array.isArray(d) ? d : (d && Array.isArray(d.items) ? d.items : (d && Array.isArray(d.Items) ? d.Items : []));
+          const hits = [];
+          for (const row of rows.slice(0, 3)) {
+            const id = row && row.id !== undefined ? row.id : (row && row.Id);
+            if (id === null || id === undefined) continue;
+            const idStr = String(id);
+            hits.push({ id: idStr, label: this.recordLabel(row), plural: ent.plural, href: ent.plural + '.html?focus=' + encodeURIComponent(idStr), path: '/' + ent.plural + '/' + this.recordShortId(idStr), flatIndex: 0 });
+          }
+          if (!hits.length) return null;
+          return { plural: ent.plural, label: ent.label, initial: ent.initial, hits: hits };
+        } catch (e) { return null; }
+      }));
+      if (seq !== this._recordSeq) return;
+      const groups = results.filter((g) => g !== null);
+      let flat = 0;
+      groups.forEach((g) => { g.hits.forEach((h) => { h.flatIndex = flat; flat++; }); });
+      this.recordQuery = query;
+      this.recordGroupsCache = groups;
+      this.recSearchLoading = false;
+    },
+    isTypingTarget(e) {
+      const t = e ? e.target : null;
+      if (!t) return false;
+      const tag = (t.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+      return !!t.isContentEditable;
+    },
+    focusSearch() {
+      const selectors = ['input[aria-label=&quot;Search rows&quot;]', '.dc-search input[type=&quot;search&quot;]', 'input[type=&quot;search&quot;]'];
+      for (const selector of selectors) {
+        const el = document.querySelector(selector);
+        if (el) { el.focus(); return true; }
+      }
+      return false;
+    },
     pluralPath(item) {
       const p = '/' + item.plural;
       return p.length > 50 ? p.slice(0, 50) + '...' : p;
@@ -1159,7 +1257,18 @@
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
           e.preventDefault();
           if (this.open) { this.open = false; } else { this.openPalette(); }
+          return;
         }
+        if (e.key === 'Escape') {
+          if (this.shortcutsOpen) { this.shortcutsOpen = false; }
+          else if (this.open) { this.open = false; }
+          return;
+        }
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (this.open || this.shortcutsOpen) return;
+        if (this.isTypingTarget(e)) return;
+        if (e.key === '/') { e.preventDefault(); this.focusSearch(); }
+        else if (e.key === '?') { e.preventDefault(); this.shortcutsOpen = true; }
       });
       {{- if .Project.HasAuth }}
       $store.session.load((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api').replace(/\/+$/, '') + '/{{ .Project.Auth.Entity | lowercase }}/me');
@@ -1208,7 +1317,7 @@
   <div class="dc-cmdk" x-show="open" x-cloak>
     <div class="dc-cmdk-backdrop" @click="open = false"></div>
     <div class="dc-cmdk-panel" role="dialog" aria-modal="true" aria-label="Command palette">
-      <input type="text" class="dc-cmdk-input" x-ref="cmdkInput" x-model="q" @input="sel = 0" @keydown.escape.window="open = false" @keydown.arrow-down.prevent="sel = Math.min(sel + 1, filteredItems().length - 1)" @keydown.arrow-up.prevent="sel = Math.max(sel - 1, 0)" @keydown.enter="go(filteredItems()[sel])" placeholder="Type to search pages" aria-label="Search pages" autocomplete="off" />
+      <input type="text" class="dc-cmdk-input" x-ref="cmdkInput" x-model="q" @input="sel = 0; scheduleRecordSearch()" @keydown.escape.window="open = false" @keydown.arrow-down.prevent="sel = Math.min(sel + 1, filteredItems().length - 1)" @keydown.arrow-up.prevent="sel = Math.max(sel - 1, 0)" @keydown.enter="go(filteredItems()[sel])" placeholder="Type to search pages" aria-label="Search pages" autocomplete="off" />
       <div class="dc-cmdk-list">
         <template x-if="!q.trim() && recentItems().length">
           <div>
@@ -1243,9 +1352,39 @@
             </template>
           </div>
         </template>
-        <template x-if="!filteredItems().length"><p class="dc-cmdk-empty">No matching results</p></template>
+        <template x-if="recordGroupsForQuery().length">
+          <div>
+            <div class="dc-cmdk-section">Records</div>
+            <template x-for="group in recordGroupsForQuery()" :key="'recgroup-' + group.plural">
+              <div>
+                <div class="dc-cmdk-recgroup"><span x-text="group.label"></span><span class="dc-cmdk-badge" x-text="group.hits.length + (group.hits.length === 1 ? ' hit' : ' hits')"></span></div>
+                <template x-for="hit in group.hits" :key="'record-' + group.plural + '-' + hit.id">
+                  <button type="button" class="dc-cmdk-item" :class="(recordsBase() + hit.flatIndex) === sel ? 'active' : ''" @click="go(hit)" @mouseenter="sel = recordsBase() + hit.flatIndex">
+                    <span class="dc-cmdk-main"><span class="dc-cmdk-chip" aria-hidden="true" x-text="group.initial || initialOf(group.label)"></span><span class="dc-cmdk-label" x-text="hit.label"></span></span>
+                    <span class="dc-cmdk-path" x-text="hit.path"></span>
+                  </button>
+                </template>
+              </div>
+            </template>
+          </div>
+        </template>
+        <template x-if="recSearchLoading && q.trim().length >= 2"><p class="dc-cmdk-empty">Searching records…</p></template>
+        <template x-if="!filteredItems().length && !recSearchLoading"><p class="dc-cmdk-empty">No matching results</p></template>
       </div>
       <div class="dc-cmdk-foot">&#8593;&#8595; navigate &middot; &#9166; open &middot; esc close</div>
+    </div>
+  </div>
+  <div class="dc-cmdk" x-show="shortcutsOpen" x-cloak>
+    <div class="dc-cmdk-backdrop" @click="shortcutsOpen = false"></div>
+    <div class="dc-cmdk-panel dc-shortcuts-panel" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+      <div class="dc-cmdk-section">Keyboard shortcuts</div>
+      <div class="dc-shortcuts">
+        <div class="dc-shortcut-row"><span>Command palette</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">&#8984;K</span></span></div>
+        <div class="dc-shortcut-row"><span>Search rows</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">/</span></span></div>
+        <div class="dc-shortcut-row"><span>Navigate and open in the palette</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">&#8593;</span><span class="dc-cmdk-kbd">&#8595;</span><span class="dc-cmdk-kbd">&#9166;</span></span></div>
+        <div class="dc-shortcut-row"><span>Close</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">Esc</span></span></div>
+      </div>
+      <div class="dc-cmdk-foot">esc close</div>
     </div>
   </div>
 </header>
@@ -1313,6 +1452,17 @@
       <a href="jobs.html" class="dc-nav-item sidebar-link{{ if eq .Active "jobs" }} active{{ end }}" title="Jobs and Events">
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
         <span class="dc-nav-text">Jobs and Events</span>
+      </a>
+      <a href="activity.html" class="dc-nav-item sidebar-link{{ if eq .Active "activity" }} active{{ end }}" title="Activity">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+        <span class="dc-nav-text">Activity</span>
+      </a>
+    </div>
+    <div class="dc-nav-sep" role="separator"></div>
+    <div class="sidebar-section">
+      <a href="settings.html" class="dc-nav-item sidebar-link{{ if eq .Active "settings" }} active{{ end }}" title="Settings">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="4" y1="21" y2="14"></line><line x1="4" x2="4" y1="10" y2="3"></line><line x1="12" x2="12" y1="21" y2="12"></line><line x1="12" x2="12" y1="8" y2="3"></line><line x1="20" x2="20" y1="21" y2="16"></line><line x1="20" x2="20" y1="12" y2="3"></line><line x1="2" x2="6" y1="14" y2="14"></line><line x1="10" x2="14" y1="8" y2="8"></line><line x1="18" x2="22" y1="16" y2="16"></line></svg>
+        <span class="dc-nav-text">Settings</span>
       </a>
     </div>
   </nav>

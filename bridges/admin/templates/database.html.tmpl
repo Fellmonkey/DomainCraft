@@ -35,8 +35,20 @@
     .dc-db-def-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     .dc-db-def-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--dc-text); }
     .dc-db-def-json { max-height: none; }
+    .dc-db2-graph-card { margin-top: 24px; padding: 20px 24px; border: 1px solid var(--dc-border); border-radius: var(--dc-radius); background: var(--dc-surface); box-shadow: var(--dc-shadow-card); color: var(--dc-text); }
+    .dc-db2-graph-title { margin: 0; }
+    .dc-db2-graph-caption { margin: 4px 0 16px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-db2-graph-scroll { overflow-x: auto; }
+    .dc-db2-svg { display: block; max-width: none; height: auto; font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    .dc-db2-node { cursor: pointer; }
+    .dc-db2-box { fill: var(--dc-surface); stroke: var(--dc-border-strong); transition: stroke 150ms var(--dc-ease); }
+    .dc-db2-name { fill: var(--dc-text); font-size: 13px; font-weight: 600; }
+    .dc-db2-meta { fill: var(--dc-text-3); font-size: 11.5px; }
+    .dc-db2-edge { fill: none; stroke: var(--dc-border-strong); stroke-width: 1.5; }
+    .dc-db2-arrow-head { fill: var(--dc-text-3); }
     @media (hover: hover) and (pointer: fine) {
       .dc-db-card:hover { border-color: var(--dc-border-strong); }
+      .dc-db2-node:hover .dc-db2-box { stroke: var(--dc-primary); }
     }
   </style>
   <script>
@@ -67,6 +79,24 @@
           '{{ lower $e.NamePlural }}': { name: '{{ $e.Name }}', hasRelations: {{ if $e.RelationsOut }}true{{ else }}false{{ end }}, hasEnums: {{ if $eHasEnum }}true{{ else }}false{{ end }}, hasFiles: {{ if $eHasFile }}true{{ else }}false{{ end }}, hasRequired: {{ if $eHasReq }}true{{ else }}false{{ end }} }
           {{- end }}
         },
+        GRAPH_ENTITIES: [
+          {{- range $i, $e := .Project.Entities }}
+          {{- if $i }},{{ end }}
+          { key: '{{ lower $e.NamePlural }}', name: '{{ $e.Name }}', fields: {{ len $e.Fields }} }
+          {{- end }}
+        ],
+        GRAPH_EDGES: [
+          {{- $firstEdge := true -}}
+          {{- range $e := .Project.Entities -}}
+          {{- range $r := $e.RelationsOut -}}
+          {{- if and $r.TargetEntity (not $r.IsMany) -}}
+          {{- if not $firstEdge }},{{ end }}
+          { from: '{{ lower $e.NamePlural }}', to: '{{ lower $r.TargetEntity.NamePlural }}', field: '{{ $r.FieldName }}' }
+          {{- $firstEdge = false -}}
+          {{- end -}}
+          {{- end -}}
+          {{- end }}
+        ],
         apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
         countOf(data) {
           if (data && typeof data.totalCount === 'number') return data.totalCount;
@@ -97,6 +127,81 @@
           return true;
         },
         anyVisible() { return Object.keys(this.metas).some((k) => this.entityVisible(k)); },
+        hasGraphEdges() { return (this.GRAPH_EDGES || []).length > 0; },
+        layoutGraphColumns() {
+          const known = {};
+          (this.GRAPH_ENTITIES || []).forEach((e) => { known[e.key] = true; });
+          const deps = {};
+          (this.GRAPH_ENTITIES || []).forEach((e) => { deps[e.key] = []; });
+          (this.GRAPH_EDGES || []).forEach((edge) => {
+            if (edge.from === edge.to) return;
+            if (!known[edge.to] || !deps[edge.from]) return;
+            if (!deps[edge.from].includes(edge.to)) deps[edge.from].push(edge.to);
+          });
+          let remaining = (this.GRAPH_ENTITIES || []).map((e) => e.key);
+          const placed = new Set();
+          const columns = [];
+          while (remaining.length) {
+            const ready = remaining.filter((k) => (deps[k] || []).every((t) => placed.has(t) || !known[t]));
+            if (!ready.length) { columns.push(remaining.slice()); break; }
+            columns.push(ready.slice());
+            ready.forEach((k) => placed.add(k));
+            remaining = remaining.filter((k) => !placed.has(k));
+          }
+          return columns;
+        },
+        buildGraphSvg() {
+          const columns = this.layoutGraphColumns();
+          if (!columns.length) return '';
+          const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const boxW = 180, boxH = 48, gapX = 72, gapY = 16, pad = 16;
+          const rows = Math.max.apply(null, columns.map((c) => c.length).concat([1]));
+          const width = pad * 2 + columns.length * boxW + Math.max(0, columns.length - 1) * gapX;
+          const height = Math.max(200, pad * 2 + rows * boxH + Math.max(0, rows - 1) * gapY);
+          const byKey = {};
+          (this.GRAPH_ENTITIES || []).forEach((e) => { byKey[e.key] = e; });
+          const pos = {};
+          columns.forEach((col, ci) => {
+            col.forEach((key, ri) => {
+              pos[key] = { x: pad + ci * (boxW + gapX), y: pad + ri * (boxH + gapY) };
+            });
+          });
+          let paths = '';
+          (this.GRAPH_EDGES || []).forEach((edge) => {
+            const from = pos[edge.from];
+            const to = pos[edge.to];
+            if (!from || !to) return;
+            let d = '';
+            if (edge.from === edge.to) {
+              d = 'M ' + (from.x + boxW - 24) + ' ' + from.y + ' C ' + (from.x + boxW + 20) + ' ' + (from.y - 30) + ', ' + (from.x - 20) + ' ' + (from.y - 30) + ', ' + (from.x + 24) + ' ' + from.y;
+            } else {
+              const x1 = from.x, y1 = from.y + boxH / 2;
+              const x2 = to.x + boxW, y2 = to.y + boxH / 2;
+              const bend = Math.max(28, Math.abs(x1 - x2) / 2);
+              d = 'M ' + x1 + ' ' + y1 + ' C ' + (x1 - bend) + ' ' + y1 + ', ' + (x2 + bend) + ' ' + y2 + ', ' + x2 + ' ' + y2;
+            }
+            paths += '<path class="dc-db2-edge" d="' + d + '" marker-end="url(#dc-db2-arrow)"><title>' + esc(edge.from) + ' / ' + esc(edge.field) + ' to ' + esc(edge.to) + '</title></path>';
+          });
+          let nodes = '';
+          (this.GRAPH_ENTITIES || []).forEach((e) => {
+            const p = pos[e.key];
+            if (!p) return;
+            nodes += '<g class="dc-db2-node" data-dc-db2-key="' + esc(e.key) + '" tabindex="0" role="button" aria-label="View definition of ' + esc(e.name) + '">'
+              + '<rect class="dc-db2-box" x="' + p.x + '" y="' + p.y + '" width="' + boxW + '" height="' + boxH + '" rx="8"></rect>'
+              + '<text class="dc-db2-name" x="' + (p.x + 12) + '" y="' + (p.y + 20) + '">' + esc(e.name) + '</text>'
+              + '<text class="dc-db2-meta" x="' + (p.x + 12) + '" y="' + (p.y + 37) + '">' + e.fields + ' fields</text>'
+              + '</g>';
+          });
+          return '<svg class="dc-db2-svg" viewBox="0 0 ' + width + ' ' + height + '" width="' + width + '" height="' + height + '" role="img" aria-label="Foreign key relation graph">'
+            + '<defs><marker id="dc-db2-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="dc-db2-arrow-head" d="M0 0L10 5L0 10z"></path></marker></defs>'
+            + paths + nodes + '</svg>';
+        },
+        graphNodeClick(ev) {
+          const target = ev && ev.target ? ev.target : null;
+          const node = target && target.closest ? target.closest('[data-dc-db2-key]') : null;
+          if (!node) return;
+          this.openDef(node.getAttribute('data-dc-db2-key'));
+        },
         openDef(key) {
           const el = document.getElementById('dc-def-' + key);
           if (!el) return;
@@ -225,6 +330,15 @@
           {{- end }}
         </div>
         <p class="dc-db-caption" x-show="countsLoaded && !anyVisible()" x-cloak>No entities match the filters.</p>
+        <template x-if="hasGraphEdges()">
+          <section class="dc-db2-graph-card" aria-label="Relation graph">
+            <h2 class="dc-card-title dc-db2-graph-title">Relation graph</h2>
+            <p class="dc-db2-graph-caption">Foreign keys from the model</p>
+            <div class="dc-db2-graph-scroll" @click="graphNodeClick($event)">
+              <div x-html="buildGraphSvg()"></div>
+            </div>
+          </section>
+        </template>
       </div>
 
       <div x-show="view === 'table'" x-cloak>

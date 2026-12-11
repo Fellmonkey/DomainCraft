@@ -665,6 +665,208 @@ ok(index.includes("dc-cmdk-chip"), "index.html: entity/recent chip class present
 ok(index.includes(".dc-cmdk-item:hover"), "index.html: cmdk item hover rule present");
 ok(!/transition:\s*all/.test(index), "index.html: no transition:all in palette upgrade");
 
+// --- 15. Inline cell edit, view drawer, Settings page, relation graph -------
+// Inline edit: EDITABLE is emitted from the IR (scalar kinds only: text,
+// number, checkbox, date, datetime-local). Primary, readonly, hidden, feature,
+// relation, json, file, array and enum fields stay out, so enum cells keep
+// the select in the edit form. Double-click opens the cell input, Enter or
+// blur saves with PATCH, Esc cancels; the value is applied optimistically
+// and rolled back with the shared alert pattern on failure.
+function editableBlock(html) {
+  const m = html.match(/EDITABLE:\s*\{([\s\S]*?)\n\s*\},/);
+  return m ? m[1] : "";
+}
+const products15 = readPage("products.html");
+const orders15 = readPage("orders.html");
+const users15 = readPage("users.html");
+const reviews15 = readPage("reviews.html");
+const productsEditable = editableBlock(products15);
+ok(productsEditable !== "", "products.html: EDITABLE map emitted from the IR");
+ok(productsEditable.includes("'title': { kind: 'text' }"), "products.html: title editable as text");
+ok(productsEditable.includes("'price': { kind: 'number' }"), "products.html: price editable as number");
+ok(productsEditable.includes("'stock': { kind: 'number' }"), "products.html: stock editable as number");
+ok(!productsEditable.includes("'status':"), "products.html: enum status stays out of EDITABLE");
+ok(!productsEditable.includes("'categoryId':"), "products.html: relation categoryId stays out of EDITABLE");
+ok(!productsEditable.includes("'images':"), "products.html: array images stay out of EDITABLE");
+ok(!productsEditable.includes("'id':"), "products.html: primary id stays out of EDITABLE");
+const usersEditable = editableBlock(users15);
+ok(usersEditable.includes("'isActive': { kind: 'checkbox' }"), "users.html: isActive editable as checkbox");
+ok(usersEditable.includes("'dateOfBirth': { kind: 'date' }"), "users.html: dateOfBirth editable as date");
+ok(usersEditable.includes("'lastLoginAt': { kind: 'datetime-local' }"), "users.html: lastLoginAt editable as datetime-local");
+ok(usersEditable.includes("'loginCount': { kind: 'number' }"), "users.html: bigint loginCount editable as number");
+ok(!usersEditable.includes("'role':"), "users.html: enum role stays out of EDITABLE");
+ok(!usersEditable.includes("'metadata':"), "users.html: jsonb metadata stays out of EDITABLE");
+ok(!usersEditable.includes("'tenantId':"), "users.html: uuid tenantId stays out of EDITABLE");
+const reviewsEditable = editableBlock(reviews15);
+ok(reviewsEditable.includes("'isVerifiedPurchase': { kind: 'checkbox' }"), "reviews.html: isVerifiedPurchase editable as checkbox");
+ok(!reviewsEditable.includes("'sentiment':"), "reviews.html: readonly sentiment stays out of EDITABLE");
+ok(!editableBlock(orders15).includes("'shippingAddress':"), "orders.html: json shippingAddress stays out of EDITABLE");
+ok(products15.includes('@dblclick="startCellEdit(item, \'title\', $event)"'), "products.html: title cell opens inline edit on double-click");
+ok(users15.includes('type="checkbox" class="dc-ent2-cell-input dc-ent2-cell-check"'), "users.html: boolean cells edit with a checkbox input");
+ok(users15.includes('@change="editingValue = $event.target.checked; saveCellEdit(item, \'isActive\')"'), "users.html: checkbox change saves the cell");
+ok(orders15.includes('@keydown.enter.prevent="saveCellEdit(item, \'orderNumber\')"'), "orders.html: Enter saves the cell edit");
+ok(orders15.includes('@keydown.escape.prevent="cancelCellEdit()"'), "orders.html: Esc cancels the cell edit");
+ok(orders15.includes('@blur="saveCellEdit(item, \'orderNumber\')"'), "orders.html: blur saves the cell edit");
+ok(orders15.includes("editingCell: null"), "orders.html: editingCell state present");
+ok(orders15.includes("startCellEdit(item, field, ev)"), "orders.html: startCellEdit method present");
+ok(orders15.includes("cancelCellEdit()"), "orders.html: cancelCellEdit method present");
+ok(orders15.includes("x-model=\"editingValue\""), "orders.html: cell input binds editingValue");
+ok(orders15.includes("data-dc-ent2-input"), "orders.html: cell input carries the focus hook");
+const saveCellSlice = orders15.slice(orders15.indexOf("async saveCellEdit"), orders15.indexOf("async saveCellEdit") + 3500);
+const optIdx = saveCellSlice.indexOf("item[field] = value;");
+const patchIdx = saveCellSlice.indexOf("method: 'PATCH'");
+const rollbackIdx = saveCellSlice.indexOf("item[field] = originalValue;");
+ok(optIdx > -1 && patchIdx > optIdx, "orders.html: optimistic value applies before the PATCH request");
+ok(rollbackIdx > patchIdx, "orders.html: failed PATCH rolls the cell value back");
+ok(saveCellSlice.includes("JSON.stringify({ [field]: value })"), "orders.html: PATCH body carries only the edited field");
+ok(saveCellSlice.includes("type: 'error'"), "orders.html: cell save failure uses the shared alert pattern");
+ok(saveCellSlice.includes("const originalValue = item[field];"), "orders.html: original cell value kept for rollback");
+
+// View drawer: the old view modal is a right drawer (dc-ent2-drawer*), the
+// edit modal further up the page keeps its z-modal markup untouched.
+ok(orders15.includes("dc-ent2-drawer-backdrop"), "orders.html: drawer backdrop present");
+ok(orders15.includes('<aside class="dc-ent2-drawer" role="dialog" aria-modal="true" aria-label="Row details" @keydown.escape.window="closeView()">'), "orders.html: drawer aside with Esc close present");
+ok(orders15.includes('@click="closeView()"'), "orders.html: backdrop click closes the drawer");
+ok(orders15.includes("width: min(640px, 92vw)"), "orders.html: drawer width min(640px, 92vw)");
+ok(orders15.includes("transform: translateX(100%)"), "orders.html: drawer slides in from translateX(100%)");
+ok(orders15.includes("dc-ent2-drawer-in 200ms var(--dc-ease)"), "orders.html: drawer entry animation is 200ms ease-out var");
+ok(orders15.includes(".dc-ent2-drawer { animation: none; }"), "orders.html: reduced motion disables drawer movement");
+ok(!orders15.includes('id="viewModal"'), "orders.html: view z-modal markup removed");
+ok(!orders15.includes("getElementById('viewModal')"), "orders.html: view modal JS wiring removed");
+ok(orders15.includes('id="modal"'), "orders.html: edit modal markup untouched");
+const drawerIdx = orders15.indexOf('dc-ent2-drawer"');
+ok(drawerIdx > -1 && orders15.indexOf(">Details<", drawerIdx) > drawerIdx, "orders.html: Details tab lives inside the drawer");
+ok(orders15.indexOf(">Raw JSON<", drawerIdx) > drawerIdx, "orders.html: Raw JSON tab lives inside the drawer");
+ok(orders15.indexOf(">Relations<", drawerIdx) > drawerIdx, "orders.html: Relations tab lives inside the drawer");
+
+// Settings: read-only project configuration compiled from the IR. Kitchen-sink
+// facts: pagination 20/200, versioning 1.0 on, one CORS origin, deploy
+// localhost:9000 on fly, jwt auth on User with google/github providers and
+// reset on (verify/refresh off), outbox on, dailyDigest cron, smtp mail.
+// Platform is not declared in the kitchen-sink model, so no platform row.
+const settings15 = readPage("settings.html");
+console.log("✅ admin/settings.html exists");
+checks++;
+ok(settings15.includes('aria-label="Project"'), "settings.html: Project section present");
+ok(settings15.includes('aria-label="API"'), "settings.html: API section present");
+ok(settings15.includes('aria-label="Auth"'), "settings.html: Auth section present");
+ok(settings15.includes('aria-label="Jobs and Events"'), "settings.html: Jobs and Events section present");
+ok(settings15.includes('aria-label="Email"'), "settings.html: Email section present");
+ok(settings15.includes('id="dc-set-project-name">TestPlatform<'), "settings.html: project name rendered from the model");
+ok(settings15.includes('id="dc-set-project-database">postgresql<'), "settings.html: database rendered from the model");
+ok(settings15.includes('id="dc-set-project-api-style">rest<'), "settings.html: api style rendered from the model");
+ok(settings15.includes("Certification suite"), "settings.html: project description rendered from the model");
+ok(!settings15.includes("dc-set-project-platform"), "settings.html: platform row omitted (not declared in kitchen-sink)");
+ok(settings15.includes('id="dc-set-pagination-default">20<'), "settings.html: pagination default 20 rendered");
+ok(settings15.includes('id="dc-set-pagination-max">200<'), "settings.html: pagination max 200 rendered");
+ok(settings15.includes('id="dc-set-versioning-default">1.0<'), "settings.html: default API version 1.0 rendered");
+ok(settings15.includes('id="dc-set-cors-origin-0">http://localhost:5173<'), "settings.html: CORS origin rendered as mono");
+ok(settings15.includes('id="dc-set-deploy-endpoint">localhost:9000<'), "settings.html: deploy domain:port rendered");
+ok(settings15.includes('id="dc-set-deploy-target">fly<'), "settings.html: deploy target fly rendered");
+ok(settings15.includes('id="dc-set-auth-type">jwt<'), "settings.html: auth type jwt rendered");
+ok(settings15.includes('id="dc-set-auth-entity">User<'), "settings.html: auth entity User rendered");
+ok(settings15.includes(">Admin</span>"), "settings.html: auth roles rendered as chips");
+ok(settings15.includes(">google<") && settings15.includes(">github<"), "settings.html: auth providers rendered");
+function endpointRow(html, name) {
+  const i = html.indexOf(">" + name + "</td>");
+  return i < 0 ? "" : html.slice(i, i + 300);
+}
+for (const ep of ["login", "register", "me", "setup", "reset"]) {
+  ok(endpointRow(settings15, ep).includes(">On<"), `settings.html: ${ep} endpoint on`);
+}
+for (const ep of ["verify", "refresh"]) {
+  ok(endpointRow(settings15, ep).includes(">Off<"), `settings.html: ${ep} endpoint off (opt-in, not declared)`);
+}
+const outboxIdx = settings15.indexOf('id="dc-set-outbox"');
+ok(outboxIdx > -1 && settings15.slice(Math.max(0, outboxIdx - 80), outboxIdx + 200).includes("b-success"), "settings.html: outbox on badge rendered");
+ok(settings15.includes(">dailyDigest<"), "settings.html: dailyDigest job listed");
+ok(settings15.includes("0 3 * * *"), "settings.html: dailyDigest cron rendered");
+ok(settings15.includes('id="dc-set-email-provider">smtp<'), "settings.html: email provider smtp rendered");
+ok(settings15.includes('id="dc-set-email-from">no-reply@test.local<'), "settings.html: email from rendered");
+ok(settings15.includes("copyFromId("), "settings.html: mono copy buttons wired via copyFromId");
+ok(settings15.includes("navigator.clipboard.writeText"), "settings.html: copy uses the clipboard API");
+ok(settings15.includes("document.execCommand('copy')"), "settings.html: copy falls back to a textarea");
+ok(settings15.includes(">Copy</button>"), "settings.html: Copy button present");
+ok((settings15.match(/Alpine\.store\('auth'\)\.api\(/g) || []).length === 1, "settings.html: no live entity requests (only the helpers session load calls auth api)");
+ok(!/transition:\s*all/.test(settings15), "settings.html: no transition: all");
+
+// Relation graph: SVG built client-side from GRAPH_ENTITIES / GRAPH_EDGES
+// (single FK relations only). Columns come from Kahn over FK dependencies in
+// IR order; self FKs draw as loops and cycles fall back to the last column.
+// Kitchen-sink carries 20 single FK edges.
+const db15 = readPage("database.html");
+ok(db15.includes("GRAPH_ENTITIES:"), "database.html: GRAPH_ENTITIES emitted from the IR");
+ok(db15.includes("GRAPH_EDGES:"), "database.html: GRAPH_EDGES emitted from the IR");
+ok(db15.includes("layoutGraphColumns()"), "database.html: layoutGraphColumns present");
+ok(db15.includes("buildGraphSvg()"), "database.html: buildGraphSvg present");
+ok(db15.includes("hasGraphEdges()"), "database.html: hasGraphEdges gate present");
+ok(db15.includes('<template x-if="hasGraphEdges()">'), "database.html: graph section hidden when there are no FK edges");
+const graphEdgesBlock = db15.slice(db15.indexOf("GRAPH_EDGES:"), db15.indexOf("apiBase:"));
+ok((graphEdgesBlock.match(/from: '/g) || []).length === 20, "database.html: 20 FK edges emitted");
+ok(graphEdgesBlock.includes("{ from: 'products', to: 'categories', field: 'categoryId' }"), "database.html: Product.categoryId FK edge emitted");
+ok(graphEdgesBlock.includes("{ from: 'categories', to: 'categories', field: 'parentId' }"), "database.html: Category self FK edge emitted");
+ok(graphEdgesBlock.includes("{ from: 'memberships', to: 'workspaces', field: 'workspaceId' }"), "database.html: Membership.workspaceId FK edge emitted");
+ok(db15.includes("columns.push(remaining.slice())"), "database.html: Kahn cycle fallback keeps remaining entities in the last column");
+ok(db15.includes("(this.GRAPH_ENTITIES || []).map((e) => e.key)"), "database.html: column order follows IR entity order");
+ok(db15.includes("Math.max(200"), "database.html: graph height floors at 200px");
+ok(db15.includes('<svg class="dc-db2-svg"'), "database.html: SVG graph generated");
+ok(db15.includes('marker-end="url(#dc-db2-arrow)"'), "database.html: FK edges carry arrow markers");
+ok(db15.includes('id="dc-db2-arrow"'), "database.html: arrow marker defined");
+ok(db15.includes("data-dc-db2-key="), "database.html: graph nodes carry the entity key");
+ok(db15.includes("fields</text>"), "database.html: graph boxes show the field count");
+ok(db15.includes(">Relation graph<"), "database.html: Relation graph heading present");
+ok(db15.includes("Foreign keys from the model"), "database.html: graph caption present");
+const graphIdx = db15.indexOf(">Relation graph<");
+ok(graphIdx > db15.indexOf("dc-db-grid") && graphIdx < db15.indexOf('x-show="view === \'table\'"'), "database.html: graph renders in Grid view after the cards");
+ok(db15.includes('@click="graphNodeClick($event)"'), "database.html: graph node click handled");
+ok(db15.includes("graphNodeClick(ev)"), "database.html: graphNodeClick method present");
+ok(db15.includes("this.openDef(node.getAttribute('data-dc-db2-key'))"), "database.html: graph node click opens the definition panel");
+ok(!/transition:\s*all/.test(db15), "database.html: no transition: all (graph)");
+
+// Bridge registration: activity (parallel agent template) and settings are
+// both registered for: project with no condition, and both generate.
+const bridgeYaml15 = readFileSync(join(here, "..", "bridge.yaml"), "utf8");
+ok(bridgeYaml15.includes("source: templates/activity.html.tmpl"), "bridge.yaml: activity.html.tmpl registered");
+ok(bridgeYaml15.includes('target: "admin/activity.html"'), "bridge.yaml: activity target registered");
+ok(bridgeYaml15.includes("source: templates/settings.html.tmpl"), "bridge.yaml: settings.html.tmpl registered");
+ok(bridgeYaml15.includes('target: "admin/settings.html"'), "bridge.yaml: settings target registered");
+readPage("activity.html");
+console.log("✅ admin/activity.html exists");
+checks++;
+
+
+// --- 16. Command palette v3: server record search, Recent items, hotkeys ---
+ok(index.includes("dc-cmdk-section"), "index.html: dc-cmdk-section present");
+ok(index.includes(">Recent<"), "index.html: palette Recent section header");
+ok(index.includes(">Pages<"), "index.html: palette Pages section header");
+ok(index.includes(">Entities<"), "index.html: palette Entities section header");
+ok(index.indexOf(">Recent<") < index.indexOf(">Pages<") && index.indexOf(">Pages<") < index.indexOf(">Entities<"), "index.html: palette section order Recent, Pages, Entities");
+ok(index.includes("dc-cmdk-badge") && index.includes("entityBadge(item)"), "index.html: entity badge rendered via entityBadge");
+ok(index.includes("' fields \u2022 '") && index.includes("+ ' records'"), "index.html: badge format '<n> fields / <n> records'");
+ok(/plural: 'products', fields: \d+/.test(index), "index.html: products entity carries fields count from IR");
+ok(index.includes("'?pageSize=1'"), "index.html: lazy record counts fetch pageSize=1");
+ok(index.includes("typeof d.totalCount === 'number'"), "index.html: numeric totalCount guard for record counts");
+ok(index.includes("p.slice(0, 50)"), "index.html: plural path truncated to 50 chars");
+ok(index.includes("dc-cmdk-path") && index.includes("pluralPath(item)"), "index.html: mono plural path rendered in entity rows");
+ok(index.includes("loadRecordCounts()") && index.includes("openPalette()"), "index.html: records loaded lazily on palette open");
+ok(index.includes("scheduleRecordSearch()"), "index.html: server record search scheduled from palette input");
+ok(index.includes("'?search=' + encodeURIComponent(query) + '&pageSize=3'"), "index.html: record search hits search= with pageSize=3");
+ok(index.includes("250"), "index.html: record search debounce 250ms present");
+ok(index.includes(">Records<") && index.includes("recordGroupsForQuery()"), "index.html: Records section rendered from record groups");
+const cmdkOrders16 = readPage("orders.html");
+ok(cmdkOrders16.includes("localStorage.getItem('dc-recent')"), "orders.html: dc-recent read present");
+ok(cmdkOrders16.includes("localStorage.setItem('dc-recent'"), "orders.html: dc-recent written on entity pages");
+ok(cmdkOrders16.includes("window.location.pathname"), "orders.html: recent recorded from location.pathname");
+ok(index.includes("list.slice(0, 8)"), "index.html: recent storage capped at 8");
+ok(index.includes("list.slice(0, 5)"), "index.html: recent display capped at 5");
+ok(index.includes("new Intl.RelativeTimeFormat"), "index.html: palette recent rows use Intl.RelativeTimeFormat");
+ok(index.includes("ago(item.ts)") && index.includes("dc-cmdk-time"), "index.html: recent row shows relative time");
+ok(index.includes("dc-cmdk-chip"), "index.html: entity/recent chip class present");
+ok(index.includes(".dc-cmdk-item:hover"), "index.html: cmdk item hover rule present");
+ok(index.includes("focusSearch()"), "index.html: slash shortcut focuses list search");
+ok(index.includes("shortcutsOpen"), "index.html: ? shortcuts modal present");
+ok(!/transition:\s*all/.test(index), "index.html: no transition:all in palette upgrade");
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
 console.log("✓ CERTIFIED — admin-alpine bridge honors the static contract");

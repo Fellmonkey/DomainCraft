@@ -1,0 +1,386 @@
+{{- $hasPagination := false -}}
+{{- if .Project.Pagination -}}
+{{- if or .Project.Pagination.DefaultPageSize .Project.Pagination.MaxPageSize -}}
+{{- $hasPagination = true -}}
+{{- end -}}
+{{- end -}}
+{{- $hasApiSection := false -}}
+{{- if or $hasPagination .Project.Versioning .Project.CORS .Project.Deploy -}}
+{{- $hasApiSection = true -}}
+{{- end -}}
+{{- $hasJobsEvents := false -}}
+{{- if or .Project.HasJobs .Project.Events -}}
+{{- $hasJobsEvents = true -}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "Settings - %s Console" (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-set-stack { display: flex; flex-direction: column; gap: 24px; }
+    .dc-set-card { padding: 20px 24px; }
+    .dc-set-head { margin-bottom: 8px; }
+    .dc-set-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--dc-border); }
+    .dc-set-rows > .dc-set-row:first-child { border-top: 0; padding-top: 2px; }
+    .dc-set-label { flex: none; padding-top: 2px; font-size: 13px; font-weight: 500; color: var(--dc-text-2); }
+    .dc-set-value { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; text-align: right; }
+    .dc-set-mono { white-space: normal; overflow-wrap: anywhere; text-align: right; }
+    .dc-set-copy { flex: none; }
+    .dc-set-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+    .dc-set-origins { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+    .dc-set-origin { display: flex; align-items: center; gap: 8px; }
+    .dc-set-note { margin: 0 0 4px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-set-tablewrap { overflow-x: auto; margin-top: 8px; }
+    .dc-set-desc { max-width: 60ch; font-size: 13px; color: var(--dc-text); overflow-wrap: anywhere; }
+    @media (max-width: 640px) {
+      .dc-set-row { flex-direction: column; }
+      .dc-set-value { justify-content: flex-start; text-align: left; }
+      .dc-set-mono { text-align: left; }
+      .dc-set-chips { justify-content: flex-start; }
+      .dc-set-origins { align-items: flex-start; }
+    }
+  </style>
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('settingsPage', () => ({
+        copied: '',
+        async copyText(text, key) {
+          try { await navigator.clipboard.writeText(text); }
+          catch(e) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            try { document.execCommand('copy'); } catch(_e) {}
+            ta.remove();
+          }
+          this.copied = key;
+          setTimeout(() => { if (this.copied === key) this.copied = ''; }, 2000);
+        },
+        copyFromId(id) {
+          const el = document.getElementById(id);
+          if (!el) return;
+          this.copyText(el.textContent.trim(), id);
+        },
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+        }
+      }));
+    });
+  </script>
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "settings") }}
+    <main class="main-content" x-data="settingsPage" x-init="init()">
+      <header class="dc-cover">
+        <div>
+          <h1 class="dc-cover-title">Settings</h1>
+          <p class="dc-cover-id dc-mono">{{ .Project.Name | pascalcase }}</p>
+        </div>
+      </header>
+
+      <p class="dc-hint" style="margin: 0 0 24px;">Read-only values compiled from the domain model at generation time. Change domain.yaml and regenerate to update them.</p>
+
+      <div class="dc-set-stack">
+        <section class="data-card dc-set-card" aria-label="Project">
+          <div class="dc-set-head">
+            <h2 class="dc-card-title" style="margin: 0;">Project</h2>
+          </div>
+          <div class="dc-set-rows">
+            {{- if .Project.Name }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Name</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-project-name">{{ .Project.Name }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-project-name')" x-text="copied === 'dc-set-project-name' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Description }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Description</span>
+              <span class="dc-set-value">
+                <span class="dc-set-desc" id="dc-set-project-description">{{ .Project.Description }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-project-description')" x-text="copied === 'dc-set-project-description' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Database }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Database</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-project-database">{{ .Project.Database }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-project-database')" x-text="copied === 'dc-set-project-database' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.APIStyle }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">API style</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-project-api-style">{{ .Project.APIStyle }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-project-api-style')" x-text="copied === 'dc-set-project-api-style' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Platform }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Platform</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-project-platform">{{ .Project.Platform }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-project-platform')" x-text="copied === 'dc-set-project-platform' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+          </div>
+        </section>
+
+        {{- if $hasApiSection }}
+        <section class="data-card dc-set-card" aria-label="API">
+          <div class="dc-set-head">
+            <h2 class="dc-card-title" style="margin: 0;">API</h2>
+          </div>
+          <div class="dc-set-rows">
+            {{- if $hasPagination }}
+            {{- if .Project.Pagination.DefaultPageSize }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Pagination default</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-pagination-default">{{ .Project.Pagination.DefaultPageSize }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-pagination-default')" x-text="copied === 'dc-set-pagination-default' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Pagination.MaxPageSize }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Pagination max</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-pagination-max">{{ .Project.Pagination.MaxPageSize }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-pagination-max')" x-text="copied === 'dc-set-pagination-max' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- end }}
+            {{- if .Project.Versioning }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Versioning</span>
+              <span class="dc-set-value">
+                {{- if .Project.Versioning.Enabled }}
+                <span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>
+                {{- else }}
+                <span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>
+                {{- end }}
+              </span>
+            </div>
+            {{- if .Project.Versioning.DefaultVersion }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Default version</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-versioning-default">{{ .Project.Versioning.DefaultVersion }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-versioning-default')" x-text="copied === 'dc-set-versioning-default' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- end }}
+            {{- if .Project.CORS }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">CORS</span>
+              <span class="dc-set-value">
+                {{- if .Project.CORS.Enabled }}
+                <span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>
+                {{- else }}
+                <span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>
+                {{- end }}
+              </span>
+            </div>
+            {{- if .Project.CORS.Origins }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">CORS origins</span>
+              <span class="dc-set-value">
+                <span class="dc-set-origins">
+                  {{- range $i, $origin := .Project.CORS.Origins }}
+                  <span class="dc-set-origin">
+                    <span class="dc-mono dc-set-mono" id="dc-set-cors-origin-{{ $i }}">{{ $origin }}</span>
+                    <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-cors-origin-{{ $i }}')" x-text="copied === 'dc-set-cors-origin-{{ $i }}' ? 'Copied' : 'Copy'">Copy</button>
+                  </span>
+                  {{- end }}
+                </span>
+              </span>
+            </div>
+            {{- end }}
+            {{- end }}
+            {{- if .Project.Deploy }}
+            {{- if .Project.Deploy.Domain }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Deploy</span>
+              <span class="dc-set-value">
+                {{- if .Project.Deploy.Port }}
+                <span class="dc-mono dc-set-mono" id="dc-set-deploy-endpoint">{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}</span>
+                {{- else }}
+                <span class="dc-mono dc-set-mono" id="dc-set-deploy-endpoint">{{ .Project.Deploy.Domain }}</span>
+                {{- end }}
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-deploy-endpoint')" x-text="copied === 'dc-set-deploy-endpoint' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Deploy.Target }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Deploy target</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-deploy-target">{{ .Project.Deploy.Target }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-deploy-target')" x-text="copied === 'dc-set-deploy-target' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- end }}
+          </div>
+        </section>
+        {{- end }}
+
+        {{- if .Project.Auth }}
+        <section class="data-card dc-set-card" aria-label="Auth">
+          <div class="dc-set-head">
+            <h2 class="dc-card-title" style="margin: 0;">Auth</h2>
+          </div>
+          <div class="dc-set-rows">
+            {{- if .Project.Auth.Type }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Type</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-auth-type">{{ .Project.Auth.Type }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-auth-type')" x-text="copied === 'dc-set-auth-type' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Auth.Entity }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Entity</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-auth-entity">{{ .Project.Auth.Entity }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-auth-entity')" x-text="copied === 'dc-set-auth-entity' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Auth.Roles }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Roles</span>
+              <span class="dc-set-value">
+                <span class="dc-set-chips">
+                  {{- range .Project.Auth.Roles }}
+                  <span class="dc-badge b-primary"><span class="dc-badge-dot"></span>{{ . }}</span>
+                  {{- end }}
+                </span>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Auth.Providers }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Providers</span>
+              <span class="dc-set-value">
+                <span class="dc-set-chips">
+                  {{- range .Project.Auth.Providers }}
+                  <span class="dc-fchip">{{ .Name }}</span>
+                  {{- end }}
+                </span>
+              </span>
+            </div>
+            {{- end }}
+          </div>
+          <div class="dc-set-tablewrap">
+            <table class="dc-table">
+              <thead><tr><th>Endpoint</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td class="dc-mono">login</td><td>{{ if .Project.Auth.Endpoints.HasLogin }}<span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>{{ end }}</td></tr>
+                <tr><td class="dc-mono">register</td><td>{{ if .Project.Auth.Endpoints.HasRegister }}<span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>{{ end }}</td></tr>
+                <tr><td class="dc-mono">me</td><td>{{ if .Project.Auth.Endpoints.HasMe }}<span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>{{ end }}</td></tr>
+                <tr><td class="dc-mono">setup</td><td>{{ if .Project.Auth.Endpoints.HasSetup }}<span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>{{ end }}</td></tr>
+                <tr><td class="dc-mono">verify</td><td>{{ if .Project.Auth.Endpoints.HasVerify }}<span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>{{ end }}</td></tr>
+                <tr><td class="dc-mono">reset</td><td>{{ if .Project.Auth.Endpoints.HasReset }}<span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>{{ end }}</td></tr>
+                <tr><td class="dc-mono">refresh</td><td>{{ if .Project.Auth.Endpoints.HasRefresh }}<span class="dc-badge b-success"><span class="dc-badge-dot"></span>On</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Off</span>{{ end }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        {{- end }}
+
+        {{- if $hasJobsEvents }}
+        <section class="data-card dc-set-card" aria-label="Jobs and Events">
+          <div class="dc-set-head">
+            <h2 class="dc-card-title" style="margin: 0;">Jobs and Events</h2>
+          </div>
+          <div class="dc-set-rows">
+            {{- if .Project.Events }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Outbox</span>
+              <span class="dc-set-value">
+                {{- if .Project.HasOutbox }}
+                <span class="dc-badge b-success" id="dc-set-outbox"><span class="dc-badge-dot"></span>On</span>
+                {{- else }}
+                <span class="dc-badge b-neutral" id="dc-set-outbox"><span class="dc-badge-dot"></span>Off</span>
+                {{- end }}
+              </span>
+            </div>
+            {{- end }}
+          </div>
+          {{- if .Project.HasJobs }}
+          <div class="dc-set-tablewrap">
+            <table class="dc-table">
+              <thead><tr><th>Job</th><th>Schedule / event</th></tr></thead>
+              <tbody>
+                {{- range .Project.Jobs }}
+                <tr>
+                  <td class="dc-mono">{{ .Name }}</td>
+                  <td>
+                    <span class="dc-set-origin">
+                      <span class="dc-mono dc-set-mono" id="dc-set-job-{{ .Name }}-trigger">{{ if .Schedule }}{{ .Schedule }}{{ else }}{{ .OnEvent }}{{ end }}</span>
+                      <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-job-{{ .Name }}-trigger')" x-text="copied === 'dc-set-job-{{ .Name }}-trigger' ? 'Copied' : 'Copy'">Copy</button>
+                    </span>
+                  </td>
+                </tr>
+                {{- end }}
+              </tbody>
+            </table>
+          </div>
+          {{- end }}
+        </section>
+        {{- end }}
+
+        {{- if .Project.Email }}
+        <section class="data-card dc-set-card" aria-label="Email">
+          <div class="dc-set-head">
+            <h2 class="dc-card-title" style="margin: 0;">Email</h2>
+          </div>
+          <div class="dc-set-rows">
+            {{- if .Project.Email.Provider }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Provider</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-email-provider">{{ .Project.Email.Provider }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-email-provider')" x-text="copied === 'dc-set-email-provider' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.Email.From }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">From</span>
+              <span class="dc-set-value">
+                <span class="dc-mono dc-set-mono" id="dc-set-email-from">{{ .Project.Email.From }}</span>
+                <button type="button" class="z-button z-button-small btn-ghost dc-set-copy" @click="copyFromId('dc-set-email-from')" x-text="copied === 'dc-set-email-from' ? 'Copied' : 'Copy'">Copy</button>
+              </span>
+            </div>
+            {{- end }}
+          </div>
+        </section>
+        {{- end }}
+      </div>
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>
