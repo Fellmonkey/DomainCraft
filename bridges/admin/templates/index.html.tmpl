@@ -26,8 +26,41 @@
   {{ template "head" (printf "Overview - %s Console" (.Project.Name | pascalcase)) }}
   <script>
     document.addEventListener('alpine:init', () => {
-      Alpine.data('overview', () => ({
+      Alpine.data('overview', () => {
+        let latencyChart = null;
+        let activityChart = null;
+        const activityColors = ['#606ab3', '#867001', '#2e7d6b', '#8a5ba6', '#c26722', '#3d7ea6', '#a6567f', '#6b7280', '#9aa3b2'];
+        return {
         health: null, healthError: false,
+        latencySamples: [], lastRtt: null,
+        activityPeriod: '30d', activityLoading: false, activityError: false, activityPartial: false,
+        activityTotal: 0, activityEmpty: false,
+        auditEntities: [
+          {{- $firstAudit := true }}
+          {{- range .Project.Entities }}
+          {{- if .HasAudit }}
+          {{- if not $firstAudit }}, {{ end }}{{- $firstAudit = false }}
+          { plural: '{{ lower .NamePlural }}', label: '{{ .NamePlural }}' }
+          {{- end }}
+          {{- end }}
+        ],
+        distDefs: [
+          {{- $distTaken := 0 }}
+          {{- range $e := .Project.Entities }}
+          {{- $fieldTaken := false }}
+          {{- range $f := $e.Fields }}
+          {{- if and (lt $distTaken 3) (not $fieldTaken) $f.IsEnum (not $f.IsRelation) (not $f.IsArray) (not $f.IsHidden) (not ($f.IsFeatureField)) }}
+          {{- $distTaken = add $distTaken 1 }}{{ $fieldTaken = true }}
+          { plural: '{{ lower $e.NamePlural }}', label: '{{ $e.NamePlural }}', field: '{{ $f.Name }}', fieldLabel: '{{ humanize $f.Name | title }}', values: [
+            {{- range $vi, $v := $.Project.EnumValues $f.EnumTypeName }}{{ if $vi }}, {{ end }}{ wire: '{{ $v.WireValue }}', label: '{{ humanize $v.Name | lowercase | title }}' }{{ end }}
+          ] },
+          {{- end }}
+          {{- end }}
+          {{- end }}
+        ],
+        distributions: {},
+        recentItems: [], recentLoading: false, recentError: false,
+        _probing: false, _activityCache: {}, _recentSeen: {}, _latencyTimer: null, _recentTimer: null,
         counts: { {{- range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}'{{ lower $e.NamePlural }}': null{{ end }} },
         countErrors: {},
         {{- if $hasConfirmed }}
@@ -39,6 +72,295 @@
           if (data && typeof data.totalCount === 'number') return data.totalCount;
           if (data && typeof data.total === 'number') return data.total;
           return ((data && data.items) || []).length;
+        },
+        extractItems(data) {
+          if (Array.isArray(data)) return data;
+          if (data && Array.isArray(data.items)) return data.items;
+          if (data && Array.isArray(data.Items)) return data.Items;
+          return [];
+        },
+        authedFetch(url) {
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') return auth.api(url);
+          return fetch(url);
+        },
+        tsOf(row, field) {
+          const alt = field.charAt(0).toUpperCase() + field.slice(1);
+          const v = row[field] !== undefined ? row[field] : row[alt];
+          const t = v ? Date.parse(v) : NaN;
+          return isNaN(t) ? 0 : t;
+        },
+        fmtDuration(v) {
+          if (v === null || v === undefined || v === '') return '';
+          if (typeof v === 'number') return Math.round(v) + ' ms';
+          return String(v);
+        },
+        loadLatencySamples() {
+          try {
+            const raw = JSON.parse(localStorage.getItem('dc-latency-samples') || '[]');
+            if (Array.isArray(raw)) {
+              this.latencySamples = raw.filter((v) => typeof v === 'number' && isFinite(v)).slice(-30);
+            }
+          } catch(e) { this.latencySamples = []; }
+          if (this.latencySamples.length) this.lastRtt = this.latencySamples[this.latencySamples.length - 1];
+        },
+        pushLatencySample(ms) {
+          this.lastRtt = ms;
+          this.latencySamples = this.latencySamples.concat([ms]).slice(-30);
+          try { localStorage.setItem('dc-latency-samples', JSON.stringify(this.latencySamples)); } catch(e) {}
+        },
+        latencyAvg() {
+          if (!this.latencySamples.length) return null;
+          return Math.round(this.latencySamples.reduce((a, b) => a + b, 0) / this.latencySamples.length);
+        },
+        async probeHealth() {
+          if (this._probing) return;
+          this._probing = true;
+          const base = this.apiBase.replace(/\/+$/, '').replace(/\/api$/, '');
+          const t0 = performance.now();
+          try {
+            const r = await this.authedFetch(base + '/health');
+            this.pushLatencySample(Math.round(performance.now() - t0));
+            if (r && r.ok) { this.health = await r.json(); this.healthError = false; }
+            else if (!this.health) { this.healthError = true; }
+          } catch(e) {
+            if (!this.health) this.healthError = true;
+          }
+          this._probing = false;
+          this.renderLatencySpark();
+        },
+        renderLatencySpark() {
+          const el = this.$refs.latencySpark;
+          if (!el || !window.ApexCharts) return;
+          if (latencyChart) { try { latencyChart.destroy(); } catch(e) {} latencyChart = null; }
+          if (!this.latencySamples.length) return;
+          const data = this.latencySamples.slice();
+          const dark = document.documentElement.classList.contains('dark');
+          const build = () => {
+            latencyChart = new window.ApexCharts(el, {
+              series: [{ name: 'Round trip', data: data }],
+              chart: { type: 'line', height: 72, sparkline: { enabled: true }, animations: { enabled: false }, toolbar: { show: false }, zoom: { enabled: false } },
+              stroke: { curve: 'smooth', width: 2 },
+              markers: { size: data.length > 1 ? 0 : 3 },
+              colors: ['#606ab3'],
+              tooltip: { enabled: true, y: { formatter: (v) => Math.round(v) + ' ms' } },
+              theme: { mode: dark ? 'dark' : 'light' }
+            });
+            latencyChart.render();
+          };
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(build); else build();
+        },
+        activityBuckets() {
+          const now = Date.now();
+          const buckets = [];
+          if (this.activityPeriod === '24h') {
+            const hour = 3600000;
+            const top = Math.floor(now / hour) * hour;
+            const fmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+            for (let i = 0; i < 24; i++) {
+              const start = top - (23 - i) * hour;
+              buckets.push({ start: start, size: hour, label: fmt.format(new Date(start)) });
+            }
+          } else {
+            const days = this.activityPeriod === '90d' ? 90 : 30;
+            const day = 86400000;
+            const midnight = new Date(now);
+            midnight.setHours(0, 0, 0, 0);
+            const base = midnight.getTime();
+            const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+            for (let i = 0; i < days; i++) {
+              const start = base - (days - 1 - i) * day;
+              buckets.push({ start: start, size: day, label: fmt.format(new Date(start)) });
+            }
+          }
+          return buckets;
+        },
+        async fetchAuditRows(def, sortKey, pageSize) {
+          const base = this.apiBase.replace(/\/+$/, '');
+          const sorted = await this.authedFetch(base + '/' + def.plural + '?sort=-' + sortKey + '&pageSize=' + pageSize);
+          if (sorted && sorted.ok) return this.extractItems(await sorted.json());
+          const plain = await this.authedFetch(base + '/' + def.plural + '?pageSize=' + pageSize);
+          if (plain && plain.ok) return this.extractItems(await plain.json());
+          return null;
+        },
+        async loadActivity(force) {
+          if (!this.auditEntities.length) return;
+          if (force) this._activityCache = {};
+          this.activityLoading = true;
+          this.activityError = false;
+          this.activityPartial = false;
+          let okCount = 0;
+          let failCount = 0;
+          await Promise.all(this.auditEntities.map(async (def) => {
+            if (this._activityCache[def.plural]) { okCount++; return; }
+            try {
+              const rows = await this.fetchAuditRows(def, 'createdAt', 200);
+              if (!rows) throw new Error('load failed');
+              this._activityCache[def.plural] = rows.slice().sort((a, b) => this.tsOf(b, 'createdAt') - this.tsOf(a, 'createdAt')).slice(0, 200);
+              okCount++;
+            } catch(e) { failCount++; }
+          }));
+          this.activityLoading = false;
+          if (!okCount) { this.activityError = true; return; }
+          this.activityPartial = failCount > 0;
+          this.renderActivity();
+        },
+        renderActivity() {
+          const buckets = this.activityBuckets();
+          const perEntity = this.auditEntities.map((def) => {
+            const rows = this._activityCache[def.plural] || [];
+            const counts = new Array(buckets.length).fill(0);
+            let total = 0;
+            const first = buckets[0];
+            const lastIdx = buckets.length - 1;
+            const end = buckets[lastIdx].start + buckets[lastIdx].size;
+            for (const row of rows) {
+              const t = this.tsOf(row, 'createdAt');
+              if (!t || t < first.start || t >= end) continue;
+              let idx = Math.floor((t - first.start) / first.size);
+              if (idx < 0) idx = 0;
+              if (idx > lastIdx) idx = lastIdx;
+              while (idx < lastIdx && t >= buckets[idx + 1].start) idx++;
+              while (idx > 0 && t < buckets[idx].start) idx--;
+              counts[idx]++;
+              total++;
+            }
+            return { plural: def.plural, label: def.label, counts: counts, total: total };
+          }).filter((e) => e.total > 0);
+          perEntity.sort((a, b) => b.total - a.total);
+          const totalAll = perEntity.reduce((sum, e) => sum + e.total, 0);
+          this.activityTotal = totalAll;
+          this.activityEmpty = totalAll === 0;
+          const el = this.$refs.activityChart;
+          if (!el) return;
+          if (activityChart) { try { activityChart.destroy(); } catch(e) {} activityChart = null; }
+          if (!totalAll || !window.ApexCharts) return;
+          const series = perEntity.slice(0, 8).map((e) => ({ name: e.label, data: e.counts }));
+          if (perEntity.length > 8) {
+            const other = new Array(buckets.length).fill(0);
+            for (const e of perEntity.slice(8)) {
+              for (let i = 0; i < other.length; i++) other[i] += e.counts[i];
+            }
+            series.push({ name: 'Other', data: other });
+          }
+          const dark = document.documentElement.classList.contains('dark');
+          const build = () => {
+            activityChart = new window.ApexCharts(el, {
+              series: series,
+              chart: { type: 'bar', height: 240, stacked: true, animations: { enabled: false }, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: 'inherit' },
+              plotOptions: { bar: { columnWidth: '68%', borderRadius: 2 } },
+              dataLabels: { enabled: false },
+              colors: activityColors.slice(0, series.length),
+              legend: { show: series.length > 1, position: 'bottom', horizontalAlign: 'left', offsetY: 4 },
+              xaxis: { categories: buckets.map((b) => b.label), labels: { hideOverlappingLabels: true }, axisBorder: { show: false }, axisTicks: { show: false } },
+              yaxis: { forceNiceScale: true, tickAmount: 4, labels: { formatter: (v) => String(Math.round(v)) } },
+              tooltip: { y: { formatter: (v) => Math.round(v) + (Math.round(v) === 1 ? ' row' : ' rows') } },
+              theme: { mode: dark ? 'dark' : 'light' }
+            });
+            activityChart.render();
+          };
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(build); else build();
+        },
+        setActivityPeriod(p) {
+          this.activityPeriod = p;
+          this.renderActivity();
+        },
+        distState(def) {
+          return this.distributions[def.plural] || { state: 'loading', rows: [], total: 0, more: 0 };
+        },
+        async loadDistribution(def) {
+          const more = Math.max(0, def.values.length - 6);
+          const shown = def.values.slice(0, 6);
+          const base = this.apiBase.replace(/\/+$/, '');
+          try {
+            const results = await Promise.all(shown.map(async (v) => {
+              const url = base + '/' + def.plural + '?filter=' + encodeURIComponent(def.field + ':eq:' + v.wire) + '&pageSize=1';
+              const r = await this.authedFetch(url);
+              if (!r || !r.ok) throw new Error('filtered list failed');
+              return { label: v.label, wire: v.wire, count: this.countOf(await r.json()) };
+            }));
+            const total = results.reduce((sum, r) => sum + r.count, 0);
+            for (const row of results) row.pct = total > 0 ? Math.round((row.count / total) * 1000) / 10 : 0;
+            this.distributions[def.plural] = { state: 'ready', rows: results, total: total, more: more };
+          } catch(e) {
+            this.distributions[def.plural] = { state: 'error', rows: [], total: 0, more: more };
+          }
+        },
+        async loadDistributions() {
+          for (const def of this.distDefs) {
+            this.distributions[def.plural] = { state: 'loading', rows: [], total: 0, more: Math.max(0, def.values.length - 6) };
+          }
+          await Promise.all(this.distDefs.map((def) => this.loadDistribution(def)));
+        },
+        ago(ts) {
+          const seconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+          const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' });
+          if (seconds < 60) return rtf.format(-seconds, 'second');
+          const minutes = Math.floor(seconds / 60);
+          if (minutes < 60) return rtf.format(-minutes, 'minute');
+          const hours = Math.floor(minutes / 60);
+          if (hours < 24) return rtf.format(-hours, 'hour');
+          const days = Math.floor(hours / 24);
+          if (days < 30) return rtf.format(-days, 'day');
+          const months = Math.floor(days / 30);
+          if (months < 12) return rtf.format(-months, 'month');
+          return rtf.format(-Math.floor(months / 12), 'year');
+        },
+        async loadRecent() {
+          if (!this.auditEntities.length) return;
+          this.recentLoading = true;
+          const collected = [];
+          let failures = 0;
+          let successes = 0;
+          await Promise.all(this.auditEntities.map(async (def) => {
+            try {
+              const rows = await this.fetchAuditRows(def, 'updatedAt', 10);
+              if (!rows) { failures++; return; }
+              successes++;
+              for (const row of rows) {
+                const id = row.id !== undefined ? row.id : row.Id;
+                if (id === null || id === undefined) continue;
+                const updatedAt = this.tsOf(row, 'updatedAt');
+                if (!updatedAt) continue;
+                const shortId = String(id).length > 8 ? String(id).slice(0, 8) + '…' : String(id);
+                const label = row.name || row.Name || row.title || row.Title || row.email || row.Email || shortId;
+                collected.push({
+                  key: def.plural + ':' + id + ':' + updatedAt,
+                  plural: def.plural,
+                  entityLabel: def.label,
+                  id: String(id),
+                  label: String(label),
+                  updatedAt: updatedAt,
+                  ago: this.ago(updatedAt),
+                  fresh: false
+                });
+              }
+            } catch(e) { failures++; }
+          }));
+          this.recentLoading = false;
+          if (!successes && !this.recentItems.length) { this.recentError = true; return; }
+          this.recentError = failures > 0;
+          collected.sort((a, b) => b.updatedAt - a.updatedAt);
+          const merged = collected.slice(0, 12);
+          const firstLoad = Object.keys(this._recentSeen).length === 0;
+          const freshKeys = [];
+          for (const item of merged) {
+            if (!firstLoad && !this._recentSeen[item.key]) { item.fresh = true; freshKeys.push(item.key); }
+            this._recentSeen[item.key] = true;
+          }
+          this.recentItems = merged;
+          if (freshKeys.length) {
+            setTimeout(() => {
+              this.recentItems = this.recentItems.map((i) => freshKeys.includes(i.key) ? Object.assign({}, i, { fresh: false }) : i);
+            }, 2000);
+          }
+        },
+        startPolling() {
+          this._latencyTimer = setInterval(() => { if (!document.hidden) this.probeHealth(); }, 30000);
+          this._recentTimer = setInterval(() => { if (!document.hidden) this.loadRecent(); }, 30000);
+          document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) { this.probeHealth(); this.loadRecent(); }
+          });
         },
         async loadCounts() {
           const base = this.apiBase.replace(/\/+$/, '');
@@ -72,19 +394,60 @@
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
           {{- end }}
-          try {
-            const base = this.apiBase.replace(/\/+$/, '');
-            const h = await fetch(base.replace(/\/api$/, '') + '/health');
-            if (h.ok) this.health = await h.json();
-          } catch(e) { this.healthError = true; }
-          await this.loadCounts();
+          this.loadLatencySamples();
+          await Promise.allSettled([
+            this.probeHealth(),
+            this.loadCounts(),
+            this.loadActivity(false),
+            this.loadDistributions(),
+            this.loadRecent()
+          ]);
+          this.startPolling();
         }
-      }));
+        };
+      });
     });
   </script>
   <style>
     .stat-card-skeleton { height: 34px; width: 72px; margin: 2px 0 4px; }
     .overview-heading { display: block; margin: 28px 0 12px; }
+    .dc-ov-card { margin-bottom: 24px; }
+    .dc-ov-dist-card { margin-bottom: 0; }
+    .dc-ov-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+    .dc-ov-head-note { font-size: 13px; color: var(--dc-text-2); white-space: nowrap; }
+    .dc-ov-head-value { font-weight: 600; color: var(--dc-text); font-variant-numeric: tabular-nums; }
+    .dc-ov-title { margin: 0; }
+    .dc-ov-total { display: block; margin-top: 2px; font-size: 13px; color: var(--dc-text-2); font-variant-numeric: tabular-nums; }
+    .dc-ov-caption { margin: 12px 0 0; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-ov-section-note { margin: 0 0 12px; font-size: 13px; color: var(--dc-text-2); }
+    .dc-ov-skel-line { height: 14px; width: 45%; margin-bottom: 12px; }
+    .dc-ov-skel-spark { height: 72px; }
+    .dc-ov-skel-tall { height: 240px; }
+    .dc-ov-skel-row { height: 14px; margin-top: 12px; }
+    .dc-ov-stats { display: flex; gap: 32px; flex-wrap: wrap; margin-top: 12px; }
+    .dc-ov-checks { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .dc-ov-spark { height: 72px; margin-top: 8px; }
+    .dc-ov-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .dc-ov-chart { min-height: 240px; }
+    .dc-ov-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 24px 0 8px; font-size: 13px; color: var(--dc-text-2); }
+    .dc-ov-note { margin: 8px 0 0; font-size: 12.5px; color: var(--dc-warning); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .dc-ov-sub { display: block; margin-top: 2px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-ov-bar-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+    .dc-ov-bar-label { width: 120px; flex: none; font-size: 13px; color: var(--dc-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dc-ov-bar-track { flex: 1 1 auto; height: 8px; border-radius: 999px; background: var(--dc-surface-2); overflow: hidden; display: block; }
+    .dc-ov-bar-fill { display: block; height: 100%; border-radius: 999px; background: var(--dc-primary); }
+    .dc-ov-bar-count { min-width: 3ch; flex: none; text-align: right; font-size: 13px; color: var(--dc-text); font-variant-numeric: tabular-nums; }
+    .dc-ov-more { margin: 12px 0 0; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-ov-feed { display: flex; flex-direction: column; }
+    .dc-ov-feed-item { display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: var(--dc-radius); text-decoration: none; color: inherit; transition: background-color 150ms ease-out, opacity 150ms ease-out; }
+    .dc-ov-feed-item-fresh { background: rgba(96, 106, 179, 0.12); }
+    .dc-ov-feed-chip { width: 32px; height: 32px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: var(--dc-radius); background: var(--dc-surface-2); color: var(--dc-primary-soft); font-weight: 600; font-size: 13px; }
+    .dc-ov-feed-main { display: flex; flex-direction: column; min-width: 0; }
+    .dc-ov-feed-label { font-size: 14px; font-weight: 500; color: var(--dc-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dc-ov-feed-meta { font-size: 12.5px; color: var(--dc-text-3); }
+    @media (hover: hover) and (pointer: fine) {
+      .dc-ov-feed-item:hover { background: var(--dc-surface-2); }
+    }
   </style>
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
@@ -98,23 +461,160 @@
         </div>
       </div>
 
-      <template x-if="health">
-        <div class="dc-cover" style="margin-bottom: 24px;">
+      <div class="dc-cover dc-ov-card">
+        <div class="dc-ov-head">
           <span class="dc-section-label">API health</span>
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
-            <span class="dc-badge" :class="health.status === 'Healthy' ? 'b-success' : 'b-danger'"><span class="dc-badge-dot" aria-hidden="true"></span><span x-text="'API: ' + health.status"></span></span>
-            <template x-for="check in (health.checks || [])" :key="check.name">
-              <span class="dc-badge" :class="check.status === 'Healthy' ? 'b-success' : 'b-danger'"><span class="dc-badge-dot" aria-hidden="true"></span><span x-text="check.name + ': ' + check.status"></span></span>
+          <span class="dc-ov-head-note" x-show="lastRtt != null">Last round trip <span class="dc-ov-head-value" x-text="lastRtt + ' ms'"></span></span>
+        </div>
+        <div x-show="health == null && !healthError" aria-hidden="true">
+          <span class="dc-skel-row dc-ov-skel-line" style="display: block;"></span>
+          <span class="dc-skel-row dc-ov-skel-spark" style="display: block;"></span>
+        </div>
+        <template x-if="healthError && health == null">
+          <div class="dc-ov-state" role="alert">
+            <span>API health check unavailable.</span>
+            <button type="button" class="z-button z-button-small btn-ghost" @click="probeHealth()">Retry</button>
+          </div>
+        </template>
+        <template x-if="health">
+          <div>
+            <div class="dc-ov-stats">
+              <div>
+                <span class="dc-section-label">Last</span>
+                <span class="dc-stat-num" x-text="lastRtt != null ? lastRtt + ' ms' : '-'"></span>
+              </div>
+              <div>
+                <span class="dc-section-label">Average</span>
+                <span class="dc-stat-num" x-text="latencyAvg() != null ? latencyAvg() + ' ms' : '-'"></span>
+              </div>
+              <div>
+                <span class="dc-section-label">Samples</span>
+                <span class="dc-stat-num" x-text="latencySamples.length"></span>
+              </div>
+            </div>
+            <div class="dc-ov-checks">
+              <span class="dc-badge" :class="health.status === 'Healthy' ? 'b-success' : 'b-danger'"><span class="dc-badge-dot" aria-hidden="true"></span><span x-text="'API: ' + health.status"></span></span>
+              <template x-for="check in (health.checks || [])" :key="check.name">
+                <span class="dc-badge" :class="check.status === 'Healthy' ? 'b-success' : 'b-danger'"><span class="dc-badge-dot" aria-hidden="true"></span><span x-text="check.name + ': ' + check.status + (fmtDuration(check.duration) ? ' · ' + fmtDuration(check.duration) : '')"></span></span>
+              </template>
+            </div>
+          </div>
+        </template>
+        <div class="dc-ov-spark" x-ref="latencySpark" x-show="latencySamples.length" aria-hidden="true"></div>
+        <p class="dc-ov-caption">Client-measured round trip to /health from this browser</p>
+      </div>
+
+      <div class="dc-cover dc-ov-card">
+        <div class="dc-ov-head">
+          <div>
+            <h2 class="dc-card-title dc-ov-title">Activity</h2>
+            <span class="dc-ov-total" x-show="!activityLoading && !activityError && auditEntities.length" x-text="activityTotal + ' new rows'"></span>
+          </div>
+          <div class="dc-ov-chips" role="group" aria-label="Activity period" x-show="auditEntities.length">
+            <button type="button" class="dc-fchip" :class="activityPeriod === '24h' && 'active'" :aria-pressed="(activityPeriod === '24h').toString()" @click="setActivityPeriod('24h')">24h</button>
+            <button type="button" class="dc-fchip" :class="activityPeriod === '30d' && 'active'" :aria-pressed="(activityPeriod === '30d').toString()" @click="setActivityPeriod('30d')">30d</button>
+            <button type="button" class="dc-fchip" :class="activityPeriod === '90d' && 'active'" :aria-pressed="(activityPeriod === '90d').toString()" @click="setActivityPeriod('90d')">90d</button>
+          </div>
+        </div>
+        <template x-if="!auditEntities.length">
+          <p class="dc-ov-state">No audit entities in this schema. Activity appears here once an entity enables the audit feature.</p>
+        </template>
+        <div x-show="activityLoading && auditEntities.length" aria-hidden="true">
+          <span class="dc-skel-row dc-ov-skel-tall" style="display: block;"></span>
+        </div>
+        <template x-if="activityError">
+          <div class="dc-ov-state" role="alert">
+            <span>Activity could not be loaded from the audit entities.</span>
+            <button type="button" class="z-button z-button-small btn-ghost" @click="loadActivity(true)">Retry</button>
+          </div>
+        </template>
+        <p class="dc-ov-note" x-show="activityPartial && !activityError">Some entities failed to load. <button type="button" class="z-button z-button-small btn-ghost" @click="loadActivity(true)">Retry</button></p>
+        <div class="dc-ov-chart" x-ref="activityChart" x-show="auditEntities.length && !activityLoading && !activityError && !activityEmpty"></div>
+        <template x-if="auditEntities.length && !activityLoading && !activityError && activityEmpty">
+          <p class="dc-ov-state">No new rows in this period.</p>
+        </template>
+        <p class="dc-ov-caption">Created rows per bucket, aggregated in the browser from the newest 200 rows of each audit entity</p>
+      </div>
+
+      <template x-if="distDefs.length">
+        <div>
+          <span class="dc-section-label overview-heading">Distributions</span>
+          <p class="dc-ov-section-note">Counts per value from filtered list requests (pageSize 1), fetched in the browser.</p>
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-bottom: 24px;">
+            <template x-for="def in distDefs" :key="def.plural">
+              <div class="dc-cover dc-ov-dist-card">
+                <div class="dc-ov-head">
+                  <div>
+                    <h3 class="dc-card-title dc-ov-title" x-text="def.label"></h3>
+                    <span class="dc-ov-sub" x-text="def.fieldLabel"></span>
+                  </div>
+                  <span class="dc-ov-total" x-show="distState(def).state === 'ready'" x-text="distState(def).total + ' rows'"></span>
+                </div>
+                <div x-show="distState(def).state === 'loading'" aria-hidden="true">
+                  <span class="dc-skel-row dc-ov-skel-row" style="display: block; width: 80%;"></span>
+                  <span class="dc-skel-row dc-ov-skel-row" style="display: block; width: 65%;"></span>
+                  <span class="dc-skel-row dc-ov-skel-row" style="display: block; width: 72%;"></span>
+                </div>
+                <template x-if="distState(def).state === 'error'">
+                  <div class="dc-ov-state" role="alert">
+                    <span>Distribution counts unavailable.</span>
+                    <button type="button" class="z-button z-button-small btn-ghost" @click="loadDistribution(def)">Retry</button>
+                  </div>
+                </template>
+                <template x-if="distState(def).state === 'ready' && distState(def).total === 0">
+                  <p class="dc-ov-state">No rows carry these values yet.</p>
+                </template>
+                <template x-if="distState(def).state === 'ready' && distState(def).total > 0">
+                  <div>
+                    <template x-for="row in distState(def).rows" :key="row.wire">
+                      <div class="dc-ov-bar-row">
+                        <span class="dc-ov-bar-label" x-text="row.label"></span>
+                        <span class="dc-ov-bar-track"><span class="dc-ov-bar-fill" :style="{ width: row.pct + '%' }"></span></span>
+                        <span class="dc-ov-bar-count" x-text="row.count"></span>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+                <p class="dc-ov-more" x-show="distState(def).state === 'ready' && distState(def).more > 0" x-text="'+' + distState(def).more + ' more values'"></p>
+              </div>
             </template>
           </div>
         </div>
       </template>
-      <template x-if="healthError">
-        <div class="dc-error" role="alert">
-          <span>API health check unavailable. Counts below retry on the next load.</span>
-          <button type="button" class="z-button z-button-small btn-ghost" @click="init()">Retry</button>
+
+      <span class="dc-section-label overview-heading">Recent activity</span>
+      <div class="dc-cover dc-ov-card">
+        <template x-if="!auditEntities.length">
+          <p class="dc-ov-state">No audit entities in this schema. Recent updates appear here once an entity enables the audit feature.</p>
+        </template>
+        <div x-show="recentLoading && !recentItems.length && auditEntities.length" aria-hidden="true">
+          <span class="dc-skel-row dc-ov-skel-row" style="display: block; width: 70%;"></span>
+          <span class="dc-skel-row dc-ov-skel-row" style="display: block; width: 85%;"></span>
+          <span class="dc-skel-row dc-ov-skel-row" style="display: block; width: 60%;"></span>
         </div>
-      </template>
+        <template x-if="recentError && !recentItems.length && auditEntities.length">
+          <div class="dc-ov-state" role="alert">
+            <span>Recent activity could not be loaded.</span>
+            <button type="button" class="z-button z-button-small btn-ghost" @click="loadRecent()">Retry</button>
+          </div>
+        </template>
+        <p class="dc-ov-note" x-show="recentError && recentItems.length">Some entities failed to refresh. <button type="button" class="z-button z-button-small btn-ghost" @click="loadRecent()">Retry</button></p>
+        <div class="dc-ov-feed">
+          <template x-for="item in recentItems" :key="item.key">
+            <a class="dc-ov-feed-item" :class="item.fresh && 'dc-ov-feed-item-fresh'" :href="item.plural + '.html?focus=' + encodeURIComponent(item.id)">
+              <span class="dc-ov-feed-chip" aria-hidden="true" x-text="item.entityLabel.charAt(0)"></span>
+              <span class="dc-ov-feed-main">
+                <span class="dc-ov-feed-label" x-text="item.label"></span>
+                <span class="dc-ov-feed-meta" x-text="item.entityLabel + ' · ' + item.ago"></span>
+              </span>
+            </a>
+          </template>
+        </div>
+        <template x-if="auditEntities.length && !recentLoading && !recentItems.length && !recentError">
+          <p class="dc-ov-state">No updated rows yet.</p>
+        </template>
+        <p class="dc-ov-caption">Newest updated rows across audit entities, merged in the browser from the latest 10 rows of each entity. Refreshes every 30 seconds while this page is visible.</p>
+      </div>
 
       <span class="dc-section-label overview-heading">Database rows</span>
       <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px;">

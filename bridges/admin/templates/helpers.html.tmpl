@@ -534,6 +534,37 @@
   }
   .dc-tabs .active, .dc-tabs [aria-current="page"] { color: var(--dc-text); border-bottom-color: var(--dc-primary); }
 
+  /* ---------- Side panel (detail view tabs) ---------- */
+  .dc-side-tabs { margin-bottom: 16px; }
+  .dc-side-panel { min-height: 120px; }
+  .dc-side-json {
+    margin: 0;
+    max-height: 420px;
+    overflow: auto;
+    background: var(--dc-surface-2);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.5;
+    white-space: pre;
+  }
+  .dc-side-files { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+  .dc-side-file {
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface);
+    padding: 12px;
+  }
+  .dc-side-file-img { display: block; max-width: 100%; max-height: 320px; border-radius: 6px; }
+  .dc-side-file-media { display: block; width: 100%; max-width: 100%; max-height: 320px; }
+  .dc-side-file-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .dc-side-file-name { font-size: 13px; color: var(--dc-text); overflow-wrap: anywhere; }
+  .dc-side-rel-group { margin-bottom: 16px; }
+  .dc-side-rel-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dc-side-empty { margin: 0; color: var(--dc-text-3); font-size: 13px; }
+
   .dc-toolbar {
     display: flex;
     align-items: center;
@@ -1155,12 +1186,25 @@
   <label class="dc-label z-form-label{{ if $f.HasValidation "required" }} z-form-label-required{{ end }}">{{ humanize $f.Name | title }}</label>
   <div class="z-form-controls">
     {{- if $f.IsRelation }}
-    <select class="dc-input z-select" x-model="form.{{ $f.Name }}" {{ if $f.HasValidation "required" }}required{{ end }}>
-      <option value="">Select...</option>
-      <template x-for="opt in (relatedData['{{ $f.RelationTarget | lowercase }}'] || [])" :key="opt.id">
-        <option :value="opt.id" x-text="opt.name"></option>
-      </template>
-    </select>
+    <div style="position: relative;">
+      <input type="text" class="dc-input z-input" x-model="fkQuery['{{ $f.Name }}']" placeholder="Search {{ humanize ($f.RelationTarget | lowercase) | title }}..." autocomplete="off" @focus="fkOpen['{{ $f.Name }}'] = true; fkSearch('{{ $f.Name }}')" @input.debounce.300ms="fkSearch('{{ $f.Name }}')"{{ if $f.HasValidation "required" }} required{{ end }} />
+      {{- if not ($f.HasValidation "required") }}
+      <button type="button" class="z-button z-button-small btn-ghost" x-show="form.{{ $f.Name }}" @click="fkClear('{{ $f.Name }}')" style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%);">Set NULL</button>
+      {{- end }}
+      <div x-show="fkOpen['{{ $f.Name }}']" x-cloak @click.outside="fkOpen['{{ $f.Name }}'] = false" style="position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); background: var(--dc-surface); border: 1px solid var(--dc-border); border-radius: var(--dc-radius); box-shadow: var(--dc-shadow-pop); max-height: 220px; overflow-y: auto; padding: 4px;">
+        <template x-for="opt in (fkOptions['{{ $f.Name }}'] || [])" :key="opt.id">
+          <button type="button" @click="fkPick('{{ $f.Name }}', opt.id, opt.label)" x-text="opt.label" style="display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: transparent; color: var(--dc-text); font-size: 13px; cursor: pointer; border-radius: 6px;"></button>
+        </template>
+        <div x-show="!(fkOptions['{{ $f.Name }}'] || []).length" style="padding: 8px 10px; color: var(--dc-text-3); font-size: 13px;">No results</div>
+      </div>
+      <select class="dc-input z-select" x-model="form.{{ $f.Name }}" hidden aria-hidden="true" tabindex="-1">
+        <option value="">Select...</option>
+        <template x-for="opt in (relatedData['{{ $f.RelationTarget | lowercase }}'] || [])" :key="opt.id">
+          <option :value="opt.id" x-text="opt.name"></option>
+        </template>
+      </select>
+    </div>
+    <div class="z-form-help text-small text-muted" style="margin-top: 6px;">Has a foreign key relation to {{ $f.RelationTarget }}</div>
     {{- else if $f.IsBoolean }}
     <label class="z-toggle-switch-label"><input type="checkbox" class="z-toggle-switch" x-model="form.{{ $f.Name }}" /><span x-text="form.{{ $f.Name }} ? 'Yes' : 'No'"></span></label>
     {{- else if $f.IsArray }}
@@ -1174,12 +1218,19 @@
     </select>
     {{- else if $f.IsJson }}
     <textarea class="dc-input z-textarea" x-model="form.{{ $f.Name }}" placeholder="{ &quot;key&quot;: &quot;value&quot; }" rows="5"></textarea>
+    <div style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
+      <button type="button" class="z-button z-button-small btn-ghost" @click="formatJson('{{ $f.Name }}')">Format</button>
+      <span x-show="typeof jsonErrors !== 'undefined' && jsonErrors['{{ $f.Name }}']" x-cloak x-text="jsonErrors['{{ $f.Name }}']" style="color: var(--dc-danger); font-size: 12.5px;"></span>
+    </div>
     {{- else if eq (inputType $f.DatabaseType) "file" }}
     <label class="dc-dropzone" style="display: block;">
       <input type="file" hidden @change="uploadFile('{{ $f.Name }}', $event)" />
       <span x-show="!form.{{ $f.Name }}">Click to choose a file</span>
       <span x-show="form.{{ $f.Name }}" x-cloak>Stored key: <span class="dc-mono" x-text="form.{{ $f.Name }}"></span></span>
       <span x-show="typeof fileNames !== 'undefined' && fileNames['{{ $f.Name }}']" x-cloak x-text="fileNames['{{ $f.Name }}']"></span>
+      <template x-if="typeof filePreviews !== 'undefined' && filePreviews['{{ $f.Name }}']">
+        <img :src="filePreviews['{{ $f.Name }}']" alt="Selected file preview" style="display: block; max-width: 100%; max-height: 180px; border-radius: 8px; margin-top: 8px;" />
+      </template>
     </label>
     {{- else if $f.IsTextOnly }}
     <textarea class="dc-input z-textarea" x-model="form.{{ $f.Name }}"{{ if $f.HasValidation "required" }} required{{ end }}{{ if $f.HasValidation "min" }} minlength="{{ $f.ValidationValue "min" }}"{{ end }}{{ if $f.HasValidation "max" }} maxlength="{{ $f.ValidationValue "max" }}"{{ end }} rows="4"></textarea>

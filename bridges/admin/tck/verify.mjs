@@ -284,6 +284,153 @@ ok(!!mainRule, "index.html: .main-content layout rule found");
 ok(mainRule && !mainRule[1].includes("max-width"), ".main-content carries no max-width (full-width column)");
 ok(mainRule && /flex:\s*1/.test(mainRule[1]), ".main-content flexes to the available width");
 
+// --- 10. URL presets, FK picker, side-panel tabs, file preview, Duplicate ---
+// Preset filters arrive as repeated ?filter=field:op:value (and ?search=) from
+// Overview chart links. applyUrlPresets reads them at init before load(): an
+// eq term on an enum field lands in `filters` (the chip state), every other
+// term is kept verbatim in presetFilters and joined into buildFilter() with
+// the chip terms, so several filter params combine as one comma-AND request.
+const ordersList10 = readPage("orders.html");
+ok(ordersList10.includes("params.getAll('filter')"), "orders.html: repeated filter params read via getAll('filter')");
+ok(ordersList10.includes("params.get('search')"), "orders.html: search preset read via get('search')");
+ok(ordersList10.includes("applyUrlPresets()"), "orders.html: applyUrlPresets runs at init");
+ok(ordersList10.includes("this.presetFilters = []"), "orders.html: non-chip preset terms collected in presetFilters");
+ok(ordersList10.includes("this.filters[chipField]"), "orders.html: enum eq preset lands in chip filter state");
+ok(ordersList10.includes("parts.push(k + ':eq:' + v)"), "orders.html: chip terms joined as field:eq:value");
+ok(ordersList10.includes("parts.push(term)"), "orders.html: preset terms appended to the filter request");
+
+// FK picker: combobox in formField, backed by fkQuery/fkOptions/fkOpen state
+// and fkSearch/fkPick/fkClear methods on both pages that render formFields
+// (entity-form page and the entity-list create/edit modal).
+for (const page of ["products.html", "products-form.html", "orders.html", "orders-form.html"]) {
+  const html = readPage(page);
+  ok(html.includes("fkQuery:"), `${page}: fkQuery state present`);
+  ok(html.includes("fkOptions:"), `${page}: fkOptions state present`);
+  ok(html.includes("fkOpen:"), `${page}: fkOpen state present`);
+  ok(html.includes("async fkSearch(field)"), `${page}: fkSearch(field) method present`);
+  ok(html.includes("fkPick(field"), `${page}: fkPick method present`);
+  ok(html.includes("fkClear(field)"), `${page}: fkClear method present`);
+  ok(html.includes("params.set('pageSize', '20')"), `${page}: fkSearch asks pageSize=20`);
+  ok(html.includes("params.set('search', q)"), `${page}: fkSearch sends the search query`);
+  ok(html.includes("@input.debounce.300ms=\"fkSearch("), `${page}: fkSearch debounced 300ms on input`);
+  ok(html.includes("No results"), `${page}: picker empty state labelled`);
+}
+ok(productsFormPage.includes("Has a foreign key relation to Category"), "products-form.html: FK hint names the relation target");
+ok(productsFormPage.includes(">Set NULL<"), "products-form.html: optional FK offers Set NULL clear");
+ok(productsFormPage.includes("fkPick('categoryId'"), "products-form.html: categoryId option picks via fkPick");
+
+// fkLabel fallback chain: labelField first, then name/title/email/slug from
+// the cached target row (the whole row is cached, not just the label), then
+// the short id.
+for (const page of ["products.html", "orders.html"]) {
+  const html = readPage(page);
+  ok(html.includes("[labelField, 'name', 'title', 'email', 'slug']"), `${page}: rowLabel fallback chain covers name/title/email/slug`);
+  ok(html.includes("map[String(rid)] = row;"), `${page}: relCache stores the whole target row`);
+  ok(html.includes("rowLabel(cachedRow"), `${page}: fkLabel resolves through rowLabel`);
+}
+
+// Side panel: the view modal carries Details / Raw JSON / Relations tabs
+// (.dc-tabs underline pattern, dc-side-* panel classes from helpers).
+for (const page of ["orders.html", "products.html"]) {
+  const html = readPage(page);
+  ok(html.includes("dc-tabs dc-side-tabs"), `${page}: side tabs use the dc-tabs pattern`);
+  ok(html.includes("dc-side-panel"), `${page}: side panel container class present`);
+  ok(html.includes(">Details<"), `${page}: Details tab present`);
+  ok(html.includes(">Raw JSON<"), `${page}: Raw JSON tab present`);
+  ok(html.includes(">Relations<"), `${page}: Relations tab present`);
+  ok(html.includes("JSON.stringify(viewItem, null, 2)"), `${page}: Raw JSON tab pretty-prints the row`);
+  ok(html.includes("dc-side-json"), `${page}: Raw JSON pane uses dc-side-json`);
+  ok(html.includes("viewTab === 'relations'"), `${page}: Relations tab gated on viewTab`);
+}
+ok(readPage("users.html").includes("inc.field + ':eq:' + id"), "users.html: incoming relations fetched with filter <fk>:eq:<id>");
+ok(readPage("users.html").includes("'&pageSize=5'"), "users.html: incoming relations fetched with pageSize=5");
+ok(readPage("orders.html").includes("INCOMING:"), "orders.html: INCOMING relations map emitted");
+ok(ordersList10.includes("'orderitems:orderId'"), "orders.html: paired [many] items relation incoming via orderId");
+ok(ordersList10.includes("'payments:orderId'"), "orders.html: paired [many] payments relation incoming via orderId");
+
+// File preview in the view modal: download?key with the auth api, blob URL,
+// then image/video/audio/file-card by content type (kitchen-sink declares no
+// file fields, so this asserts the mechanism, not a rendered field).
+for (const page of ["orders.html", "products-form.html", "products.html"]) {
+  const html = readPage(page);
+  ok(html.includes("FILE_FIELDS:") || html.includes("filePreviews:"), `${page}: file field state present`);
+}
+ok(ordersList10.includes("/files/download?key="), "orders.html: view file preview downloads via download?key=");
+ok(ordersList10.includes("startsWith('image/')"), "orders.html: image preview branch by content type");
+ok(ordersList10.includes("startsWith('video/')"), "orders.html: video preview branch by content type");
+ok(ordersList10.includes("startsWith('audio/')"), "orders.html: audio preview branch by content type");
+ok(ordersList10.includes("<video"), "orders.html: video element for video preview");
+ok(ordersList10.includes("<audio"), "orders.html: audio element for audio preview");
+ok(ordersList10.includes(":download="), "orders.html: generic file card carries a Download link");
+ok(ordersList10.includes("URL.createObjectURL(file)"), "orders.html: modal uploadFile previews the picked image");
+ok(productsFormPage.includes("URL.createObjectURL(file)"), "products-form.html: form uploadFile previews the picked image");
+ok(ordersList10.includes("async uploadFile(field, event)"), "orders.html: entity-list modal has uploadFile (dropzone handler)");
+
+// Format JSON: button in the json textarea branch, pretty print via
+// formatJson, parse error surfaced in jsonErrors[field].
+for (const page of ["orders.html", "orders-form.html", "users.html"]) {
+  const html = readPage(page);
+  ok(html.includes("formatJson(field)"), `${page}: formatJson(field) method present`);
+  ok(html.includes(">Format<"), `${page}: Format button present`);
+  ok(html.includes("jsonErrors[field] = e.message"), `${page}: JSON parse error stored in jsonErrors[field]`);
+  ok(html.includes("JSON.stringify(JSON.parse(raw), null, 2)"), `${page}: formatJson pretty-prints with 2 spaces`);
+}
+ok(productsFormPage.includes("async uploadFile(field, event)"), "products-form.html: uploadFile(field, event) present");
+
+// Duplicate: GET the row, strip id/createdAt/updatedAt/version, POST the
+// payload (no id in the body), then open the new row in the edit modal.
+ok(ordersList10.includes("async duplicate(item)"), "orders.html: duplicate(item) present");
+ok(ordersList10.includes("duplicate(item)"), "orders.html: row Duplicate action wired");
+ok(ordersList10.includes("delete payload.id"), "orders.html: duplicate payload drops id");
+ok(ordersList10.includes("delete payload.createdAt"), "orders.html: duplicate payload drops createdAt");
+ok(ordersList10.includes("delete payload.updatedAt"), "orders.html: duplicate payload drops updatedAt");
+ok(ordersList10.includes("delete payload.version"), "orders.html: duplicate payload drops version");
+ok(ordersList10.includes("title=\"Duplicate\""), "orders.html: Duplicate button labelled");
+
+// --- 11. Overview v2: latency probe, activity chart, distributions, feed ---
+ok(index.includes("dc-latency-samples"), "index.html: latency samples key dc-latency-samples");
+ok(index.includes("localStorage.getItem('dc-latency-samples')"), "index.html: latency samples loaded from localStorage");
+ok(index.includes("localStorage.setItem('dc-latency-samples'"), "index.html: latency samples persisted to localStorage");
+ok(index.includes("Client-measured round trip to /health from this browser"), "index.html: latency caption names the client-measured source");
+ok(index.includes("new window.ApexCharts"), "index.html: ApexCharts instantiated");
+ok(index.includes("height: 72"), "index.html: latency sparkline height 72");
+ok(index.includes("fmtDuration(check.duration)"), "index.html: health checks render duration");
+ok(index.includes(">24h</button>") && index.includes(">30d</button>") && index.includes(">90d</button>"), "index.html: activity period chips 24h/30d/90d");
+ok(index.includes("activityPeriod: '30d'"), "index.html: activity default period is 30d");
+ok(index.includes("fetchAuditRows(def, 'createdAt', 200)"), "index.html: activity fetches newest 200 rows by createdAt");
+ok(index.includes("fetchAuditRows(def, 'updatedAt', 10)"), "index.html: recent feed fetches newest 10 rows by updatedAt");
+ok(index.includes("'?sort=-' + sortKey"), "index.html: audit fetches use sort=-<field>");
+ok(index.includes("Created rows per bucket, aggregated in the browser from the newest 200 rows of each audit entity"), "index.html: activity caption states browser aggregation source");
+ok(index.includes("stacked: true"), "index.html: activity chart is stacked");
+ok(index.includes("slice(0, 8)"), "index.html: activity keeps top 8 series");
+ok(index.includes("name: 'Other'"), "index.html: activity merges overflow series into Other");
+ok(index.includes("' new rows'"), "index.html: activity header shows new rows total");
+ok(index.includes("slice(0, 6)"), "index.html: distributions cap values at 6");
+ok(index.includes("more values"), "index.html: distributions report extra values");
+ok(index.includes("':eq:'"), "index.html: distributions filter with field:eq:wire");
+ok(index.includes("'&pageSize=1'"), "index.html: distributions count with pageSize 1");
+ok(index.includes("{ plural: 'users', label: 'Users', field: 'role'"), "index.html: distribution for users.role emitted");
+ok(index.includes("{ plural: 'documents', label: 'Documents', field: 'status'"), "index.html: distribution for documents.status emitted");
+ok(index.includes("{ plural: 'orders', label: 'Orders', field: 'status'"), "index.html: distribution for orders.status emitted");
+ok((index.match(/fieldLabel: '/g) || []).length === 3, "index.html: exactly 3 distribution definitions emitted");
+ok(index.includes("wire: 'pending'") && index.includes("wire: 'cancelled'"), "index.html: orders.status wire values emitted");
+ok(index.includes("wire: 'admin'") && index.includes("wire: 'viewer'"), "index.html: users.role wire values emitted");
+ok(!index.includes("{ plural: 'payments', label: 'Payments', field:"), "index.html: payments.method beyond first 3 distributions");
+for (const p of ["categories", "roles", "tags", "users", "eventlogs", "folders", "payments", "products", "orderitems", "producttags", "userprofiles"]) {
+  ok(index.includes(`{ plural: '${p}', label: '`), `index.html: audit entity ${p} in activity/recent source list`);
+}
+ok(!index.includes("{ plural: 'orders', label: 'Orders' }"), "index.html: audit_log-only orders excluded from audit sources");
+ok(!index.includes("{ plural: 'documents', label: 'Documents' }"), "index.html: audit_log-only documents excluded from audit sources");
+ok(!index.includes("{ plural: 'reviews', label: 'Reviews' }"), "index.html: audit_log-only reviews excluded from audit sources");
+ok(index.includes("Intl.RelativeTimeFormat"), "index.html: recent feed formats relative time");
+ok(index.includes(".html?focus="), "index.html: recent feed links carry ?focus=");
+ok(index.includes("slice(0, 12)"), "index.html: recent feed keeps top 12");
+ok(index.includes("dc-ov-feed-item-fresh"), "index.html: recent feed fresh highlight class present");
+ok(index.includes("30000"), "index.html: 30 second polling present");
+ok(index.includes("document.hidden"), "index.html: polling pauses while document hidden");
+ok(index.includes("dc-ov-chart") && index.includes("dc-ov-bar-fill") && index.includes("dc-ov-feed-item"), "index.html: dc-ov- local classes present");
+ok(!/transition:\s*width/.test(index), "index.html: no width transitions");
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
 console.log("✓ CERTIFIED — admin-alpine bridge honors the static contract");

@@ -13,8 +13,9 @@
     document.addEventListener('alpine:init', () => {
       Alpine.data('entityList', () => ({
         items: [], loading: true, loadError: '', showModal: false, editingItem: null, form: {}, saving: false,
-        alert: { show: false, message: '', type: 'success' }, relatedData: {}, fileNames: {},
-        selectedIds: [], viewItem: null,
+        alert: { show: false, message: '', type: 'success' }, relatedData: {}, fileNames: {}, filePreviews: {}, jsonErrors: {},
+        fkQuery: {}, fkOptions: {}, fkOpen: {}, presetFilters: [], duplicatingId: null,
+        selectedIds: [], viewItem: null, viewTab: 'details', viewFiles: {}, viewRelations: {},
         search: '', page: 1, pageSize: {{ $defaultPageSize }}, pageInput: 1, totalCount: 0,
         hasLoaded: false, focusedId: '', relCache: {}, relLabelsLoaded: false,
         RELATIONS: {
@@ -36,6 +37,51 @@
           {{- end -}}
           {{- end }}
         },
+        INCOMING: [
+          {{- $firstInc := true -}}
+          {{- range $ir := .Entity.RelationsIn -}}
+          {{- if and $ir.IsMany $ir.TargetEntity -}}
+          {{- $hasName := false -}}{{- $hasTitle := false -}}{{- $hasEmail := false -}}{{- $hasSlug := false -}}
+          {{- range $tf := $ir.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasName = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitle = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmail = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlug = true }}{{ end -}}
+          {{- end -}}
+          {{- $incLabelField := "" -}}
+          {{- if $hasName }}{{ $incLabelField = "name" }}{{ else if $hasTitle }}{{ $incLabelField = "title" }}{{ else if $hasEmail }}{{ $incLabelField = "email" }}{{ else if $hasSlug }}{{ $incLabelField = "slug" }}{{ end -}}
+          {{- if not $firstInc }},{{ end -}}
+          {{- $firstInc = false }}
+          { key: '{{ $ir.TargetEntity.NamePlural | lowercase }}:{{ $ir.FieldName }}', source: '{{ $ir.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $ir.TargetEntity.Name }}', field: '{{ $ir.FieldName }}', labelField: {{ if $incLabelField }}'{{ $incLabelField }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+          {{- range $or := .Entity.RelationsOut -}}
+          {{- if and $or.IsMany $or.PairFieldName $or.TargetEntity -}}
+          {{- $hasName := false -}}{{- $hasTitle := false -}}{{- $hasEmail := false -}}{{- $hasSlug := false -}}
+          {{- range $tf := $or.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasName = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitle = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmail = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlug = true }}{{ end -}}
+          {{- end -}}
+          {{- $pairLabelField := "" -}}
+          {{- if $hasName }}{{ $pairLabelField = "name" }}{{ else if $hasTitle }}{{ $pairLabelField = "title" }}{{ else if $hasEmail }}{{ $pairLabelField = "email" }}{{ else if $hasSlug }}{{ $pairLabelField = "slug" }}{{ end -}}
+          {{- if not $firstInc }},{{ end -}}
+          {{- $firstInc = false }}
+          { key: '{{ $or.TargetEntity.NamePlural | lowercase }}:{{ $or.PairFieldName }}', source: '{{ $or.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $or.TargetEntity.Name }}', field: '{{ $or.PairFieldName }}', labelField: {{ if $pairLabelField }}'{{ $pairLabelField }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+        ],
+        FILE_FIELDS: [
+          {{- $firstFile := true -}}
+          {{- range .Entity.Fields -}}
+          {{- if eq (inputType .DatabaseType) "file" -}}
+          {{- if not $firstFile }}, {{ end -}}
+          {{- $firstFile = false -}}
+          { field: '{{ .Name }}', label: '{{ humanize .Name | title }}' }
+          {{- end -}}
+          {{- end }}
+        ],
         filters: {
           {{- $firstFilter := true -}}
           {{- range $f := .Entity.Fields -}}
@@ -73,15 +119,64 @@
           return s.length > 8 ? s.slice(0, 8) + '…' : s;
         },
 
+        rowLabel(row, labelField) {
+          if (!row) return '';
+          const candidates = [labelField, 'name', 'title', 'email', 'slug'].filter(Boolean);
+          for (const c of candidates) {
+            const v = row[c] ?? row[c.charAt(0).toUpperCase() + c.slice(1)];
+            if (v != null && v !== '') return String(v);
+          }
+          return this.shortId(row.id ?? row.Id ?? '');
+        },
+
         fkLabel(item, field) {
           if (!item || item[field] == null || item[field] === '') return '';
           const named = item[field + 'Name'];
           if (named) return String(named);
           const meta = (this.RELATIONS || {})[field];
           const id = String(item[field]);
-          const cached = meta ? (this.relCache[meta.target] || {})[id] : '';
-          if (cached) return cached;
+          const cachedRow = meta ? (this.relCache[meta.target] || {})[id] : '';
+          if (cachedRow) return this.rowLabel(cachedRow && typeof cachedRow === 'object' ? cachedRow : { name: cachedRow }, meta ? meta.labelField : null);
           return this.shortId(id);
+        },
+
+        async fkSearch(field) {
+          const meta = (this.RELATIONS || {})[field];
+          if (!meta) return;
+          const q = String(this.fkQuery[field] || '').trim();
+          const params = new URLSearchParams();
+          params.set('pageSize', '20');
+          if (q) params.set('search', q);
+          try {
+            const r = await Alpine.store('auth').api((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api') + '/' + meta.target + '?' + params.toString());
+            if (r && r.ok) {
+              const d = await r.json();
+              const rows = Array.isArray(d) ? d : (d.items || []);
+              this.fkOptions[field] = rows.map(row => ({ id: row.id ?? row.Id, label: this.rowLabel(row, meta.labelField) })).filter(o => o.id != null);
+              this.fkOpen[field] = true;
+            }
+          } catch(e) { this.fkOptions[field] = []; }
+        },
+
+        fkPick(field, id, label) {
+          this.form[field] = id;
+          this.fkQuery[field] = label;
+          this.fkOpen[field] = false;
+        },
+
+        fkClear(field) {
+          this.form[field] = '';
+          this.fkQuery[field] = '';
+          this.fkOptions[field] = [];
+          this.fkOpen[field] = false;
+        },
+
+        formatJson(field) {
+          try {
+            const raw = String(this.form[field] || '').trim();
+            this.form[field] = raw ? JSON.stringify(JSON.parse(raw), null, 2) : '';
+            this.jsonErrors[field] = '';
+          } catch(e) { this.jsonErrors[field] = e.message; }
         },
 
         fkHref(field, id) {
@@ -108,12 +203,7 @@
                 for (const row of rows) {
                   const rid = row.id ?? row.Id;
                   if (rid == null) continue;
-                  let label = '';
-                  if (meta.labelField) {
-                    label = row[meta.labelField] ?? row[meta.labelField.charAt(0).toUpperCase() + meta.labelField.slice(1)] ?? '';
-                  }
-                  if (label == null || label === '') label = this.shortId(rid);
-                  map[String(rid)] = String(label);
+                  map[String(rid)] = row;
                 }
               }
             } catch(e) { }
@@ -152,7 +242,42 @@
 
         totalPages() { return Math.max(1, Math.ceil((this.totalCount || 0) / (this.pageSize || 20))); },
 
-        hasFilters() { return Object.values(this.filters || {}).some(v => !!v); },
+        hasFilters() { return Object.values(this.filters || {}).some(v => !!v) || (this.presetFilters || []).length > 0; },
+
+        splitFilterTerms(raw) {
+          const terms = [];
+          let depth = 0, cur = '';
+          for (const ch of String(raw || '')) {
+            if (ch === '(') depth++;
+            if (ch === ')') depth = Math.max(0, depth - 1);
+            if (ch === ',' && depth === 0) { if (cur.trim()) terms.push(cur.trim()); cur = ''; }
+            else cur += ch;
+          }
+          if (cur.trim()) terms.push(cur.trim());
+          return terms;
+        },
+
+        applyUrlPresets() {
+          const params = new URLSearchParams(window.location.search);
+          const presetSearch = params.get('search');
+          if (presetSearch) this.search = presetSearch;
+          this.presetFilters = [];
+          for (const raw of params.getAll('filter')) {
+            for (const term of this.splitFilterTerms(raw)) {
+              const parts = term.split(':');
+              if (parts.length >= 3) {
+                const field = parts[0], op = parts[1], value = parts.slice(2).join(':');
+                const chipField = Object.keys(this.filters || {}).find(k => k.toLowerCase() === field.toLowerCase());
+                if (op === 'eq' && chipField && term.indexOf('|') === -1) {
+                  this.filters[chipField] = value.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();
+                  continue;
+                }
+              }
+              this.presetFilters.push(term);
+            }
+          }
+          this.page = 1;
+        },
 
         setFilter(field, value) {
           this.filters[field] = value;
@@ -162,6 +287,7 @@
 
         clearFilters() {
           this.search = '';
+          this.presetFilters = [];
           for (const k of Object.keys(this.filters || {})) this.filters[k] = '';
           this.page = 1;
           this.load();
@@ -170,6 +296,7 @@
         buildFilter() {
           const parts = [];
           for (const [k, v] of Object.entries(this.filters || {})) { if (v) parts.push(k + ':eq:' + v); }
+          for (const term of (this.presetFilters || [])) { if (term) parts.push(term); }
           return parts.join(',');
         },
 
@@ -184,6 +311,7 @@
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
           {{- end }}
+          this.applyUrlPresets();
           await Promise.all([this.loadRelated(), this.loadRelationLabels()]);
           await this.load();
           await this.handleFocus();
@@ -193,7 +321,7 @@
           const deps = [{{ range $i, $r := .Entity.RelationsOut }}{{ if $i }},{{ end }}{ e: '{{ $r.TargetEntity.Name | lowercase }}', url: '/{{ $r.TargetEntity.NamePlural | lowercase }}' }{{ end }}];
           for (const d of deps) {
             try { const r = await Alpine.store('auth').api(window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api' + d.url);
-              if (r && r.ok) { const data = await r.json(); this.relatedData[d.e] = (Array.isArray(data) ? data : data.items || []).map(i => ({ id: i.id || i.Id, name: i.name || i.Name || i.title || i.Title || i.id || i.Id })); }
+              if (r && r.ok) { const data = await r.json(); this.relatedData[d.e] = (Array.isArray(data) ? data : data.items || []).map(i => ({ id: i.id || i.Id, name: i.name || i.Name || i.title || i.Title || i.email || i.Email || i.slug || i.Slug || i.id || i.Id })); }
             } catch(e) { this.relatedData[d.e] = []; }
           }
         },
@@ -229,10 +357,10 @@
         },
 
         openCreate() {
-          this.editingItem = null; this.form = {};
+          this.editingItem = null; this.form = {}; this.fkQuery = {}; this.fkOptions = {}; this.fkOpen = {}; this.jsonErrors = {}; this.filePreviews = {};
           {{- range .Entity.Fields }}
           {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
-          {{- if .IsRelation }}this.form.{{ .Name }} = '';
+          {{- if .IsRelation }}this.form.{{ .Name }} = ''; this.fkQuery['{{ .Name }}'] = ''; this.fkOptions['{{ .Name }}'] = []; this.fkOpen['{{ .Name }}'] = false;
           {{- else if .IsBoolean }}this.form.{{ .Name }} = false;
           {{- else if .IsArray }}this.form.{{ .Name }} = '';
           {{- else if .IsJson }}this.form.{{ .Name }} = '';
@@ -244,13 +372,17 @@
         },
 
         openEdit(item) {
-          this.editingItem = item; this.form = {};
+          this.editingItem = item; this.form = {}; this.fkQuery = {}; this.fkOptions = {}; this.fkOpen = {}; this.jsonErrors = {}; this.filePreviews = {};
           {{- range .Entity.Fields }}
           {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
           {{- if .IsArray }}this.form.{{ .Name }} = Array.isArray(item.{{ .Name }}) ? item.{{ .Name }}.join(', ') : (item.{{ .Name }} || '');
           {{- else if .IsJson }}this.form.{{ .Name }} = item.{{ .Name }} ? JSON.stringify(item.{{ .Name }}, null, 2) : '';
           {{- else }}this.form.{{ .Name }} = item.{{ .Name }} ?? '';
           {{- end }}{{- end }}{{- end }}
+          {{- range .Entity.Fields }}
+          {{- if and .IsRelation (not .IsMany) }}
+          this.fkQuery['{{ .Name }}'] = ((this.relatedData['{{ .RelationTarget | lowercase }}'] || []).find(o => String(o.id) === String(item.{{ .Name }} ?? '')) || {}).name || '';
+          {{- end }}{{- end }}
           this.showModal = true;
           this.$nextTick(() => zUIkit.modal(document.getElementById('modal')).show());
         },
@@ -262,14 +394,100 @@
         },
 
         closeView() {
-          this.viewItem = null; this.focusedId = '';
+          this.viewItem = null; this.focusedId = ''; this.viewTab = 'details'; this.viewFiles = {}; this.viewRelations = {};
           const el = document.getElementById('viewModal');
           if (el) { const m = zUIkit.modal(el); if (m) m.hide(); }
         },
 
         openView(item) {
           this.viewItem = item;
+          this.viewTab = 'details'; this.viewFiles = {}; this.viewRelations = {};
+          this.loadViewFiles(item);
           this.$nextTick(() => zUIkit.modal(document.getElementById('viewModal')).show());
+        },
+
+        async loadViewFiles(item) {
+          if (!item) return;
+          const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+          for (const ff of (this.FILE_FIELDS || [])) {
+            const key = item[ff.field];
+            if (!key) continue;
+            try {
+              const r = await Alpine.store('auth').api(base.replace(/\/+$/, '') + '/files/download?key=' + encodeURIComponent(key));
+              if (r && r.ok) {
+                const b = await r.blob();
+                const ct = ((r.headers && r.headers.get('content-type')) || b.type || '').split(';')[0].trim();
+                const kind = ct.startsWith('image/') ? 'image' : ct.startsWith('video/') ? 'video' : ct.startsWith('audio/') ? 'audio' : 'file';
+                this.viewFiles[ff.field] = { url: URL.createObjectURL(b), contentType: ct, kind: kind, key: String(key), fileName: String(key).split('/').pop() || String(key) };
+              }
+            } catch(e) { }
+          }
+        },
+
+        async loadViewRelations(item) {
+          this.viewRelations = {};
+          const id = item ? (item.id ?? item.Id) : null;
+          if (id == null) return;
+          const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+          for (const inc of (this.INCOMING || [])) {
+            try {
+              const url = base.replace(/\/+$/, '') + '/' + inc.source + '?filter=' + encodeURIComponent(inc.field + ':eq:' + id) + '&pageSize=5';
+              const r = await Alpine.store('auth').api(url);
+              if (r && r.ok) {
+                const d = await r.json();
+                const rows = Array.isArray(d) ? d : (d.items || []);
+                this.viewRelations[inc.key] = rows.map(row => ({ id: row.id ?? row.Id, label: this.rowLabel(row, inc.labelField) })).filter(x => x.id != null);
+              } else { this.viewRelations[inc.key] = []; }
+            } catch(e) { this.viewRelations[inc.key] = []; }
+          }
+        },
+
+        async uploadFile(field, event) {
+          const file = event.target.files && event.target.files[0];
+          if (!file) return;
+          this.fileNames[field] = file.name;
+          if (file.type && file.type.startsWith('image/')) this.filePreviews[field] = URL.createObjectURL(file);
+          const formData = new FormData();
+          formData.append('file', file);
+          try {
+            const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+            const r = await Alpine.store('auth').upload(base + '/files/upload', formData);
+            if (r && r.ok) {
+              const d = await r.json();
+              this.form[field] = d.key;
+              this.alert = { show: true, message: 'Uploaded: ' + (d.fileName || file.name), type: 'success' };
+            } else {
+              const e = r ? await r.json().catch(() => ({})) : {};
+              this.alert = { show: true, message: e.message || 'Upload failed', type: 'error' };
+              event.target.value = '';
+              delete this.fileNames[field];
+            }
+          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; delete this.fileNames[field]; }
+        },
+
+        async duplicate(item) {
+          const id = item ? (item.id ?? item.Id) : null;
+          if (id == null) return;
+          this.duplicatingId = id;
+          try {
+            const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+            const r = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}/' + encodeURIComponent(id));
+            if (!r || !r.ok) { const e = r ? await r.json().catch(() => ({})) : {}; this.alert = { show: true, message: e.message || 'Duplicate failed', type: 'error' }; this.duplicatingId = null; return; }
+            const row = await r.json();
+            const payload = { ...row };
+            delete payload.id; delete payload.Id;
+            delete payload.createdAt; delete payload.updatedAt; delete payload.version;
+            delete payload.CreatedAt; delete payload.UpdatedAt; delete payload.Version;
+            const pr = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}', { method: 'POST', body: JSON.stringify(payload) });
+            if (pr && pr.ok) {
+              const created = await pr.json().catch(() => null);
+              this.alert = { show: true, message: 'Duplicated', type: 'success' };
+              await this.load();
+              setTimeout(() => this.alert.show = false, 3000);
+              this.openEdit(created && typeof created === 'object' ? created : payload);
+            } else { const e = pr ? await pr.json().catch(() => ({})) : {}; this.alert = { show: true, message: e.message || 'Duplicate failed', type: 'error' }; }
+          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; }
+          this.duplicatingId = null;
         },
 
         viewDefs() {
@@ -287,6 +505,8 @@
             { label: '{{ humanize .Name | title }}', html: (it) => Array.isArray(it.{{ .Name }}) && it.{{ .Name }}.length ? it.{{ .Name }}.map(v => '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>' + esc(v) + '</span>').join(' ') : '-' },
             {{- else if .IsJson }}
             { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<pre style="margin:0; white-space:pre-wrap; word-break:break-word; background:var(--dc-surface-2); padding:0.5rem; border-radius:0.5rem; font-size:0.8rem;">' + esc(JSON.stringify(it.{{ .Name }}, null, 2)) + '</pre>' : '-' },
+            {{- else if eq (inputType .DatabaseType) "file" }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-mono">' + esc(it.{{ .Name }}) + '</span>' : '-' },
             {{- else }}
             { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} != null && it.{{ .Name }} !== '' ? esc(it.{{ .Name }}) : '-' },
             {{- end }}
@@ -515,6 +735,9 @@
                             <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>
                           </button>
                           <button type="button" @click="openEdit(item)" class="z-button z-button-small btn-ghost">Edit</button>
+                          <button type="button" class="dc-icon-btn" @click="duplicate(item)" :disabled="duplicatingId !== null && duplicatingId === (item.id ?? item.Id)" title="Duplicate" aria-label="Duplicate {{ .Entity.Name }}">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                          </button>
                           <button type="button" class="dc-icon-btn dc-danger-text" @click="remove(item)" title="Delete" aria-label="Delete {{ .Entity.Name }}">
                             <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                           </button>
@@ -586,16 +809,77 @@
             <button class="z-modal-close" type="button" @click="closeView()"></button>
           </div>
           <div class="z-modal-body" style="padding: 1.5rem;">
-            <template x-if="viewItem">
-              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem 2rem;">
-                <template x-for="def in viewDefs()" :key="def.label">
-                  <div>
-                    <div class="dc-section-label" style="margin-bottom: 0.25rem;" x-text="def.label"></div>
-                    <div x-html="def.html(viewItem)"></div>
+            <div class="dc-tabs dc-side-tabs" role="tablist" aria-label="Row details">
+              <button type="button" role="tab" :aria-selected="viewTab === 'details'" :class="viewTab === 'details' && 'active'" @click="viewTab = 'details'">Details</button>
+              <button type="button" role="tab" :aria-selected="viewTab === 'raw'" :class="viewTab === 'raw' && 'active'" @click="viewTab = 'raw'">Raw JSON</button>
+              <button type="button" role="tab" :aria-selected="viewTab === 'relations'" :class="viewTab === 'relations' && 'active'" @click="viewTab = 'relations'; loadViewRelations(viewItem)">Relations</button>
+            </div>
+            <div class="dc-side-panel">
+              <template x-if="viewTab === 'details' && viewItem">
+                <div>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem 2rem;">
+                    <template x-for="def in viewDefs()" :key="def.label">
+                      <div>
+                        <div class="dc-section-label" style="margin-bottom: 0.25rem;" x-text="def.label"></div>
+                        <div x-html="def.html(viewItem)"></div>
+                      </div>
+                    </template>
                   </div>
-                </template>
-              </div>
-            </template>
+                  <template x-for="ff in FILE_FIELDS" :key="ff.field">
+                    <template x-if="viewItem[ff.field]">
+                      <div class="dc-side-files">
+                        <div class="dc-side-file">
+                          <div class="dc-section-label" style="margin-bottom: 0.5rem;" x-text="ff.label"></div>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'image'">
+                            <img class="dc-side-file-img" :src="viewFiles[ff.field].url" :alt="ff.label" />
+                          </template>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'video'">
+                            <video class="dc-side-file-media" :src="viewFiles[ff.field].url" controls></video>
+                          </template>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'audio'">
+                            <audio class="dc-side-file-media" :src="viewFiles[ff.field].url" controls></audio>
+                          </template>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'file'">
+                            <div class="dc-side-file-card">
+                              <span class="dc-side-file-name" x-text="viewFiles[ff.field].fileName"></span>
+                              <a class="z-button z-button-small btn-ghost" :href="viewFiles[ff.field].url" :download="viewFiles[ff.field].fileName">Download</a>
+                            </div>
+                          </template>
+                          <template x-if="!viewFiles[ff.field]">
+                            <span class="dc-mono" x-text="viewItem[ff.field]"></span>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+                  </template>
+                </div>
+              </template>
+              <template x-if="viewTab === 'raw' && viewItem">
+                <pre class="dc-side-json" x-text="JSON.stringify(viewItem, null, 2)"></pre>
+              </template>
+              <template x-if="viewTab === 'relations' && viewItem">
+                <div>
+                  <template x-if="!INCOMING.length">
+                    <p class="dc-side-empty">No incoming relations</p>
+                  </template>
+                  <template x-for="inc in INCOMING" :key="inc.key">
+                    <div class="dc-side-rel-group">
+                      <div class="dc-section-label" style="margin-bottom: 0.5rem;" x-text="inc.sourceName + ' · ' + inc.field"></div>
+                      <template x-if="viewRelations[inc.key] && viewRelations[inc.key].length">
+                        <div class="dc-side-rel-list">
+                          <template x-for="row in viewRelations[inc.key]" :key="row.id">
+                            <a class="dc-badge b-neutral" style="text-decoration: none;" :href="inc.source + '.html?focus=' + encodeURIComponent(row.id)"><span class="dc-badge-dot"></span><span x-text="row.label"></span></a>
+                          </template>
+                        </div>
+                      </template>
+                      <template x-if="!viewRelations[inc.key] || !viewRelations[inc.key].length">
+                        <p class="dc-side-empty">No related rows</p>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
           </div>
         </div>
       </div>

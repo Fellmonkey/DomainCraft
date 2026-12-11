@@ -6,7 +6,78 @@
     document.addEventListener('alpine:init', () => {
       Alpine.data('entityForm', () => ({
         isEditing: false, itemId: null, loading: false, saving: false,
-        form: {}, relatedData: {}, fileNames: {}, alert: { show: false, message: '', type: 'success' },
+        form: {}, relatedData: {}, fileNames: {}, filePreviews: {}, jsonErrors: {},
+        fkQuery: {}, fkOptions: {}, fkOpen: {},
+        alert: { show: false, message: '', type: 'success' },
+        RELATIONS: {
+          {{- $firstRel := true -}}
+          {{- range $r := .Entity.RelationsOut -}}
+          {{- if and $r.TargetEntity (not $r.IsMany) -}}
+          {{- $hasName := false -}}{{- $hasTitle := false -}}{{- $hasEmail := false -}}{{- $hasSlug := false -}}
+          {{- range $tf := $r.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasName = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitle = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmail = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlug = true }}{{ end -}}
+          {{- end -}}
+          {{- $labelField := "" -}}
+          {{- if $hasName }}{{ $labelField = "name" }}{{ else if $hasTitle }}{{ $labelField = "title" }}{{ else if $hasEmail }}{{ $labelField = "email" }}{{ else if $hasSlug }}{{ $labelField = "slug" }}{{ end -}}
+          {{- if not $firstRel }},{{ end -}}
+          {{- $firstRel = false }}
+          '{{ $r.FieldName }}': { target: '{{ $r.TargetEntity.NamePlural | lowercase }}', labelField: {{ if $labelField }}'{{ $labelField }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+        },
+
+        rowLabel(row, labelField) {
+          if (!row) return '';
+          const candidates = [labelField, 'name', 'title', 'email', 'slug'].filter(Boolean);
+          for (const c of candidates) {
+            const v = row[c] ?? row[c.charAt(0).toUpperCase() + c.slice(1)];
+            if (v != null && v !== '') return String(v);
+          }
+          const s = String(row.id ?? row.Id ?? '');
+          return s.length > 8 ? s.slice(0, 8) + '…' : s;
+        },
+
+        async fkSearch(field) {
+          const meta = (this.RELATIONS || {})[field];
+          if (!meta) return;
+          const q = String(this.fkQuery[field] || '').trim();
+          const params = new URLSearchParams();
+          params.set('pageSize', '20');
+          if (q) params.set('search', q);
+          try {
+            const r = await Alpine.store('auth').api((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api') + '/' + meta.target + '?' + params.toString());
+            if (r && r.ok) {
+              const d = await r.json();
+              const rows = Array.isArray(d) ? d : (d.items || []);
+              this.fkOptions[field] = rows.map(row => ({ id: row.id ?? row.Id, label: this.rowLabel(row, meta.labelField) })).filter(o => o.id != null);
+              this.fkOpen[field] = true;
+            }
+          } catch(e) { this.fkOptions[field] = []; }
+        },
+
+        fkPick(field, id, label) {
+          this.form[field] = id;
+          this.fkQuery[field] = label;
+          this.fkOpen[field] = false;
+        },
+
+        fkClear(field) {
+          this.form[field] = '';
+          this.fkQuery[field] = '';
+          this.fkOptions[field] = [];
+          this.fkOpen[field] = false;
+        },
+
+        formatJson(field) {
+          try {
+            const raw = String(this.form[field] || '').trim();
+            this.form[field] = raw ? JSON.stringify(JSON.parse(raw), null, 2) : '';
+            this.jsonErrors[field] = '';
+          } catch(e) { this.jsonErrors[field] = e.message; }
+        },
 
         async init() {
           {{- if .Project.HasAuth }}
@@ -16,7 +87,7 @@
           this.itemId = p.get('id'); this.isEditing = !!this.itemId;
           {{- range .Entity.Fields }}
           {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
-          {{- if .IsRelation }}this.form.{{ .Name }} = '';
+          {{- if .IsRelation }}this.form.{{ .Name }} = ''; this.fkQuery['{{ .Name }}'] = ''; this.fkOptions['{{ .Name }}'] = []; this.fkOpen['{{ .Name }}'] = false;
           {{- else if .IsBoolean }}this.form.{{ .Name }} = false;
           {{- else }}this.form.{{ .Name }} = '';
           {{- end }}{{- end }}{{- end }}
@@ -28,7 +99,7 @@
           const deps = [{{ range $i, $r := .Entity.RelationsOut }}{{ if $i }},{{ end }}{ e: '{{ $r.TargetEntity.Name | lowercase }}', url: '/{{ $r.TargetEntity.NamePlural | lowercase }}' }{{ end }}];
           for (const d of deps) {
             try { const r = await Alpine.store('auth').api(window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api' + d.url);
-              if (r && r.ok) { const data = await r.json(); this.relatedData[d.e] = (Array.isArray(data) ? data : data.items || []).map(i => ({ id: i.id || i.Id, name: i.name || i.Name || i.title || i.Title || i.id || i.Id })); }
+              if (r && r.ok) { const data = await r.json(); this.relatedData[d.e] = (Array.isArray(data) ? data : data.items || []).map(i => ({ id: i.id || i.Id, name: i.name || i.Name || i.title || i.Title || i.email || i.Email || i.slug || i.Slug || i.id || i.Id })); }
             } catch(e) { this.relatedData[d.e] = []; }
           }
         },
@@ -43,6 +114,10 @@
               {{- else if .IsJson }}this.form.{{ .Name }} = item.{{ .Name }} ? JSON.stringify(item.{{ .Name }}, null, 2) : '';
               {{- else }}this.form.{{ .Name }} = item.{{ .Name }} ?? '';
               {{- end }}{{- end }}{{- end }}
+              {{- range .Entity.Fields }}
+              {{- if and .IsRelation (not .IsMany) }}
+              this.fkQuery['{{ .Name }}'] = ((this.relatedData['{{ .RelationTarget | lowercase }}'] || []).find(o => String(o.id) === String(this.form.{{ .Name }} ?? '')) || {}).name || '';
+              {{- end }}{{- end }}
             }
           } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; }
           this.loading = false;
@@ -52,6 +127,7 @@
           const file = event.target.files && event.target.files[0];
           if (!file) return;
           this.fileNames[field] = file.name;
+          if (file.type && file.type.startsWith('image/')) this.filePreviews[field] = URL.createObjectURL(file);
           const formData = new FormData();
           formData.append('file', file);
           try {
