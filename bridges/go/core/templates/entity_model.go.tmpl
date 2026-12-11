@@ -156,46 +156,73 @@ func (e *{{ .Name }}) ApplyPatch(in *{{ .Name }}Input, raw map[string]json.RawMe
 
 // ApplyDefaults fills model defaults for fields the create input did not
 // provide (presence-aware: an explicit 0/false in the body is kept, unlike
-// zero-value checks on the entity).
+// zero-value checks on the entity). It presets the entity — the C#
+// `new Entity()` property-initializer parity — and backfills the input with
+// the same defaults, so the create path calls it before validation and
+// ApplyInput: absent fields validate and copy as their declared defaults,
+// present fields are overwritten by ApplyInput with the request values.
+// Relation fields are excluded; [many] collections never carry defaults.
 func (e *{{ .Name }}) ApplyDefaults(in *{{ .Name }}Input) {
-{{- range $f := .Entity.CreateFields }}{{ if and (not $f.IsMany) (or $f.DefaultValue $f.DefaultIsFunc) }}
+{{- range $f := .Entity.CreateFields }}{{ if and (not $f.IsMany) (not $f.IsRelation) (or $f.DefaultValue $f.DefaultIsFunc) }}
 {{- if and (eq $f.DatabaseType "boolean") (not $f.DefaultIsFunc) (ne (lower $f.DefaultValue) "true") }}
 {{- else if $f.IsArray }}
 	if in.{{ $f.Name | pascalcase }} == nil {
 		e.{{ $f.Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		in.{{ $f.Name | pascalcase }} = e.{{ $f.Name | pascalcase }}
 	}
 {{- else if or $f.IsJson $f.IsJsonB }}
 	if len(in.{{ $f.Name | pascalcase }}) == 0 {
 		e.{{ $f.Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		in.{{ $f.Name | pascalcase }} = e.{{ $f.Name | pascalcase }}
 	}
 {{- else if $f.IsNullable }}
 	if in.{{ $f.Name | pascalcase }} == nil {
 {{- if $f.IsEnum }}
-		v := {{ $f.EnumTypeName }}({{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }})
+		var {{ $f.Name | pascalcase }}WireDefault string = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		var {{ $f.Name | pascalcase }}Default {{ $f.EnumTypeName }} = {{ $f.EnumTypeName }}({{ $f.Name | pascalcase }}WireDefault)
+		e.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}WireDefault
 {{- else }}
-		v := {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		var {{ $f.Name | pascalcase }}Default {{ languageType $f.DatabaseType false }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		e.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
 {{- end }}
-		e.{{ $f.Name | pascalcase }} = &v
+	}
+{{- else if $f.IsEnum }}
+	if in.{{ $f.Name | pascalcase }} == nil {
+		var {{ $f.Name | pascalcase }}WireDefault string = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		e.{{ $f.Name | pascalcase }} = {{ $f.EnumTypeName }}({{ $f.Name | pascalcase }}WireDefault)
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}WireDefault
 	}
 {{- else if $f.IsDateTime }}
 	if in.{{ $f.Name | pascalcase }} == nil {
-		e.{{ $f.Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		var {{ $f.Name | pascalcase }}Default {{ languageType $f.DatabaseType false }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		e.{{ $f.Name | pascalcase }} = {{ $f.Name | pascalcase }}Default
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
 	}
 {{- else if $f.IsBoolean }}
 	if in.{{ $f.Name | pascalcase }} == nil {
-		e.{{ $f.Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		var {{ $f.Name | pascalcase }}Default {{ languageType $f.DatabaseType false }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		e.{{ $f.Name | pascalcase }} = {{ $f.Name | pascalcase }}Default
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
 	}
 {{- else if or $f.IsInteger $f.IsFloat }}
 	if in.{{ $f.Name | pascalcase }} == nil {
-		e.{{ $f.Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		var {{ $f.Name | pascalcase }}Default {{ languageType $f.DatabaseType false }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		e.{{ $f.Name | pascalcase }} = {{ $f.Name | pascalcase }}Default
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
 	}
 {{- else if $f.IsDecimal }}
 	if in.{{ $f.Name | pascalcase }} == nil {
-		e.{{ $f.Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		var {{ $f.Name | pascalcase }}Default {{ languageType $f.DatabaseType false }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		e.{{ $f.Name | pascalcase }} = {{ $f.Name | pascalcase }}Default
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
 	}
 {{- else }}
 	if in.{{ $f.Name | pascalcase }} == nil {
-		e.{{ $f.Name | pascalcase }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		var {{ $f.Name | pascalcase }}Default {{ languageType $f.DatabaseType false }} = {{ template "defaultValueExpr" (dict "Field" $f "Project" $.Project) }}
+		e.{{ $f.Name | pascalcase }} = {{ $f.Name | pascalcase }}Default
+		in.{{ $f.Name | pascalcase }} = &{{ $f.Name | pascalcase }}Default
 	}
 {{- end }}
 {{- end }}{{ end }}

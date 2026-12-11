@@ -191,13 +191,18 @@ func (d *Deps) create{{ .Name }}(w http.ResponseWriter, r *http.Request) {
 		*in.{{ $emailFieldName | pascalcase }} = authn.NormalizeEmail(*in.{{ $emailFieldName | pascalcase }})
 	}
 	{{- end }}
+	e := &store.{{ .Name }}{}
+	// Preset declared defaults before validation and ApplyInput (create
+	// only, like the C# `new Entity()` initializer): ApplyDefaults presets
+	// the entity and backfills absent input fields, so a missing field with
+	// a declared default validates and is copied as that default instead of
+	// failing REQUIRED. The full-update path below keeps its semantics.
+	e.ApplyDefaults(in)
 	if errs := store.Validate{{ .Name }}Input(in, false); len(errs) > 0 {
 		writeValidationErrors(w, errs)
 		return
 	}
-	e := &store.{{ .Name }}{}
 	e.ApplyInput(in)
-	e.ApplyDefaults(in)
 	{{- if and $isAuthEntity $hasRoleField }}
 	// Privilege guard: only Admin callers may set the role on create;
 	// everyone else gets the model default (mass-assignment closure).
