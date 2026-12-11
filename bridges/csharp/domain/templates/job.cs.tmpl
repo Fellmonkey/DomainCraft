@@ -8,6 +8,9 @@
 {{- $proj := .Project.Name | pascalcase }}
 {{- $job := .Job }}
 using Microsoft.Extensions.Logging;
+{{- if $job.OnEvent }}
+using {{ $proj }}.Application.Events;
+{{- end }}
 
 namespace {{ $proj }}.Application.Jobs;
 
