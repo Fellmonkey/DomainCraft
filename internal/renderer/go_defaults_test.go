@@ -81,7 +81,7 @@ auth:
 	if presetAt < 0 || validateAt < 0 || applyAt < 0 {
 		t.Fatalf("create path is missing preset/validate/apply steps:\n%s", createSrc)
 	}
-	if !(presetAt < validateAt && validateAt < applyAt) {
+	if presetAt >= validateAt || validateAt >= applyAt {
 		t.Errorf("create path order = preset(%d) < validate(%d) < apply(%d), want preset before validation before ApplyInput:\n%s",
 			presetAt, validateAt, applyAt, createSrc)
 	}
