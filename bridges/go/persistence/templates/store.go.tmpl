@@ -65,6 +65,7 @@ var Today = domain.Today
 // internal/app). A nil hook slot means "no customization".
 type Store struct {
 	Pool *pgxpool.Pool
+	db   domain.DBTX
 	// Logger receives post-commit hook failures (OnAfter* hooks must not
 	// turn a committed write into a client-visible error).
 	Logger *slog.Logger
@@ -76,15 +77,60 @@ type Store struct {
 {{- end }}
 }
 
-func New(pool *pgxpool.Pool) *Store { return &Store{Pool: pool} }
+func New(pool *pgxpool.Pool) *Store { return &Store{Pool: pool, db: poolDBTX{pool: pool}} }
 
-// DBTX is the subset of pgx operations both the pool and a transaction
-// satisfy, so generated entity code runs unchanged inside or outside a tx.
-type DBTX interface {
-	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, sqlArgs ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, sqlArgs ...any) pgx.Row
+// DBTX is the domain transaction port (see internal/domain/ports.go);
+// pgx pool/transactions are adapted to it below.
+type DBTX = domain.DBTX
+
+type poolDBTX struct{ pool *pgxpool.Pool }
+
+func (p poolDBTX) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	tag, err := p.pool.Exec(ctx, sql, args...)
+	return tag.RowsAffected(), err
 }
+
+func (p poolDBTX) Query(ctx context.Context, sql string, args ...any) (domain.Rows, error) {
+	rows, err := p.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return rowsAdapter{rows}, nil
+}
+
+func (p poolDBTX) QueryRow(ctx context.Context, sql string, args ...any) domain.Row {
+	return rowAdapter{p.pool.QueryRow(ctx, sql, args...)}
+}
+
+type txDBTX struct{ tx pgx.Tx }
+
+func (t txDBTX) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	tag, err := t.tx.Exec(ctx, sql, args...)
+	return tag.RowsAffected(), err
+}
+
+func (t txDBTX) Query(ctx context.Context, sql string, args ...any) (domain.Rows, error) {
+	rows, err := t.tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return rowsAdapter{rows}, nil
+}
+
+func (t txDBTX) QueryRow(ctx context.Context, sql string, args ...any) domain.Row {
+	return rowAdapter{t.tx.QueryRow(ctx, sql, args...)}
+}
+
+type rowsAdapter struct{ rows pgx.Rows }
+
+func (r rowsAdapter) Next() bool            { return r.rows.Next() }
+func (r rowsAdapter) Scan(dest ...any) error { return r.rows.Scan(dest...) }
+func (r rowsAdapter) Close()                { r.rows.Close() }
+func (r rowsAdapter) Err() error            { return r.rows.Err() }
+
+type rowAdapter struct{ row pgx.Row }
+
+func (r rowAdapter) Scan(dest ...any) error { return r.row.Scan(dest...) }
 
 var (
 	ErrNotFound    = errors.New("record not found")
@@ -185,7 +231,7 @@ func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
 // WithTx runs fn inside a transaction, rolling back on any error.
 // Serialization failures and deadlocks (40001/40P01) are retried a few
 // times with small backoff; callers must keep fn idempotent-safe to re-run.
-func (s *Store) WithTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+func (s *Store) WithTx(ctx context.Context, fn func(tx domain.DBTX) error) error {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		err := s.withTxOnce(ctx, fn)
@@ -205,13 +251,13 @@ func (s *Store) WithTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return lastErr
 }
 
-func (s *Store) withTxOnce(ctx context.Context, fn func(tx pgx.Tx) error) (err error) {
+func (s *Store) withTxOnce(ctx context.Context, fn func(tx domain.DBTX) error) (err error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := fn(tx); err != nil {
+	if err := fn(txDBTX{tx}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

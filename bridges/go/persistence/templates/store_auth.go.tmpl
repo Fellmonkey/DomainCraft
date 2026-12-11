@@ -18,7 +18,6 @@ import (
 {{- if or (eq $pk.DatabaseType "int") (eq $pk.DatabaseType "bigint") }}
 	"strconv"
 {{- end }}
-	"github.com/jackc/pgx/v5"
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 	"time"
 
@@ -60,7 +59,7 @@ func (s *Store) FindAuthByPKString(ctx context.Context, pk string) (*AuthUser, e
 {{- else }}
 	id := pk
 {{- end }}
-	return s.get{{ $authType }}ByPK(ctx, s.Pool, id)
+	return s.get{{ $authType }}ByPK(ctx, s.db, id)
 }
 
 // InsertFirstAuth creates the account only while no live account exists.
@@ -69,7 +68,7 @@ func (s *Store) FindAuthByPKString(ctx context.Context, pk string) (*AuthUser, e
 func (s *Store) InsertFirstAuth(ctx context.Context, user *AuthUser) (bool, error) {
 	applyDefaults{{ $authType }}(user)
 	created := false
-	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+	err := s.WithTx(ctx, func(tx DBTX) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(918273645)); err != nil {
 			return err
 		}
@@ -106,7 +105,7 @@ func (s *Store) InsertFirstAuth(ctx context.Context, user *AuthUser) (bool, erro
 // confirmation) and revokes every outstanding refresh session in the same
 // transaction.
 func (s *Store) ApplyPasswordReset(ctx context.Context, user *AuthUser) error {
-	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+	err := s.WithTx(ctx, func(tx DBTX) error {
 		if err := s.update{{ $authType }}(ctx, tx, user); err != nil {
 			return err
 		}
@@ -127,7 +126,7 @@ func (s *Store) ApplyPasswordReset(ctx context.Context, user *AuthUser) error {
 // server-generated keys and defaults applied by the caller.
 func (s *Store) InsertAuth(ctx context.Context, user *AuthUser) error {
 	applyDefaults{{ $authType }}(user)
-	if err := s.insert{{ $authType }}(ctx, s.Pool, user); err != nil {
+	if err := s.insert{{ $authType }}(ctx, s.db, user); err != nil {
 		mapped := s.map{{ $authType }}Err(err)
 		var conflict *domain.ConflictError
 		if errors.As(mapped, &conflict) && conflict.Code == "UNIQUE_CONFLICT" {
@@ -140,14 +139,14 @@ func (s *Store) InsertAuth(ctx context.Context, user *AuthUser) error {
 
 // UpdateAuth persists a loaded account (password reset, email confirmation).
 func (s *Store) UpdateAuth(ctx context.Context, user *AuthUser) error {
-	if err := s.update{{ $authType }}(ctx, s.Pool, user); err != nil {
+	if err := s.update{{ $authType }}(ctx, s.db, user); err != nil {
 		return s.map{{ $authType }}Err(err)
 	}
 	return nil
 }
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 
-func isNotFoundRefresh(err error) bool { return err == pgx.ErrNoRows }
+func isNotFoundRefresh(err error) bool { return isNotFound(err) }
 
 // CreateRefreshToken mints a refresh token for the user and stores only its
 // SHA-256 hash. The raw token is returned once, to the client.
@@ -189,7 +188,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, raw string) (string, str
 	}
 	var userPKOut string
 	var ok bool
-	err = s.WithTx(ctx, func(tx pgx.Tx) error {
+	err = s.WithTx(ctx, func(tx DBTX) error {
 		var userPK {{ languageType $pk.DatabaseType false }}
 		err := tx.QueryRow(ctx,
 			`UPDATE "auth_refresh_tokens" SET "revoked_at" = now()

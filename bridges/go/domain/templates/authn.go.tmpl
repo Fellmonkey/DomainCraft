@@ -29,6 +29,10 @@ type Claims struct {
 	Email  string `json:"email"`
 	Role   string `json:"role,omitempty"`
 	NameID string `json:"nameid"`
+	// Tv is the token version: the password-hash fingerprint at issuance.
+	// A password change rotates the fingerprint, revoking every access
+	// token minted before it (refresh sessions are revoked separately).
+	Tv string `json:"tv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -36,13 +40,15 @@ type Claims struct {
 // HTTP layer answers it with 401 plus `X-Token-Expired: true`.
 var ErrExpiredToken = errors.New("token expired")
 
-// Issue creates a signed HS256 access token.
-func Issue(secret, issuer, audience string, expiryMinutes int, userID, email, role string) (string, error) {
+// Issue creates a signed HS256 access token bound to the account's
+// current password hash fingerprint (tv claim).
+func Issue(secret, issuer, audience string, expiryMinutes int, userID, email, role, passwordHash string) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		Email:  email,
 		Role:   role,
 		NameID: userID,
+		Tv:     Fingerprint(passwordHash),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   userID,
 			Issuer:    issuer,
@@ -136,10 +142,14 @@ const (
 	ResetTokenTTL         = time.Hour
 )
 
-func fingerprint(passwordHash string) string {
+// Fingerprint derives the tv claim from a password hash: rotating the
+// password rotates the fingerprint, revoking outstanding access tokens.
+func Fingerprint(passwordHash string) string {
 	sum := sha256.Sum256([]byte(passwordHash))
 	return hex.EncodeToString(sum[:])[:16]
 }
+
+func fingerprint(passwordHash string) string { return Fingerprint(passwordHash) }
 
 func signPayload(secret, payloadB64 string) string {
 	mac := hmac.New(sha256.New, []byte(secret))

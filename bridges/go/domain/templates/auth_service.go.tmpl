@@ -47,24 +47,35 @@ type AuthService struct {
 	Logger *slog.Logger
 }
 
-// IssueToken mints an access token for a loaded account.
-func (s *AuthService) IssueToken(user *{{ $authType }}) (string, error) {
+// RoleClaim derives the JWT role claim (member name) for an account.
+func (s *AuthService) RoleClaim(user *{{ $authType }}) string {
 {{- if $roleField }}
 {{- if $roleField.IsEnum }}
-	role := {{ $roleField.EnumTypeName }}(user.{{ $roleField.Name | pascalcase }}).MemberName()
+	return {{ $roleField.EnumTypeName }}(user.{{ $roleField.Name | pascalcase }}).MemberName()
 {{- else if $roleField.IsNullable }}
-	role := ""
 	if user.{{ $roleField.Name | pascalcase }} != nil {
-		role = *user.{{ $roleField.Name | pascalcase }}
+		return *user.{{ $roleField.Name | pascalcase }}
 	}
+	return ""
 {{- else }}
-	role := string(user.{{ $roleField.Name | pascalcase }})
+	return string(user.{{ $roleField.Name | pascalcase }})
 {{- end }}
 {{- else }}
-	role := ""
+	return ""
 {{- end }}
+}
+
+// TokenVersion is the tv claim expected for the account's current
+// password hash; access tokens minted before a password change carry a
+// stale version and stop validating immediately.
+func (s *AuthService) TokenVersion(user *{{ $authType }}) string {
+	return authn.Fingerprint(user.{{ $pwField.Name | pascalcase }})
+}
+
+// IssueToken mints an access token for a loaded account.
+func (s *AuthService) IssueToken(user *{{ $authType }}) (string, error) {
 	return authn.Issue(s.Cfg.JWTSecret, s.Cfg.JWTIssuer, s.Cfg.JWTAudience, s.Cfg.JWTExpirationMinutes,
-		fmt.Sprintf("%v", user.{{ $pk.Name | pascalcase }}), user.{{ $emailField.Name | pascalcase }}, role)
+		fmt.Sprintf("%v", user.{{ $pk.Name | pascalcase }}), user.{{ $emailField.Name | pascalcase }}, s.RoleClaim(user), user.{{ $pwField.Name | pascalcase }})
 }
 
 func (s *AuthService) newAuthUser(email, passwordHash string) *{{ $authType }} {

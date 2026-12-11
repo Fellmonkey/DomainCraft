@@ -48,6 +48,28 @@ type StorageService interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// DBTX is the transaction handle handed to developer hooks: the minimal
+// SQL surface both the pool and a pgx transaction satisfy, defined here so
+// hook signatures never leak persistence types. Exec returns rows affected.
+type DBTX interface {
+	Exec(ctx context.Context, sql string, args ...any) (int64, error)
+	Query(ctx context.Context, sql string, args ...any) (Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) Row
+}
+
+// Rows is a query result cursor.
+type Rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Close()
+	Err() error
+}
+
+// Row is a single-row query result.
+type Row interface {
+	Scan(dest ...any) error
+}
+
 // HookError rejects an operation from a developer hook (400 HOOK_REJECTED).
 type HookError struct{ Message string }
 

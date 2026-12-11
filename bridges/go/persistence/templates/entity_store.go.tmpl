@@ -54,9 +54,6 @@ import (
 {{- if $hasDecimal }}
 	"github.com/jackc/pgx/v5/pgtype"
 {{- end }}
-{{- if $needTx }}
-	"github.com/jackc/pgx/v5"
-{{- end }}
 {{- if $hasTime }}
 	"time"
 {{- end }}
@@ -226,14 +223,14 @@ func (s *Store) update{{ .Name }}(ctx context.Context, db DBTX, e *{{ .Name }}) 
 
 func (s *Store) delete{{ .Name }}(ctx context.Context, db DBTX, e *{{ .Name }}) error {
 {{- if .Entity.HasSoftDelete }}
-	tag, err := db.Exec(ctx, `UPDATE "{{ .Entity.TableName }}" SET "deleted_at" = now(){{ if .Entity.HasAudit }}, "updated_at" = now(){{ end }} WHERE "{{ $pk.ColumnName }}" = $1 AND "deleted_at" IS NULL`, e.{{ $pk.Name | pascalcase }})
+	affected, err := db.Exec(ctx, `UPDATE "{{ .Entity.TableName }}" SET "deleted_at" = now(){{ if .Entity.HasAudit }}, "updated_at" = now(){{ end }} WHERE "{{ $pk.ColumnName }}" = $1 AND "deleted_at" IS NULL`, e.{{ $pk.Name | pascalcase }})
 {{- else }}
-	tag, err := db.Exec(ctx, `DELETE FROM "{{ .Entity.TableName }}" WHERE "{{ $pk.ColumnName }}" = $1`, e.{{ $pk.Name | pascalcase }})
+	affected, err := db.Exec(ctx, `DELETE FROM "{{ .Entity.TableName }}" WHERE "{{ $pk.ColumnName }}" = $1`, e.{{ $pk.Name | pascalcase }})
 {{- end }}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if affected == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -290,20 +287,31 @@ func applyDefaults{{ .Name }}(e *{{ .Name }}) {
 // --- exported CRUD with hooks, defaults and outbox ---
 
 func (s *Store) Create{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
-	if h := s.{{ .Name }}Hooks; h != nil {
-		if err := h.OnBeforeCreate(ctx, e); err != nil {
-			return err
-		}
-	}
+	hooks := s.{{ .Name }}Hooks
 {{- if $crudTx }}
-	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+	err := s.WithTx(ctx, func(tx DBTX) error {
+		if hooks != nil {
+			if err := hooks.OnBeforeCreate(ctx, tx, e); err != nil {
+				return err
+			}
+		}
 		if err := s.insert{{ .Name }}(ctx, tx, e); err != nil {
 			return err
 		}
 		return s.WriteOutbox(ctx, tx, "{{ $createdName }}", "{{ .Name }}", fmt.Sprintf("%v", e.{{ $pk.Name | pascalcase }}), {{- range $.Project.EventsList }}{{ if eq .Name $createdName }}events.{{ .Name }}Event{ {{- range .Fields }}{{ .Name | pascalcase }}: e.{{ .Name | pascalcase }}, {{ end }} }{{ end }}{{ end }})
 	})
 {{- else }}
-	err := s.insert{{ .Name }}(ctx, s.Pool, e)
+	var err error
+	if hooks != nil {
+		err = s.WithTx(ctx, func(tx DBTX) error {
+			if err := hooks.OnBeforeCreate(ctx, tx, e); err != nil {
+				return err
+			}
+			return s.insert{{ .Name }}(ctx, tx, e)
+		})
+	} else {
+		err = s.insert{{ .Name }}(ctx, s.db, e)
+	}
 {{- end }}
 	if err != nil {
 		return s.map{{ .Name }}Err(err)
@@ -324,20 +332,31 @@ func (s *Store) Create{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
 }
 
 func (s *Store) Update{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
-	if h := s.{{ .Name }}Hooks; h != nil {
-		if err := h.OnBeforeUpdate(ctx, e); err != nil {
-			return err
-		}
-	}
+	hooks := s.{{ .Name }}Hooks
 {{- if $crudTx }}
-	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+	err := s.WithTx(ctx, func(tx DBTX) error {
+		if hooks != nil {
+			if err := hooks.OnBeforeUpdate(ctx, tx, e); err != nil {
+				return err
+			}
+		}
 		if err := s.update{{ .Name }}(ctx, tx, e); err != nil {
 			return err
 		}
 		return s.WriteOutbox(ctx, tx, "{{ $updatedName }}", "{{ .Name }}", fmt.Sprintf("%v", e.{{ $pk.Name | pascalcase }}), {{- range $.Project.EventsList }}{{ if eq .Name $updatedName }}events.{{ .Name }}Event{ {{- range .Fields }}{{ .Name | pascalcase }}: e.{{ .Name | pascalcase }}, {{ end }} }{{ end }}{{ end }})
 	})
 {{- else }}
-	err := s.update{{ .Name }}(ctx, s.Pool, e)
+	var err error
+	if hooks != nil {
+		err = s.WithTx(ctx, func(tx DBTX) error {
+			if err := hooks.OnBeforeUpdate(ctx, tx, e); err != nil {
+				return err
+			}
+			return s.update{{ .Name }}(ctx, tx, e)
+		})
+	} else {
+		err = s.update{{ .Name }}(ctx, s.db, e)
+	}
 {{- end }}
 	if err != nil {
 		return s.map{{ .Name }}Err(err)
@@ -356,20 +375,31 @@ func (s *Store) Update{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
 }
 
 func (s *Store) Delete{{ .Name }}(ctx context.Context, e *{{ .Name }}) error {
-	if h := s.{{ .Name }}Hooks; h != nil {
-		if err := h.OnBeforeDelete(ctx, e); err != nil {
-			return err
-		}
-	}
+	hooks := s.{{ .Name }}Hooks
 {{- if $crudTx }}
-	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+	err := s.WithTx(ctx, func(tx DBTX) error {
+		if hooks != nil {
+			if err := hooks.OnBeforeDelete(ctx, tx, e); err != nil {
+				return err
+			}
+		}
 		if err := s.delete{{ .Name }}(ctx, tx, e); err != nil {
 			return err
 		}
 		return s.WriteOutbox(ctx, tx, "{{ $deletedName }}", "{{ .Name }}", fmt.Sprintf("%v", e.{{ $pk.Name | pascalcase }}), {{- range $.Project.EventsList }}{{ if eq .Name $deletedName }}events.{{ .Name }}Event{ {{- range .Fields }}{{ .Name | pascalcase }}: e.{{ .Name | pascalcase }}, {{ end }} }{{ end }}{{ end }})
 	})
 {{- else }}
-	err := s.delete{{ .Name }}(ctx, s.Pool, e)
+	var err error
+	if hooks != nil {
+		err = s.WithTx(ctx, func(tx DBTX) error {
+			if err := hooks.OnBeforeDelete(ctx, tx, e); err != nil {
+				return err
+			}
+			return s.delete{{ .Name }}(ctx, tx, e)
+		})
+	} else {
+		err = s.delete{{ .Name }}(ctx, s.db, e)
+	}
 {{- end }}
 	if err != nil {
 		return s.map{{ .Name }}Err(err)
@@ -393,11 +423,11 @@ func (s *Store) Get{{ .Name }}(ctx context.Context, id {{ languageType $pk.Datab
 	if err != nil {
 		return nil, err
 	}
-	e, err := s.get{{ .Name }}ByPK(ctx, s.Pool, id)
+	e, err := s.get{{ .Name }}ByPK(ctx, s.db, id)
 	if err != nil {
 		return nil, s.map{{ .Name }}Err(err)
 	}
-	if err := s.loadIncludes{{ .Name }}(ctx, s.Pool, []*{{ .Name }}{e}, includes); err != nil {
+	if err := s.loadIncludes{{ .Name }}(ctx, s.db, []*{{ .Name }}{e}, includes); err != nil {
 		return nil, s.map{{ .Name }}Err(err)
 	}
 	return e, nil
@@ -503,7 +533,7 @@ func (s *Store) List{{ .Name }}(ctx context.Context, p ListParams, ownerID strin
 		items = items[:p.PageSize]
 	}
 {{- end }}
-	if err := s.loadIncludes{{ .Name }}(ctx, s.Pool, items, includes); err != nil {
+	if err := s.loadIncludes{{ .Name }}(ctx, s.db, items, includes); err != nil {
 		return nil, 0, nil, s.map{{ .Name }}Err(err)
 	}
 	return items, total, nextCursor, nil
@@ -532,19 +562,19 @@ func (s *Store) IsInScope{{ .Name }}(ctx context.Context, e *{{ .Name }}, userID
 // {{ .Name }} action and persists the entity; emitted events are written to
 // the outbox in the same transaction.
 func (s *Store) Apply{{ $e.Name }}{{ .Name | pascalcase }}(ctx context.Context, e *{{ $e.Name }}, in *{{ $e.Name }}{{ .Name | pascalcase }}Input) error {
-	if h := s.{{ $e.Name }}Hooks; h != nil {
-		if err := h.On{{ .Name | pascalcase }}Action(ctx, e, in); err != nil {
-			return err
-		}
-	}
 {{- if $e.HasOptimisticLock }}
 	e.{{ $versionField | pascalcase }}++
 {{- end }}
-{{- if and $.Project.HasOutbox .Emits }}
-	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+	err := s.WithTx(ctx, func(tx DBTX) error {
+		if h := s.{{ $e.Name }}Hooks; h != nil {
+			if err := h.On{{ .Name | pascalcase }}Action(ctx, tx, e, in); err != nil {
+				return err
+			}
+		}
 		if err := s.update{{ $e.Name }}(ctx, tx, e); err != nil {
 			return err
 		}
+{{- if $.Project.HasOutbox }}
 {{- range .Emits }}
 {{- $emit := . }}
 {{- range $.Project.EventsList }}{{ if eq .Name $emit }}
@@ -553,11 +583,9 @@ func (s *Store) Apply{{ $e.Name }}{{ .Name | pascalcase }}(ctx context.Context, 
 		}
 {{- end }}{{ end }}
 {{- end }}
+{{- end }}
 		return nil
 	})
-{{- else }}
-	err := s.update{{ $e.Name }}(ctx, s.Pool, e)
-{{- end }}
 	if err != nil {
 		return s.map{{ $e.Name }}Err(err)
 	}

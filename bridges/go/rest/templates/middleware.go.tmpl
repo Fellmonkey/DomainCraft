@@ -19,6 +19,8 @@ import (
 
 	"{{ .Project.Name | lower }}/internal/authn"
 	"{{ .Project.Name | lower }}/internal/config"
+	"{{ .Project.Name | lower }}/internal/domain"
+	"{{ .Project.Name | lower }}/internal/store"
 {{- end }}
 )
 
@@ -65,7 +67,11 @@ func SecurityHeaders(next http.Handler) http.Handler {
 // Authn parses the Bearer token when present. It never rejects: public
 // endpoints ignore a bad token, protected ones check claims downstream.
 // An expired (but well-formed) token is remembered for X-Token-Expired.
-func Authn(cfg config.Config) Middleware {
+// A validly-signed token is additionally checked against the live account:
+// its tv claim must match the current password fingerprint and its role
+// claim the current role, so password changes, role demotions and account
+// deletion revoke access immediately instead of at token expiry.
+func Authn(cfg config.Config, st *store.Store, svc *domain.AuthService) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			expired := false
@@ -76,6 +82,16 @@ func Authn(cfg config.Config) Middleware {
 				case err == nil:
 					claims = parsed
 				case errors.Is(err, authn.ErrExpiredToken):
+					expired = true
+				}
+			}
+			if claims != nil && st != nil {
+				user, err := st.FindAuthByPKString(r.Context(), claims.Subject)
+				if err != nil || user == nil {
+					claims = nil
+					expired = true
+				} else if svc != nil && (claims.Tv == "" || claims.Tv != svc.TokenVersion(user) || !strings.EqualFold(claims.Role, svc.RoleClaim(user))) {
+					claims = nil
 					expired = true
 				}
 			}

@@ -93,7 +93,7 @@ func Register(mux *http.ServeMux, deps *Deps) http.Handler {
 		NewRateLimiter("{{ .Project.RateLimit.Policy }}", {{ .Project.RateLimit.PermitLimit }}, {{ .Project.RateLimit.WindowSeconds }}, deps.Cfg.TrustedProxies).Middleware,
 {{- end }}
 {{- if .Project.HasAuth }}
-		Authn(deps.Cfg),
+		Authn(deps.Cfg, deps.Store, deps.AuthService),
 {{- end }}
 	)
 	// Health probes bypass rate limiting/versioning entirely: they are

@@ -10,8 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // OutboxMessage is one staged domain event (transactional outbox,
@@ -74,7 +72,7 @@ func (s *Store) ProcessOutboxBatch(ctx context.Context, limit int, publish func(
 func (s *Store) processOneOutbox(ctx context.Context, publish func(ctx context.Context, eventType string, payload json.RawMessage) error) (bool, error, error) {
 	var handled bool
 	var pubErr error
-	err := s.WithTx(ctx, func(tx pgx.Tx) error {
+	err := s.WithTx(ctx, func(tx DBTX) error {
 		var id, eventType string
 		var payload []byte
 		var attempts int

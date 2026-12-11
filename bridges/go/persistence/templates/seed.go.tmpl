@@ -26,8 +26,6 @@ package store
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5"
 {{- if $seedHasJSON }}
 	"encoding/json"
 {{- end }}
@@ -49,12 +47,12 @@ import (
 // would. ON CONFLICT DO NOTHING keeps it idempotent across restarts;
 // password-typed values are bcrypt-hashed unless already bcrypt hashes.
 func (s *Store) Seed(ctx context.Context) error {
-	return s.WithTx(ctx, func(tx pgx.Tx) error {
+	return s.WithTx(ctx, func(tx DBTX) error {
 		return s.seedTx(ctx, tx)
 	})
 }
 
-func (s *Store) seedTx(ctx context.Context, tx pgx.Tx) error {
+func (s *Store) seedTx(ctx context.Context, tx DBTX) error {
 {{- range .SeedData.Entities }}
 {{- $seedEntity := . }}
 {{- range $.Project.Entities }}

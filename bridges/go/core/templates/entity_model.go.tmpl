@@ -64,14 +64,14 @@ const {{ .Name }}Columns = `{{ $first := true }}{{ range $f := .Entity.Fields }}
 // {{ .Name }}Hooks is the developer customization point for {{ .Name }}
 // mutations (Generation Gap: implementations live in internal/hooks).
 type {{ .Name }}Hooks interface {
-	OnBeforeCreate(ctx context.Context, e *{{ .Name }}) error
+	OnBeforeCreate(ctx context.Context, tx DBTX, e *{{ .Name }}) error
 	OnAfterCreate(ctx context.Context, e *{{ .Name }}) error
-	OnBeforeUpdate(ctx context.Context, e *{{ .Name }}) error
+	OnBeforeUpdate(ctx context.Context, tx DBTX, e *{{ .Name }}) error
 	OnAfterUpdate(ctx context.Context, e *{{ .Name }}) error
-	OnBeforeDelete(ctx context.Context, e *{{ .Name }}) error
+	OnBeforeDelete(ctx context.Context, tx DBTX, e *{{ .Name }}) error
 	OnAfterDelete(ctx context.Context, e *{{ .Name }}) error
 {{- range .Entity.Actions }}
-	On{{ .Name | pascalcase }}Action(ctx context.Context, e *{{ $e.Name }}, in *{{ $e.Name }}{{ .Name | pascalcase }}Input) error
+	On{{ .Name | pascalcase }}Action(ctx context.Context, tx DBTX, e *{{ $e.Name }}, in *{{ $e.Name }}{{ .Name | pascalcase }}Input) error
 {{- end }}
 }
 
