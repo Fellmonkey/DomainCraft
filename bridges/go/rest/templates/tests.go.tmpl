@@ -90,6 +90,7 @@ func newTestEnv(t *testing.T) *testEnv {
 {{- range .Project.Entities }}{{ $tables = append $tables (printf "\"%s\"" .TableName) }}{{ end }}
 {{- if $hasRefreshEp }}{{ $tables = append $tables "\"auth_refresh_tokens\"" }}{{ end }}
 {{- if .Project.HasOutbox }}{{ $tables = append $tables "\"outbox_messages\"" }}{{ end }}
+{{- if .Project.HasRuntimeConfig }}{{ $tables = append $tables "\"oauth_provider_configs\"" }}{{ $tables = append $tables "\"storage_configs\"" }}{{ $tables = append $tables "\"integration_config_audits\"" }}{{ end }}
 	if _, err := a.Pool.Exec(context.Background(), `TRUNCATE {{ join ", " $tables }} RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}

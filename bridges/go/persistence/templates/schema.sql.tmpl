@@ -126,6 +126,50 @@ CREATE UNIQUE INDEX "ux_auth_refresh_tokens_token_hash" ON "auth_refresh_tokens"
 CREATE INDEX "ix_auth_refresh_tokens_user_id" ON "auth_refresh_tokens" ("user_id");
 {{- end }}
 {{- end }}
+{{- if .Project.HasRuntimeConfig }}
+CREATE TABLE "oauth_provider_configs" (
+    "id" uuid PRIMARY KEY,
+    "provider" text NOT NULL,
+    "enabled" boolean NOT NULL DEFAULT false,
+    "client_id" text NOT NULL DEFAULT '',
+    "client_secret_encrypted" text NOT NULL DEFAULT '',
+    "secret_key_version" integer NOT NULL DEFAULT 0,
+    "secret_updated_at" timestamptz,
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now(),
+    "created_by" text NOT NULL DEFAULT '',
+    "updated_by" text NOT NULL DEFAULT '',
+    "version" bigint NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX "ux_oauth_provider_configs_provider" ON "oauth_provider_configs" ("provider");
+CREATE TABLE "storage_configs" (
+    "id" uuid PRIMARY KEY,
+    "enabled" boolean NOT NULL DEFAULT false,
+    "endpoint" text NOT NULL DEFAULT '',
+    "bucket" text NOT NULL DEFAULT '',
+    "region" text NOT NULL DEFAULT '',
+    "access_key_id" text NOT NULL DEFAULT '',
+    "secret_access_key_encrypted" text NOT NULL DEFAULT '',
+    "secret_key_version" integer NOT NULL DEFAULT 0,
+    "secret_updated_at" timestamptz,
+    "force_path_style" boolean NOT NULL DEFAULT false,
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now(),
+    "created_by" text NOT NULL DEFAULT '',
+    "updated_by" text NOT NULL DEFAULT '',
+    "version" bigint NOT NULL DEFAULT 1
+);
+CREATE TABLE "integration_config_audits" (
+    "id" uuid PRIMARY KEY,
+    "target" text NOT NULL,
+    "action" text NOT NULL,
+    "changed_fields" text NOT NULL DEFAULT '',
+    "actor_id" text NOT NULL DEFAULT '',
+    "created_at" timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX "ix_integration_config_audits_created_at" ON "integration_config_audits" ("created_at");
+CREATE INDEX "ix_integration_config_audits_target" ON "integration_config_audits" ("target");
+{{- end }}
 {{- if .Project.HasOutbox }}
 CREATE TABLE "outbox_messages" (
     "id" uuid PRIMARY KEY,
@@ -144,6 +188,11 @@ CREATE INDEX "ix_outbox_messages_next_attempt_at" ON "outbox_messages" ("next_at
 {{- end }}
 
 -- +goose Down
+{{- if .Project.HasRuntimeConfig }}
+DROP TABLE IF EXISTS "integration_config_audits" CASCADE;
+DROP TABLE IF EXISTS "storage_configs" CASCADE;
+DROP TABLE IF EXISTS "oauth_provider_configs" CASCADE;
+{{- end }}
 {{- if .Project.HasOutbox }}
 DROP TABLE IF EXISTS "outbox_messages" CASCADE;
 {{- end }}

@@ -49,6 +49,11 @@ type Deps struct {
 {{- if .Project.HasJobs }}
 	Jobs *jobs.Registry
 {{- end }}
+{{- if .Project.HasRuntimeConfig }}
+	// runtimeCache is the 60s OAuth provider snapshot cache (see
+	// integrations_admin.go); writes through the admin API invalidate it.
+	runtimeCache *runtimeConfigCache
+{{- end }}
 }
 
 // Register mounts every route (health, auth, entities, files, actions) on
@@ -73,6 +78,9 @@ func Register(mux *http.ServeMux, deps *Deps) http.Handler {
 {{- end }}
 {{- if .Project.HasJobs }}
 	registerJobsAdminRoutes(mux, deps)
+{{- end }}
+{{- if .Project.HasRuntimeConfig }}
+	registerIntegrationRoutes(mux, deps)
 {{- end }}
 	// Catch-all: unmatched routes get the canonical JSON 404 envelope
 	// instead of ServeMux's plain-text body.
