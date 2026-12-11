@@ -486,10 +486,12 @@ func (v *Validator) validateAuth() []ValidationError {
 	}
 
 	// runtime_config expands the OAuth menu to every known provider in the
-	// IR, so it is only meaningful alongside jwt auth. The flag alone is
-	// valid (no auth block, no storage requirement): it may be enabled for
-	// OAuth only.
-	if v.schema.Project.RuntimeConfig && auth.Type != specmeta.AuthTypeJWT {
+	// IR, so the OAuth half is only meaningful alongside jwt auth. The
+	// flag alone is valid (storage-only use): the parser defaults an
+	// absent auth block to type "none", indistinguishable from an explicit
+	// one, so "none" must pass here too — the error fires only for a
+	// configured non-jwt auth type.
+	if v.schema.Project.RuntimeConfig && auth.Type != specmeta.AuthTypeJWT && auth.Type != specmeta.AuthTypeNone {
 		errs = append(errs, invalidf("<schema>", "",
 			"project.runtime_config requires auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
 	}

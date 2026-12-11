@@ -137,10 +137,14 @@ func TestValidateRuntimeConfigRules(t *testing.T) {
 		wantErr  string // non-warning substring; empty = no hard error
 		wantWarn string // warning substring; empty = no such warning
 	}{
-		{"enabled without jwt is an error", func(s *parser.ParsedSchema) {
+		{"enabled with configured non-jwt auth is an error", func(s *parser.ParsedSchema) {
+			s.Project.RuntimeConfig = true
+			s.Auth.Type = "oauth2"
+		}, "project.runtime_config requires auth.type", ""},
+		{"enabled with auth disabled (parser default none) is valid storage-only", func(s *parser.ParsedSchema) {
 			s.Project.RuntimeConfig = true
 			s.Auth.Type = "none"
-		}, "project.runtime_config requires auth.type", ""},
+		}, "", ""},
 		{"enabled with jwt but no Admin role warns", func(s *parser.ParsedSchema) {
 			s.Project.RuntimeConfig = true
 			s.Auth.Roles = []string{"User"}
