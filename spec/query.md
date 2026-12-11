@@ -32,6 +32,9 @@ value  := bare | "(" bare ( "," bare )* ")"   # the list form is for `in`
 - `value` is a bare literal. It must not contain `:`, `,`, `|`, `(` or `)`.
   Free-text with those characters belongs to the separate `search` parameter.
 - `in` takes a parenthesized, comma-separated list: `status:in:(Active,Pending)`.
+- Feature fields (`createdAt`, `updatedAt`, `createdBy`, `updatedBy`,
+  `deletedAt`, `version`) are not filterable. The audit timestamps are
+  sortable (see Sort) but not filterable.
 
 ### Operators per type
 
@@ -120,9 +123,12 @@ key  := [ "-" | "+" ] field        # "-" = descending, "+"/bare = ascending
 
 - `field` is a scalar field name from `Entity.SortableFields()`, matched
   case-insensitively and canonicalized to the IR field name.
-- The primary key, relations, enums, arrays, JSON blobs, hidden and feature
-  fields are **not** sortable (the PK is the implicit default order, not an
-  explicit key).
+- The primary key, relations, enums, arrays, JSON blobs, hidden fields and
+  the feature fields `createdBy`, `updatedBy`, `deletedAt`, `version` are
+  **not** sortable (the PK is the implicit default order, not an explicit
+  key). The audit timestamps `createdAt`/`updatedAt` (auto-injected by the
+  `audit` feature) **are** sortable — `sort=-createdAt` is the canonical
+  newest-first order for activity feeds and charts.
 - A bridge MUST reject an unknown/unsortable key with the same client error it
   uses for an invalid filter (HTTP 400 for HTTP bridges) — never silently ignore
   it or fall back to an arbitrary order.
@@ -130,6 +136,7 @@ key  := [ "-" | "+" ] field        # "-" = descending, "+"/bare = ascending
 ```
 price            # ascending by price
 -price,name      # price descending, then name ascending
+-createdAt       # newest first (audit timestamp)
 ```
 
 ## Pagination

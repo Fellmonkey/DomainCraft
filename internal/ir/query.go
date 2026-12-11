@@ -119,11 +119,13 @@ func (e Entity) SearchableFields() []Field {
 }
 
 // SortableFields returns the scalar fields a list endpoint may order by.
-// Relations, enums, JSON blobs, arrays, hidden and feature fields and the
-// primary key are excluded (the PK is the default order, not an explicit key).
+// Relations, enums, JSON blobs, arrays, hidden fields, the primary key (the
+// PK is the default order, not an explicit key) and feature fields are
+// excluded — except the audit timestamps createdAt/updatedAt, which are
+// ordinary datetime columns a list endpoint orders by (sort=-createdAt).
 func (e Entity) SortableFields() []Field {
 	return e.queryFields(func(f Field) bool {
-		return f.isFilterableScalar() && !f.IsEnum()
+		return f.isSortableScalar() && !f.IsEnum()
 	})
 }
 
@@ -144,11 +146,31 @@ func (e Entity) queryFields(pred func(Field) bool) []Field {
 	return out
 }
 
+// isAuditTimestamp reports whether the field is one of the audit timestamps
+// (createdAt/updatedAt) auto-injected by the audit feature. They are
+// server-managed for writes, but as read-side query columns they behave like
+// any user datetime field: sortable (spec/query.md).
+func (f Field) isAuditTimestamp() bool {
+	return f.IsFeatureField() && (f.Name == "createdAt" || f.Name == "updatedAt")
+}
+
 // isFilterableScalar reports whether the field is a scalar eligible for value
 // filtering (not a feature field, primary key, relation, array, JSON blob or
 // hidden field). It is the shared predicate behind FilterableFields.
 func (f Field) isFilterableScalar() bool {
 	return !f.IsFeatureField() && !f.IsPrimary && !f.IsRelation &&
+		!f.IsArray() && !f.IsJson() && !f.IsHidden
+}
+
+// isSortableScalar is isFilterableScalar plus the audit timestamps: ordering
+// by createdAt/updatedAt is a read-side operation every list endpoint needs
+// (sort=-createdAt), so the audit pair is sortable even though feature
+// fields stay unfilterable.
+func (f Field) isSortableScalar() bool {
+	if f.isFilterableScalar() {
+		return true
+	}
+	return f.isAuditTimestamp() && !f.IsPrimary && !f.IsRelation &&
 		!f.IsArray() && !f.IsJson() && !f.IsHidden
 }
 

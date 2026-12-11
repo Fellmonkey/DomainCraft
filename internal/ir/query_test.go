@@ -54,10 +54,11 @@ func TestSearchableSortableFilterableFields(t *testing.T) {
 	if got := names(e.SearchableFields()); !reflect.DeepEqual(got, []string{"name", "description", "sku"}) {
 		t.Errorf("SearchableFields = %v, want [name description sku]", got)
 	}
-	if got := names(e.SortableFields()); !reflect.DeepEqual(got, []string{"name", "description", "price", "stock", "active", "sku"}) {
+	if got := names(e.SortableFields()); !reflect.DeepEqual(got, []string{"name", "description", "price", "stock", "active", "sku", "createdAt"}) {
 		t.Errorf("SortableFields = %v", got)
 	}
-	// Filterable adds the enum; excludes arrays/json/relations/feature/primary.
+	// Filterable adds the enum; excludes arrays/json/relations/feature
+	// fields (createdAt included)/primary.
 	if got := names(e.FilterableFields()); !reflect.DeepEqual(got, []string{"name", "description", "price", "stock", "active", "status", "sku"}) {
 		t.Errorf("FilterableFields = %v", got)
 	}
@@ -151,6 +152,77 @@ func TestQuerySchema(t *testing.T) {
 
 	if len(q.Searchable) == 0 || len(q.Sortable) == 0 || len(q.Filterable) == 0 {
 		t.Errorf("QuerySchema should be non-empty for the test entity: %+v", q)
+	}
+}
+
+// TestAuditTimestampsAreSortable is the regression check for
+// sort=-createdAt / sort=-updatedAt being rejected with 400: the audit
+// timestamps are ordinary datetime columns, so they must be sortable like
+// any user datetime field, while every other feature field stays excluded
+// from sorting and the audit pair stays out of the filterable surface
+// (feature fields are not filterable).
+func TestAuditTimestampsAreSortable(t *testing.T) {
+	t.Parallel()
+
+	fieldNames := func(fields []Field) map[string]bool {
+		out := make(map[string]bool, len(fields))
+		for _, f := range fields {
+			out[f.Name] = true
+		}
+		return out
+	}
+
+	e := Entity{
+		Name: "Product",
+		Fields: []Field{
+			{Name: "id", DatabaseType: "uuid", IsPrimary: true},
+			{Name: "name", DatabaseType: "string"},
+			{Name: "createdAt", DatabaseType: "datetime"},   // audit feature field
+			{Name: "updatedAt", DatabaseType: "datetime"},   // audit feature field
+			{Name: "createdBy", DatabaseType: "uuid"},       // audit_log feature field
+			{Name: "updatedBy", DatabaseType: "uuid"},       // audit_log feature field
+			{Name: "deletedAt", DatabaseType: "datetime"},   // soft_delete feature field
+			{Name: "version", DatabaseType: "int"},          // optimistic_lock feature field
+		},
+	}
+
+	sortable := fieldNames(e.SortableFields())
+	for _, want := range []string{"name", "createdAt", "updatedAt"} {
+		if !sortable[want] {
+			t.Errorf("SortableFields() missing %q, got %v", want, e.SortableFields())
+		}
+	}
+	for _, excluded := range []string{"createdBy", "updatedBy", "deletedAt", "version"} {
+		if sortable[excluded] {
+			t.Errorf("SortableFields() must exclude feature field %q", excluded)
+		}
+	}
+
+	byPath := make(map[string]FilterPathSpec)
+	for _, p := range e.FilterablePaths() {
+		byPath[p.Path] = p
+	}
+	for _, excluded := range []string{"createdAt", "updatedAt", "createdBy", "updatedBy", "deletedAt", "version"} {
+		if _, ok := byPath[excluded]; ok {
+			t.Errorf("FilterablePaths() must exclude feature field %q", excluded)
+		}
+	}
+
+	// Without the audit feature there are no such fields to expose.
+	plain := Entity{
+		Name: "Plain",
+		Fields: []Field{
+			{Name: "id", DatabaseType: "uuid", IsPrimary: true},
+			{Name: "name", DatabaseType: "string"},
+		},
+	}
+	if got := fieldNames(plain.SortableFields()); got["createdAt"] || got["updatedAt"] {
+		t.Errorf("entity without audit must not expose createdAt/updatedAt as sortable, got %v", got)
+	}
+	for _, p := range plain.FilterablePaths() {
+		if p.Path == "createdAt" || p.Path == "updatedAt" {
+			t.Errorf("entity without audit must not expose %q as filterable", p.Path)
+		}
 	}
 }
 
