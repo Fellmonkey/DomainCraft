@@ -14,8 +14,12 @@
 {{- $authRoleIsEnum := false }}
 {{- $authRoleDefault := "" }}
 {{- $authEntity := "" }}
+{{- $authConfirmedProp := "" }}
+{{- $hasVerify := false }}
+{{- $hasOutbox := .Project.HasOutbox }}
 {{- $hasAuth := .Project.HasAuth }}
 {{- if $hasAuth }}
+{{- $hasVerify = .Project.Auth.Endpoints.HasVerify }}
 {{- $authType = .Project.Auth.Entity }}
 {{- $authRoute = $authType | lowercase }}
 {{- range .Project.Entities }}
@@ -30,6 +34,37 @@
 {{- $authRoleIsEnum = .IsEnum }}
 {{- $authRoleDefault = .DefaultValue }}
 {{- end }}
+{{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "emailconfirmed") }}
+{{- $authConfirmedProp = .Name | pascalcase }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Outbox dispatch test target: the first event_sourced entity (in declaration
+       order) whose create is publicly reachable or reachable with the admin role,
+       and which has no unique column the fixed test body would collide with. */ -}}
+{{- $obFound := false }}
+{{- $obEntity := "" }}
+{{- $obCreatePublic := true }}
+{{- $obAdminRole := "" }}
+{{- if $hasAuth }}
+{{- range .Project.Auth.Roles }}{{ if eq (lower .) "admin" }}{{ $obAdminRole = . }}{{ end }}{{ end }}
+{{- if not $obAdminRole }}{{ range .Project.Auth.Roles }}{{ if eq $obAdminRole "" }}{{ $obAdminRole = . }}{{ end }}{{ end }}{{ end }}
+{{- end }}
+{{- if $hasOutbox }}
+{{- range .Project.Entities }}
+{{- if and (not $obFound) .HasEventSourced }}
+{{- $pub := true }}
+{{- if .Permissions }}{{ if .Permissions.Create }}{{ $pub = .Permissions.IsPublic "create" }}{{ end }}{{ end }}
+{{- $hasUnique := false }}
+{{- range .Fields }}{{ if .IsUnique }}{{ $hasUnique = true }}{{ end }}{{ end }}
+{{- $roleOk := false }}
+{{- if .Permissions }}{{ if .Permissions.Create }}{{ range .Permissions.Create }}{{ if eq . $obAdminRole }}{{ $roleOk = true }}{{ end }}{{ end }}{{ end }}{{ end }}
+{{- if and (not $hasUnique) (or $pub (and $hasAuth $authRoleProp (ne $obAdminRole "") $roleOk)) }}
+{{- $obFound = true }}
+{{- $obEntity = . }}
+{{- $obCreatePublic = $pub }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -53,6 +88,10 @@ using {{ $proj }}.Application.Security;
 using {{ $proj }}.Domain.Entities;
 using {{ .Project.Name | pascalcase }}.Domain.Shared;
 using {{ $proj }}.Infrastructure.Persistence;
+{{- if $hasOutbox }}
+using {{ $proj }}.Infrastructure.Outbox;
+using {{ $proj }}.Application.Events;
+{{- end }}
 
 namespace {{ $proj }}.Tests;
 
@@ -66,7 +105,17 @@ public partial class ApiTests
 {
 {{ if $hasAuth }}
 {{- /* auth helper fields used across role-based / CRUD / concurrency tests */ -}}
-    private static readonly JsonSerializerOptions _httpJsonOptions = new(JsonSerializerDefaults.Web);
+    // Web defaults plus the SAME enum converters the WebApi registers:
+    // DTO enums must serialize as wire strings, not numbers (spec/errors.md).
+    private static readonly JsonSerializerOptions _httpJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+{{- if .Project.EnumOrder }}
+        Converters =
+        {
+{{- range $i, $enumName := .Project.EnumOrder }}{{ if $i }},{{ end }} new {{ $enumName | pascalcase }}JsonConverter(){{ end }}
+        },
+{{- end }}
+    };
 
     private async Task<string> LoginAsync(string email)
     {
@@ -81,7 +130,8 @@ public partial class ApiTests
         var email = $"test_{Guid.NewGuid():N}@example.com";
         var register = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/register", new { email, password = "Password123!" });
         register.EnsureSuccessStatusCode();
-        return await LoginAsync(email);
+{{ if $hasVerify }}        await VerifyCapturedEmailAsync(email);
+{{ end }}        return await LoginAsync(email);
     }
 
     private async Task<{{ $authType }}> CreateDbUserAsync({{ $authRoleType }} role)
@@ -99,7 +149,8 @@ public partial class ApiTests
 {{- if $authRoleProp }}
         user.{{ $authRoleProp }} = role;
 {{- end }}
-        db.{{ $authTypePlural }}.Add(user);
+{{ if and $hasVerify $authConfirmedProp }}        user.{{ $authConfirmedProp }} = true;
+{{ end }}        db.{{ $authTypePlural }}.Add(user);
         await db.SaveChangesAsync();
         return user;
     }
@@ -223,6 +274,15 @@ public partial class ApiTests
 {{- template "testHttpRequestBody" (dict "Entity" . "Suffix" "") }}
         };
 
+{{- $hasUnique := false }}{{- range .AllIndexes }}{{ if .Unique }}{{ $hasUnique = true }}{{ end }}{{ end }}
+{{- if $hasUnique }}
+        // Unique-indexed entity: clear the seeded row first so the create below
+        // does not collide with it (same rationale as the optimistic-lock test).
+        if (_createdIds.TryGetValue("{{ .Name }}", out var seededId))
+        {
+            _ = await SendAsync("DELETE", "/api/{{ .NamePlural | lowercase }}/" + seededId, adminToken);
+        }
+{{- end }}
         var adminResponse = await SendAsync("POST", "/api/{{ .NamePlural | lowercase }}", adminToken, request);
         Assert.Equal(HttpStatusCode.Created, adminResponse.StatusCode);
 
@@ -250,6 +310,13 @@ public partial class ApiTests
         {
 {{- template "testHttpRequestBody" (dict "Entity" . "Suffix" "") }}
         };
+{{- $hasUniqueCrud := false }}{{- range .AllIndexes }}{{ if .Unique }}{{ $hasUniqueCrud = true }}{{ end }}{{ end }}
+{{- if $hasUniqueCrud }}
+        if (_createdIds.TryGetValue("{{ .Name }}", out var seededCrudId))
+        {
+            _ = await SendAsync("DELETE", "/api/{{ .NamePlural | lowercase }}/" + seededCrudId, adminToken);
+        }
+{{- end }}
         var createResponse = await SendAsync("POST", "/api/{{ .NamePlural | lowercase }}", adminToken, createBody);
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var location = createResponse.Headers.Location?.AbsolutePath;
@@ -310,4 +377,75 @@ public partial class ApiTests
 {{- end }}
 
 {{ end }}
+{{- if $obFound }}
+
+    // ===== Transactional outbox dispatch (events.outbox) =====
+
+    [Fact]
+    public async Task {{ $obEntity.Name }}_OutboxRelay_PublishesAndStampsProcessed()
+    {
+{{- if not $obCreatePublic }}
+        var adminToken = await CreateUserWithRoleAndLoginAsync({{ template "authRoleLiteral" (dict "IsEnum" $authRoleIsEnum "Type" $authRoleType "Value" $obAdminRole) }});
+{{- end }}
+        var createBody = new
+        {
+{{- template "testHttpRequestBody" (dict "Entity" $obEntity "Suffix" "") }}
+        };
+        // Enum DTO fields bind IR wire values ("in_progress"), not numbers:
+        // rewrite the serialized enum properties to their wire values.
+        var bodyJson = JsonSerializer.SerializeToNode(createBody)!.AsObject();
+{{- range $f := $obEntity.Fields }}
+{{- if and $f.IsEnum (not $f.IsArray) }}
+{{- $vals := $.Project.EnumValues $f.EnumTypeName }}
+{{- if $vals }}
+{{- $wire := "" }}
+{{- if $f.DefaultValue }}{{ range $vals }}{{ if eq .Name $f.DefaultValue }}{{ $wire = .WireValue }}{{ end }}{{ end }}{{ else }}{{ $wire = (index $vals 0).WireValue }}{{ end }}
+{{- if $wire }}
+        bodyJson["{{ $f.Name | pascalcase }}"] = System.Text.Json.Nodes.JsonValue.Create("{{ $wire }}");
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+        using var createRequest = new HttpRequestMessage(HttpMethod.Post, "/api/{{ $obEntity.NamePlural | lowercase }}");
+{{- if not $obCreatePublic }}
+        createRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminToken);
+{{- end }}
+        createRequest.Content = JsonContent.Create(bodyJson);
+        var createResponse = await _client.SendAsync(createRequest);
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var createdId = createResponse.Headers.Location!.AbsolutePath.Split('/').Last();
+
+        Guid outboxId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+            var pendingRows = await db.OutboxMessages.AsNoTracking()
+                .Where(m => m.EventType == "{{ $obEntity.Name }}Created" && m.ProcessedAt == null)
+                .ToListAsync();
+            var pending = Assert.Single(pendingRows, m => string.Equals(m.AggregateId, createdId, StringComparison.OrdinalIgnoreCase));
+            outboxId = pending.Id;
+        }
+
+        using (var relayScope = _factory.Services.CreateScope())
+        {
+            var relay = relayScope.ServiceProvider.GetRequiredService<OutboxRelayJob>();
+            await relay.ExecuteAsync();
+        }
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
+            var processed = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == outboxId);
+            Assert.NotNull(processed.ProcessedAt);
+            var stillPending = await db.OutboxMessages.AsNoTracking()
+                .Where(m => m.Id == outboxId && m.ProcessedAt == null)
+                .ToListAsync();
+            Assert.Empty(stillPending);
+        }
+
+        var published = Assert.Single(_capturingEventPublisher.Events, e => e.EventType == "{{ $obEntity.Name }}Created");
+        var typedPayload = Assert.IsType<{{ $obEntity.Name }}CreatedEvent>(published.Payload);
+        Assert.Equal(createdId, typedPayload.Id.ToString(), ignoreCase: true);
+    }
+{{- end }}
 }

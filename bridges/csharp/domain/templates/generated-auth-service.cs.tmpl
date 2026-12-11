@@ -5,6 +5,7 @@
 {{- $authPkType := "Guid" }}
 {{- $roleProp := "" }}
 {{- $confirmedProp := "" }}
+{{- $authEventSourced := false }}
 
 {{- $firstRole := "" }}
 {{- range .Project.Auth.Roles }}
@@ -17,6 +18,7 @@
 {{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "role") }}{{ $roleProp = .Name | pascalcase }}{{ end }}
 {{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "emailconfirmed") }}{{ $confirmedProp = .Name | pascalcase }}{{ end }}
 {{- end }}
+{{- range $fname, $ftrue := $authEntity.Features }}{{- if and (eq $fname "event_sourced") $ftrue }}{{ $authEventSourced = true }}{{ end }}{{- end }}
 {{- end }}
 using {{ $proj }}.Application.Repositories;
 using {{ $proj }}.Application.Security;
@@ -24,6 +26,9 @@ using {{ $proj }}.Application.Services;
 using {{ $proj }}.Domain.Entities;
 using {{ $proj }}.Domain.Shared;
 using Microsoft.Extensions.DependencyInjection;
+{{- if .Project.HasOutbox }}
+using {{ $proj }}.Application.Events;
+{{- end }}
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
 using {{ $proj }}.Application.Email;
 using Microsoft.Extensions.Configuration;
@@ -37,13 +42,13 @@ namespace {{ $proj }}.Application.Services;
 // Implement the hooks in src/Application/Services/AuthService.cs
 // (overwrite: false) to customize behavior without losing your changes.
 #nullable enable
-public partial class AuthService : IAuthService
+public abstract partial class AuthServiceBase : IAuthService
 {
     private readonly I{{ $auth }}Repository _repository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IServiceProvider _services;
 
-    public AuthService(I{{ $auth }}Repository repository, IPasswordHasher passwordHasher, IServiceProvider services)
+    protected AuthServiceBase(I{{ $auth }}Repository repository, IPasswordHasher passwordHasher, IServiceProvider services)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _passwordHasher = passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));
@@ -112,6 +117,12 @@ public partial class AuthService : IAuthService
 {{- end }}
         };
 
+{{- if and $.Project.HasOutbox $authEventSourced }}
+        var unitOfWork = Services.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+{{- end }}
         var hookResult = await OnBeforeRegisterAsync(entity, cancellationToken);
         if (hookResult.IsSuccess is false)
         {
@@ -119,6 +130,16 @@ public partial class AuthService : IAuthService
         }
         await _repository.AddAsync(entity, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox $authEventSourced }}
+            await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+{{- end }}
         return entity;
     }
 
@@ -195,6 +216,12 @@ public partial class AuthService : IAuthService
 {{- end }}
         };
 
+{{- if and $.Project.HasOutbox $authEventSourced }}
+        var unitOfWork = Services.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+{{- end }}
         var hookResult = await OnBeforeRegisterAsync(entity, cancellationToken);
         if (hookResult.IsSuccess is false)
         {
@@ -202,8 +229,60 @@ public partial class AuthService : IAuthService
         }
         await _repository.AddAsync(entity, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
+{{- if and $.Project.HasOutbox $authEventSourced }}
+            await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+{{- end }}
         return entity;
     }
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+
+    // --- refresh tokens (auth.endpoints.refresh) ---
+    // Raw tokens (32 random bytes, base64url) reach the client once; only
+    // their SHA-256 hash is stored (IRefreshTokenStore). Redeem revokes the
+    // presented token, so every refresh rotates it.
+    public async Task<string> CreateRefreshTokenAsync({{ $auth }} entity, CancellationToken cancellationToken = default)
+    {
+{{- if eq $authPkType "Guid" }}
+        return await Services.GetRequiredService<IRefreshTokenStore>().CreateAsync(entity.{{ $authPk }}, cancellationToken);
+{{- else }}
+        throw new NotSupportedException("Refresh tokens (auth.endpoints.refresh) require a Guid auth key.");
+{{- end }}
+    }
+
+    public async Task<{{ $auth }}?> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return null;
+        }
+{{- if eq $authPkType "Guid" }}
+        var userId = await Services.GetRequiredService<IRefreshTokenStore>().RedeemAsync(refreshToken, cancellationToken);
+        if (userId == null)
+        {
+            return null;
+        }
+        return await _repository.GetByIdAsync(userId.Value, cancellationToken);
+{{- else }}
+        return null;
+{{- end }}
+    }
+
+    public async Task RevokeRefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return;
+        }
+        await Services.GetRequiredService<IRefreshTokenStore>().RevokeAsync(refreshToken, cancellationToken);
+    }
+{{- end }}
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
 
     // --- email verification / password reset (auth.endpoints.verify/reset) ---
@@ -271,6 +350,10 @@ public partial class AuthService : IAuthService
 {{- end }}
         _repository.Update(entity);
         await _repository.SaveChangesAsync(cancellationToken);
+{{- if and .Project.Auth.Endpoints.HasRefresh (eq $authPkType "Guid") }}
+        // A password change invalidates every outstanding session.
+        await Services.GetRequiredService<IRefreshTokenStore>().RevokeAllAsync(entity.{{ $authPk }}, cancellationToken);
+{{- end }}
         return true;
     }
 {{- end }}
@@ -393,6 +476,24 @@ public partial class AuthService : IAuthService
         {
             // Swallowed on purpose — see the comment above.
         }
+    }
+{{- end }}
+{{- if and $.Project.HasOutbox $authEventSourced }}
+
+    private async Task WriteAuthOutboxAsync(string eventType, {{ $auth }} entity, CancellationToken cancellationToken)
+    {
+        object evt = new {{ $auth }}CreatedEvent
+        {
+            Id = entity.{{ $authPk }},
+{{- range $authEntity.Fields }}
+{{- if and .IsRelation (not .IsMany) }}
+            {{ fkName .Name | pascalcase }} = entity.{{ fkName .Name | pascalcase }},
+{{- end }}
+{{- end }}
+        };
+        await Services.GetRequiredService<IOutboxWriter>().AddAsync(
+            eventType, "{{ $auth }}", entity.{{ $authPk }}.ToString(),
+            System.Text.Json.JsonSerializer.Serialize(evt), cancellationToken);
     }
 {{- end }}
 }

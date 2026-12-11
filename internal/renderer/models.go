@@ -71,8 +71,14 @@ func (s TemplateSpec) TargetPatterns() []string {
 
 // RenderContext is passed to templates.
 type RenderContext struct {
-	Project  *ir.Project
-	Entity   *ir.Entity
+	Project *ir.Project
+	Entity  *ir.Entity
+	// Job is the current recurring job in a `for: job` template scope
+	// (nil in entity/project scopes).
+	Job *ir.Job
+	// Event is the current typed event in a `for: event` template scope
+	// (nil in entity/project/job scopes).
+	Event *ir.EventType
 	Bridge   *BridgeConfig     // Bridge-level config available as .Bridge
 	Packages map[string]string // Resolved package versions for the current platform
 	// Migration is the abstract schema-migration plan computed by the core from

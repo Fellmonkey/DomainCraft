@@ -105,6 +105,14 @@ var DefaultRegistry = []RegistryEntry{
 		GitHub:      "DomainCraft/domaincraft-bridge-react",
 		Path:        "typescript/react",
 	},
+	{
+		ID:          "vue-rest",
+		Name:        "Vue + TypeScript client",
+		Description: "Vue data layer (Vue Query composables, JWT auth) - extends ts-client (which extends ts-core); mirrors react-rest on the same contract",
+		Language:    "TypeScript",
+		GitHub:      "DomainCraft/domaincraft-bridge-vue",
+		Path:        "typescript/vue",
+	},
 }
 
 // Registry provides lookup methods over a set of bridge entries.

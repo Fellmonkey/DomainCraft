@@ -30,6 +30,10 @@ templates:
     target: "src/Application/Security/IPasswordHasher.g.cs"
     when: hasAuth
   - for: project
+    source: templates/IRefreshTokenStore.cs.tmpl
+    target: "src/Application/Security/IRefreshTokenStore.g.cs"
+    when: hasAuthRefresh
+  - for: project
     source: templates/service-hooks.cs.tmpl
     target: "src/Application/Services/ServiceHooks.g.cs"
   - for: entity
@@ -65,8 +69,17 @@ templates:
     when: hasAuth
     overwrite: false
   - for: project
-    source: templates/jobs.cs.tmpl
-    target: "src/Application/Jobs/Jobs.cs"
+    source: templates/generated-project-actions.cs.tmpl
+    target: "src/Application/Generated/ProjectActionService.g.cs"
+    when: hasProjectActions
+  - for: project
+    source: templates/custom-project-actions.cs.tmpl
+    target: "src/Application/Services/ProjectActionService.cs"
+    when: hasProjectActions
+    overwrite: false
+  - for: job
+    source: templates/job.cs.tmpl
+    target: "src/Application/Jobs/{{ .Job.Name | pascalcase }}Job.cs"
     when: hasJobs
     overwrite: false
   - for: project
@@ -81,6 +94,18 @@ templates:
   - for: project
     source: templates/IEventPublisher.cs.tmpl
     target: "src/Application/Events/IEventPublisher.g.cs"
+  - for: project
+    source: templates/IUnitOfWork.cs.tmpl
+    target: "src/Application/Events/IUnitOfWork.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/IOutboxWriter.cs.tmpl
+    target: "src/Application/Events/IOutboxWriter.g.cs"
+    when: hasOutbox
+  - for: event
+    source: templates/event-record.cs.tmpl
+    target: "src/Application/Events/{{ .Event.Name }}Event.g.cs"
+    when: hasEvents
   - for: project
     source: templates/domain.csproj.tmpl
     target: "src/Domain/Domain.csproj"

@@ -70,6 +70,29 @@ Validation failures use the framework's standard validation response
 framework-native concern. `404 Not Found` and `403 Forbid` likewise use the
 framework's standard empty `ProblemDetails`.
 
+Every validation response must **also** carry the canonical cross-bridge
+shape next to the framework-native one (dual-write — never replace):
+
+```json
+{
+  "fieldErrors": [
+    { "field": "price", "code": "MIN_VALUE", "message": "must be greater than or equal to 0" }
+  ]
+}
+```
+
+- `field` — the camelCase wire field name;
+- `code` — the stable code from the table above when the bridge knows the
+  rule kind; bridges whose framework does not surface rule kinds emit the
+  generic `VALIDATION_FAILED` (clients must not depend on finer codes
+  unless a bridge declares them);
+- `message` — the same human-readable text as the framework shape;
+- one entry per message, in field-declaration order where the framework
+  allows.
+
+Clients prefer `fieldErrors` when present and fall back to the
+framework-native shape (`errors` map) otherwise.
+
 ## 3. Pagination contract
 
 Paginated list endpoints return a `PagedResult<T>`-shaped payload:

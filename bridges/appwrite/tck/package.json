@@ -1,0 +1,10 @@
+{
+  "name": "appwrite-tck",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hermetic (offline) TCK half for the appwrite bridge: stdlib-only static assertions against the generated appwrite.config.json (generated/ from compliance-suite/kitchen-sink.yaml). The live round-trip oracle stays in verify.js.",
+  "scripts": {
+    "certify": "node verify-static.mjs"
+  }
+}

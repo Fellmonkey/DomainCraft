@@ -43,15 +43,136 @@ type Project struct {
 	// declaration order. Bridges register each schedule with their scheduler
 	// and scaffold the handler class the developer implements.
 	Jobs []Job
+	// Actions are the top-level project actions (webhook receivers) in
+	// sorted-name order.
+	Actions []Action
 	// Email is the outbound-mail declaration from project.email, or nil when
 	// the block is absent (bridges then keep their default mail behavior).
 	Email *EmailConfig
+	// Events is the project eventing declaration from project.events, or nil.
+	Events *EventsConfig
 }
 
-// Job is one recurring background job in IR.
+// Action is one declared custom operation in IR: an entity action scoped
+// to one instance (Entity != "") or a project-level webhook receiver
+// (Entity == "", Webhook true, raw request body as input). Bridges render
+// routing, DTOs and the hook call; the implementation lives in the
+// developer-owned partial the bridge scaffolds.
+type Action struct {
+	Name    string   // declared action name (identifier)
+	Entity  string   // owning entity name; "" for project-level actions
+	Method  string   // HTTP method, upper-case (entity actions; default POST)
+	Roles   []string // explicit roles that may invoke; empty = entity update plan
+	Input   []Field  // declared input DTO fields in declaration order
+	Output  string   // "" = the owning entity, "void" = no response body
+	Emits   []string // domain event names recorded/published on success
+	Webhook bool     // project actions only: anonymous raw-body receiver
+	Path    string   // project actions only: route under api/
+}
+
+// ScopeConfig is a membership-mediated read scope: a row is visible to a
+// non-privileged caller when a row of the Via entity links the caller
+// (User field, optionally restricted by ActiveField == ActiveValue) to
+// the row's Tenant field value via the Key field.
+type ScopeConfig struct {
+	Via         string // linking entity (e.g. Membership)
+	Tenant      string // FK field on the scoped entity (e.g. workspaceId)
+	Key         string // FK field on Via pointing at the tenant entity
+	User        string // FK field on Via pointing at the auth entity
+	ActiveField string // optional status-like field on Via
+	ActiveValue string // required value of ActiveField when set
+}
+
+// EventType is one typed domain event in IR: a named payload shape
+// derived from its aggregate entity (primary key + single FK fields).
+type EventType struct {
+	Name   string  // event name (e.g. UserCreated, SubscriptionCanceled)
+	Entity string  // aggregate entity name
+	Fields []Field // payload fields: PK first, then single FK fields in declaration order
+}
+
+// EventsList returns every typed event the project can emit, in
+// deterministic order: per entity in declaration order its CRUD events
+// (when event_sourced), then its actions' emitted events (deduplicated
+// by name — the payload shape belongs to the first declaring entity).
+func (p *Project) EventsList() []EventType {
+	if p == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []EventType
+	add := func(name string, e *Entity) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		fields := make([]Field, 0, len(e.Fields))
+		for _, f := range e.Fields {
+			if f.IsPrimary || (f.IsRelation && !f.IsMany) {
+				fields = append(fields, f)
+			}
+		}
+		out = append(out, EventType{Name: name, Entity: e.Name, Fields: fields})
+	}
+	for i := range p.Entities {
+		e := &p.Entities[i]
+		if e.HasEventSourced() {
+			add(e.Name+"Created", e)
+			add(e.Name+"Updated", e)
+			add(e.Name+"Deleted", e)
+		}
+	}
+	for i := range p.Entities {
+		e := &p.Entities[i]
+		for _, action := range e.Actions {
+			for _, event := range action.Emits {
+				add(event, e)
+			}
+		}
+	}
+	return out
+}
+
+// HasEvents reports whether the project declares any typed events.
+func (p *Project) HasEvents() bool { return len(p.EventsList()) > 0 }
+
+// HasFiles reports whether any entity declares a file field (a storage key).
+func (p *Project) HasFiles() bool {
+	if p == nil {
+		return false
+	}
+	for _, e := range p.Entities {
+		for _, f := range e.Fields {
+			if f.DatabaseType == specmeta.FieldTypeFile {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HasScope reports whether the entity declares a read scope.
+func (e *Entity) HasScope() bool { return e.Scope != nil }
+
+// HasActions reports whether the entity declares custom actions.
+func (e *Entity) HasActions() bool { return len(e.Actions) > 0 }
+
+// EventsConfig is the project eventing declaration in IR.
+type EventsConfig struct {
+	// Outbox persists domain events in the same transaction as the change
+	// that produced them; a generated relay publishes and dispatches them.
+	Outbox bool
+}
+
+// HasOutbox reports whether the transactional outbox is enabled.
+func (p *Project) HasOutbox() bool { return p.Events != nil && p.Events.Outbox }
+
+// Job is one background job in IR: either recurring by cron Schedule, or
+// an event handler subscribed via OnEvent (exactly one is set).
 type Job struct {
 	Name     string // declared job name (identifier); bridges derive the handler type name
 	Schedule string // five-field cron expression, validated by specmeta grammar
+	OnEvent  string // domain event name this job handles (alternative trigger)
 }
 
 // EmailConfig is the outbound-mail declaration in IR.
@@ -139,6 +260,9 @@ type AuthEndpoints struct {
 	HasVerify bool
 	// HasReset enables forgot/reset password (opt-in, same as HasVerify).
 	HasReset bool
+	// HasRefresh enables refresh-token rotation + logout (opt-in, same as
+	// HasVerify).
+	HasRefresh bool
 }
 
 // HasAuth returns true if authentication is enabled.
@@ -225,6 +349,8 @@ type Entity struct {
 	Indexes      []Index
 	Seed         []map[string]any
 	Permissions  *Permissions
+	Actions      []Action     // custom entity actions in sorted-name order
+	Scope        *ScopeConfig // membership-mediated read scope, if declared
 }
 
 // Field represents a field in IR.
@@ -434,6 +560,15 @@ type Relation struct {
 	// target's field is "orderId" so the navigation is "Order" (not "OrderId").
 	// Bridges use this to render WithOne(e => e.Order) correctly.
 	PairNavigationName string
+
+	// JoinEntity is set when a many-to-many relation is materialized through
+	// an explicit join entity declared in the domain (e.g. ProductTag with
+	// FKs to Product and Tag) instead of a bridge-invented join table.
+	// JoinLeftField / JoinRightField are the join entity's FK field names
+	// pointing at this relation's entity / target entity respectively.
+	JoinEntity     string
+	JoinLeftField  string
+	JoinRightField string
 }
 
 // Index represents an index.

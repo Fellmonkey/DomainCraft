@@ -19,10 +19,11 @@ import type { ListResult } from "./types";
   create{{ $e.Name }},
   update{{ $e.Name }},
   patch{{ $e.Name }},
-  delete{{ $e.Name }},
+  delete{{ $e.Name }}{{ range $a := $e.Actions }},
+  {{ camelcase $a.Name }}{{ $e.Name }}{{ end }},
 } from "./api";
 import type { {{ $e.Name }}, {{ $e.Name }}With } from "./types";
-import type { {{ $e.Name }}Create, {{ $e.Name }}Update, {{ $e.Name }}Patch } from "./schemas";
+import type { {{ $e.Name }}Create, {{ $e.Name }}Update, {{ $e.Name }}Patch{{ range $a := $e.Actions }}, {{ $e.Name }}{{ $a.Name | pascalcase }}Request{{ end }} } from "./schemas";
 import type { {{ $e.Name }}Query, {{ $e.Name }}Include } from "./query";
 {{ end }}
 // ---- optimistic update helpers ----
@@ -214,6 +215,23 @@ export function usePatch{{ $e.Name }}(
     },
   });
 }
+
+{{- range $a := $e.Actions }}
+export function use{{ $a.Name | pascalcase }}{{ $e.Name }}(
+  id: {{ template "pkType" $e }},
+  options?: Omit<UseMutationOptions<{{ if eq $a.Output "void" }}void{{ else }}{{ $e.Name }}{{ end }}, Error, {{ $e.Name }}{{ $a.Name | pascalcase }}Request>, "mutationFn">,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {{ $e.Name }}{{ $a.Name | pascalcase }}Request) => {{ camelcase $a.Name }}{{ $e.Name }}(id, input),
+    ...options,
+    onSuccess: (...args) => {
+      void queryClient.invalidateQueries({ queryKey: {{ camelcase $e.Name }}Keys.all });
+      options?.onSuccess?.(...args);
+    },
+  });
+}
+{{- end }}
 
 export function useDelete{{ $e.Name }}(
   options?: Omit<UseMutationOptions<void, Error, {{ template "pkType" $e }}>, "mutationFn"> & OptimisticOptions,

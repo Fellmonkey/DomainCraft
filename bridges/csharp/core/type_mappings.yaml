@@ -21,6 +21,9 @@ types:
   # Text (long strings)
   text: "string"
 
+  # File (storage key, uploaded via /api/files/upload)
+  file: "string"
+
   # Array types
   "array(string)": "List<string>"
   "array(int)": "List<int>"
@@ -66,6 +69,7 @@ enum_nullable: true
 literals:
   string:   { default: '""' }
   text:     { default: '""' }
+  file:     { default: '""' }
   int:      { default: "0" }
   bigint:   { suffix: "L",  default: "0L" }
   float:    { default: "0.0" }

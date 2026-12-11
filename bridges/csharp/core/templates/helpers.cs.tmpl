@@ -76,6 +76,15 @@ _passwordHasher.HashPassword({{ literalValue $dbType $value }})
 {{- $var := .Var -}}
 {{- if gt (len $plan.Roles) 0 }}!_permissionService.HasAnyRole(new[] { {{- range $i, $r := $plan.Roles }}{{ if $i }}, {{ end }}"{{ $r }}"{{- end }} }) && {{ end }}!_permissionService.IsOwner({{ $var }}){{- end -}}
 
+{{- /* scopeGuard emits the boolean expression guarding a membership-scoped read:
+     forbid unless the caller holds an explicit read role OR the row is in
+     the caller's tenant scope (service IsInScopeAsync). Context: dict with
+     "Plan" (PermissionPlan) and "Var" (entity expression). */ -}}
+{{- define "scopeGuard" -}}
+{{- $plan := .Plan -}}
+{{- $var := .Var -}}
+{{- if gt (len $plan.Roles) 0 }}!_permissionService.HasAnyRole(new[] { {{- range $i, $r := $plan.Roles }}{{ if $i }}, {{ end }}"{{ $r }}"{{- end }} }) && {{ end }}{{- if $plan.HasOwner }}!_permissionService.IsOwner({{ $var }}) && {{ end }}!await _service.IsInScopeAsync({{ $var }}, GetCurrentUserId()){{- end -}}
+
 {{- /* validationAttributes emits C# validation attributes from the CORE's normalized
      validation rules (Field.ValidationRules()). The core has already classified
      each rule (required / email / url / ipv4 / regex / min_length / max_length /
@@ -218,7 +227,7 @@ _passwordHasher.HashPassword({{ literalValue $dbType $value }})
             {{ .Name | pascalcase }} = {{ literalDefault .DatabaseType }},
 {{- else if .IsText }}
 {{- if .HasValidation "email" }}
-            {{ .Name | pascalcase }} = "test@example.com",
+            {{ .Name | pascalcase }} = $"test_{Guid.NewGuid():N}@example.com",
 {{- else if .HasValidation "url" }}
             {{ .Name | pascalcase }} = "https://example.com",
 {{- else if .DefaultValue }}

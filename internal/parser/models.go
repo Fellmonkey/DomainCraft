@@ -18,6 +18,8 @@ type RawSchema struct {
 	APIStyle string               `yaml:"api_style" json:"apiStyle"`
 	Entities map[string]RawEntity `yaml:"entities" json:"entities"`
 	Enums    map[string][]string  `yaml:"enums" json:"enums,omitempty"`
+	// Actions are project-level custom actions (v1: webhook receivers).
+	Actions map[string]*RawProjectAction `yaml:"actions" json:"actions,omitempty"`
 }
 
 // ProjectConfig contains project-level information
@@ -41,17 +43,39 @@ type ProjectConfig struct {
 	// cache, secrets store) that addons such as Dapr wire up at runtime. Kept
 	// purely declarative and provider-agnostic — no specific library/cloud terms.
 	Infrastructure *InfrastructureConfig `yaml:"infrastructure" json:"infrastructure,omitempty"`
-	// Jobs declares recurring background jobs (name + cron schedule). Bridges
-	// register each schedule with their scheduler and scaffold the handler.
+	// Jobs declares background jobs: recurring by cron schedule, or event
+	// handlers by on_event. Bridges register each with their scheduler and
+	// scaffold the handler.
 	Jobs []JobConfig `yaml:"jobs" json:"jobs,omitempty"`
 	// Email declares the outbound mail provider ("log" drop or "smtp").
 	Email *EmailConfig `yaml:"email" json:"email,omitempty"`
+	// Events declares the project eventing posture. Outbox persists domain
+	// events in the same transaction as the change (relay + handlers);
+	// without it, event_sourced entities just publish post-commit.
+	Events *EventsConfig `yaml:"events" json:"events,omitempty"`
 }
 
-// JobConfig is one recurring job declared in project.jobs.
+// EventsConfig declares eventing behaviour in core terms.
+type EventsConfig struct {
+	Outbox bool `yaml:"outbox" json:"outbox,omitempty"`
+}
+
+type eventsConfigAlias EventsConfig
+
+// UnmarshalYAML rejects unknown events keys instead of silently ignoring them.
+func (e *EventsConfig) UnmarshalYAML(value *yaml.Node) error {
+	reject := func(key string, _ int) error {
+		return fmt.Errorf("unknown events key %q; valid keys: outbox", key)
+	}
+	return decodeStrict(value, (*eventsConfigAlias)(e), []string{"outbox"}, reject)
+}
+
+// JobConfig is one background job declared in project.jobs: exactly one of
+// Schedule (cron) or OnEvent (domain event name) selects the trigger.
 type JobConfig struct {
 	Name     string `yaml:"name" json:"name"`
-	Schedule string `yaml:"schedule" json:"schedule"`
+	Schedule string `yaml:"schedule" json:"schedule,omitempty"`
+	OnEvent  string `yaml:"on_event" json:"on_event,omitempty"`
 }
 
 type jobConfigAlias JobConfig
@@ -109,12 +133,13 @@ type AuthEndpoints struct {
 	Register *bool `yaml:"register" json:"register"`
 	Me       *bool `yaml:"me" json:"me"`
 	Setup    *bool `yaml:"setup" json:"setup"`
-	// Verify and Reset are opt-in (unset means disabled, unlike the four
-	// classic endpoints above): enabling them changes generated auth code
-	// and, for verify, the login contract, so existing models must not gain
-	// them by default.
-	Verify *bool `yaml:"verify" json:"verify"`
-	Reset  *bool `yaml:"reset" json:"reset"`
+	// Verify, Reset and Refresh are opt-in (unset means disabled, unlike the
+	// four classic endpoints above): enabling them changes generated auth code
+	// and, for verify/refresh, the login contract, so existing models must not
+	// gain them by default.
+	Verify  *bool `yaml:"verify" json:"verify"`
+	Reset   *bool `yaml:"reset" json:"reset"`
+	Refresh *bool `yaml:"refresh" json:"refresh"`
 }
 
 // HasLogin returns true if login endpoint is enabled (default: true).
@@ -136,6 +161,10 @@ func (e AuthEndpoints) HasVerify() bool { return e.Verify != nil && *e.Verify }
 // HasReset returns true only when password reset is explicitly enabled
 // (default: false — opt-in, see AuthEndpoints).
 func (e AuthEndpoints) HasReset() bool { return e.Reset != nil && *e.Reset }
+
+// HasRefresh returns true only when refresh tokens are explicitly enabled
+// (default: false — opt-in, see AuthEndpoints).
+func (e AuthEndpoints) HasRefresh() bool { return e.Refresh != nil && *e.Refresh }
 
 // DeployConfig represents deployment configuration.
 type DeployConfig struct {
@@ -398,13 +427,119 @@ type MultiTenancyConfig struct {
 
 // RawEntity represents an unprocessed entity from YAML
 type RawEntity struct {
-	OldName     string            `yaml:"old_name" json:"old_name,omitempty"` // hint for the migration engine: previous entity name (rename detection)
-	Features    []string          `yaml:"features" json:"features,omitempty"`
-	Fields      map[string]string `yaml:"fields" json:"fields"`
-	FieldOrder  []string          `yaml:"-" json:"fieldOrder"` // preserved from YAML — not a yaml tag
-	Indexes     []RawIndex        `yaml:"indexes" json:"indexes,omitempty"`
-	Permissions *RawPermissions   `yaml:"permissions" json:"permissions,omitempty"`
-	Seed        []map[string]any  `yaml:"seed" json:"seed,omitempty"`
+	OldName     string                    `yaml:"old_name" json:"old_name,omitempty"` // hint for the migration engine: previous entity name (rename detection)
+	Features    []string                  `yaml:"features" json:"features,omitempty"`
+	Fields      map[string]string         `yaml:"fields" json:"fields"`
+	FieldOrder  []string                  `yaml:"-" json:"fieldOrder"` // preserved from YAML - not a yaml tag
+	Indexes     []RawIndex                `yaml:"indexes" json:"indexes,omitempty"`
+	Permissions *RawPermissions           `yaml:"permissions" json:"permissions,omitempty"`
+	Seed        []map[string]any          `yaml:"seed" json:"seed,omitempty"`
+	Actions     map[string]*RawAction     `yaml:"actions" json:"actions,omitempty"`
+	Scope       *RawScope                 `yaml:"scope" json:"scope,omitempty"`
+}
+
+// RawAction is one entity custom action (entities.<E>.actions.<name>):
+// a named operation on one entity instance with declared input fields,
+// roles and output. The implementation lives in the developer-owned
+// service partial; the bridge generates routing, DTOs and the hook call.
+type RawAction struct {
+	Method string            `yaml:"method" json:"method,omitempty"`
+	Roles  []string          `yaml:"roles" json:"roles,omitempty"`
+	Input  map[string]string `yaml:"input" json:"input,omitempty"`
+	// InputOrder preserves declaration order of input fields (DTO property order).
+	InputOrder []string `yaml:"-" json:"inputOrder,omitempty"`
+	// Output is "" (the entity itself), "void", or — entity actions v1 —
+	// the owning entity name. Validated in the validator.
+	Output string `yaml:"output" json:"output,omitempty"`
+	// Emits lists domain event names recorded (with outbox) or published
+	// when the action succeeds.
+	Emits []string `yaml:"emits" json:"emits,omitempty"`
+}
+
+// UnmarshalYAML rejects unknown action keys and preserves input field order.
+func (a *RawAction) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("action must be a mapping")
+	}
+	for i := 0; i < len(value.Content)-1; i += 2 {
+		keyNode := value.Content[i]
+		valNode := value.Content[i+1]
+		switch keyNode.Value {
+		case "method":
+			if err := valNode.Decode(&a.Method); err != nil {
+				return err
+			}
+		case "roles":
+			if err := valNode.Decode(&a.Roles); err != nil {
+				return err
+			}
+		case "output":
+			if err := valNode.Decode(&a.Output); err != nil {
+				return err
+			}
+		case "emits":
+			if err := valNode.Decode(&a.Emits); err != nil {
+				return err
+			}
+		case "input":
+			if valNode.Kind != yaml.MappingNode {
+				return fmt.Errorf("action input must be a mapping of field name to definition")
+			}
+			a.Input = make(map[string]string, len(valNode.Content)/2)
+			for j := 0; j < len(valNode.Content)-1; j += 2 {
+				fname := valNode.Content[j].Value
+				var def string
+				if err := valNode.Content[j+1].Decode(&def); err != nil {
+					return err
+				}
+				a.Input[fname] = def
+				a.InputOrder = append(a.InputOrder, fname)
+			}
+		default:
+			return fmt.Errorf("unknown action key %q; valid keys: %s", keyNode.Value, strings.Join(specmeta.ActionKeys, ", "))
+		}
+	}
+	return nil
+}
+
+// RawProjectAction is one top-level project action (webhook receiver).
+// v1 supports webhook actions only: anonymous POST with the raw body.
+type RawProjectAction struct {
+	Webhook bool   `yaml:"webhook" json:"webhook,omitempty"`
+	Path    string `yaml:"path" json:"path,omitempty"`
+}
+
+type rawProjectActionAlias RawProjectAction
+
+// UnmarshalYAML rejects unknown project action keys.
+func (a *RawProjectAction) UnmarshalYAML(value *yaml.Node) error {
+	reject := func(key string, _ int) error {
+		return fmt.Errorf("unknown project action key %q; valid keys: %s", key, strings.Join(specmeta.ProjectActionKeys, ", "))
+	}
+	return decodeStrict(value, (*rawProjectActionAlias)(a), specmeta.ProjectActionKeys, reject)
+}
+
+// RawScope declares membership-mediated read visibility for an entity:
+// a row is visible to a non-privileged caller when a row of the via
+// entity links the caller (user field, optionally restricted by an
+// active-field value) to the row's tenant field value.
+type RawScope struct {
+	Via         string `yaml:"via" json:"via,omitempty"`
+	Tenant      string `yaml:"tenant" json:"tenant,omitempty"`
+	Key         string `yaml:"key" json:"key,omitempty"`
+	User        string `yaml:"user" json:"user,omitempty"`
+	ActiveField string `yaml:"active_field" json:"active_field,omitempty"`
+	ActiveValue string `yaml:"active_value" json:"active_value,omitempty"`
+}
+
+type rawScopeAlias RawScope
+
+// UnmarshalYAML rejects unknown scope keys instead of silently ignoring them.
+func (s *RawScope) UnmarshalYAML(value *yaml.Node) error {
+	reject := func(key string, _ int) error {
+		return fmt.Errorf("unknown scope key %q; valid keys: %s", key, strings.Join(specmeta.ScopeKeys, ", "))
+	}
+	return decodeStrict(value, (*rawScopeAlias)(s), specmeta.ScopeKeys, reject)
 }
 
 // RawPermissions represents entity permissions before parsing.
@@ -531,8 +666,16 @@ func (e *RawEntity) UnmarshalYAML(value *yaml.Node) error {
 			if err := valNode.Decode(&e.Seed); err != nil {
 				return err
 			}
+		case "actions":
+			if err := valNode.Decode(&e.Actions); err != nil {
+				return err
+			}
+		case "scope":
+			if err := valNode.Decode(&e.Scope); err != nil {
+				return err
+			}
 		default:
-			return fmt.Errorf("unknown entity key %q; valid keys: old_name, features, fields, indexes, permissions, seed", key)
+			return fmt.Errorf("unknown entity key %q; valid keys: old_name, features, fields, indexes, permissions, seed, actions, scope", key)
 		}
 	}
 

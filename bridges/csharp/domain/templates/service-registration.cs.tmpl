@@ -29,6 +29,9 @@ public static class DependencyInjection
 {{- if .Project.HasAuth }}
         services.AddScoped<IAuthService, AuthService>();
 {{- end }}
+{{- if .Project.Actions }}
+        services.AddScoped<ProjectActionService>();
+{{- end }}
 
         return services;
     }

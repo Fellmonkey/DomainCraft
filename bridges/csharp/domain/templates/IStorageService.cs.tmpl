@@ -26,7 +26,11 @@ public interface IStorageService
     Task<StoredObject?> GetAsync(string key, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Store a stream under the given key.
+    /// Store a stream under the given key. Implementations that can keep
+    /// metadata persist <paramref name="contentType"/> alongside the object
+    /// (LocalFileStorageService writes a "&lt;key&gt;.meta.json" sidecar, the Dapr
+    /// binding carries it as metadata); others may ignore it and callers fall
+    /// back to the key extension.
     /// </summary>
     Task PutAsync(string key, Stream content, string? contentType = null, CancellationToken cancellationToken = default);
 

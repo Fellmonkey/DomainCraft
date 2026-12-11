@@ -27,6 +27,16 @@ public class DomainDbContext : DbContext
     /// </summary>
     public DbSet<{{ .Name }}> {{ .NamePlural }} { get; set; } = default!;
 {{- end }}
+{{- if .Project.HasOutbox }}
+    /// <summary>Transactional outbox (domain.yaml events.outbox)</summary>
+    public DbSet<OutboxMessage> OutboxMessages { get; set; } = default!;
+{{- end }}
+{{- if .Project.HasAuth }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+    /// <summary>Refresh tokens (domain.yaml auth.endpoints.refresh)</summary>
+    public DbSet<AuthRefreshToken> AuthRefreshTokens { get; set; } = default!;
+{{- end }}
+{{- end }}
     #endregion
 
     /// <summary>

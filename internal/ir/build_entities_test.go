@@ -1169,6 +1169,125 @@ func TestBuildSaaSBlocksReachIR(t *testing.T) {
 }
 
 
+func TestBuildActionsAndScopeReachIR(t *testing.T) {
+	t.Parallel()
+	mkField := func(name, def string) *parser.ParsedField { return testutil.MustParsedField(t, name, def) }
+	schema := &parser.ParsedSchema{
+		Project:    parser.ProjectConfig{Name: "Test"},
+		Database:   "postgresql",
+		Auth:       &parser.AuthConfig{Type: "jwt", Entity: "User", Roles: []string{"Admin", "Member"}},
+		EntityOrder: []string{"User", "Workspace", "Membership", "Project"},
+		ProjectActions: []parser.ParsedAction{
+			{Name: "stripeWebhook", Webhook: true, Path: "webhooks/stripe"},
+		},
+		Entities: map[string]*parser.ParsedEntity{
+			"User": {Name: "User", FieldOrder: []string{"id", "email", "password"}, Fields: map[string]*parser.ParsedField{
+				"id": mkField("id", "uuid [primary]"), "email": mkField("email", "string [required]"), "password": mkField("password", "string [required]"),
+			}},
+			"Workspace": {Name: "Workspace", FieldOrder: []string{"id", "name"}, Fields: map[string]*parser.ParsedField{
+				"id": mkField("id", "uuid [primary]"), "name": mkField("name", "string [required]"),
+			}},
+			"Membership": {Name: "Membership", FieldOrder: []string{"id", "workspaceId", "userId", "status"}, Fields: map[string]*parser.ParsedField{
+				"id": mkField("id", "uuid [primary]"),
+				"workspaceId": mkField("workspaceId", "relation(Workspace) [required]"),
+				"userId": mkField("userId", "relation(User) [required]"),
+				"status": mkField("status", "string [required, default:Active]"),
+			}},
+			"Project": {
+				Name: "Project", NamePlural: "Projects", FieldOrder: []string{"id", "name", "workspaceId"},
+				Fields: map[string]*parser.ParsedField{
+					"id": mkField("id", "uuid [primary]"), "name": mkField("name", "string [required]"),
+					"workspaceId": mkField("workspaceId", "relation(Workspace) [required]"),
+				},
+				Actions: []parser.ParsedAction{{
+					Name: "archive", Method: "POST", Roles: []string{"Admin"}, Output: "void",
+					Input: []*parser.ParsedField{mkField("reason", "string [optional, max:255]")},
+				}},
+				Scope: &parser.ParsedScope{Via: "Membership", Tenant: "workspaceId", Key: "workspaceId", User: "userId", ActiveField: "status", ActiveValue: "Active"},
+			},
+		},
+		Enums: map[string][]string{},
+	}
+
+	project, err := Build(schema)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	var proj *Entity
+	for i := range project.Entities {
+		if project.Entities[i].Name == "Project" {
+			proj = &project.Entities[i]
+		}
+	}
+	if proj == nil || len(proj.Actions) != 1 || proj.Actions[0].Entity != "Project" || proj.Actions[0].Output != "void" {
+		t.Fatalf("Project.Actions = %+v, want one archive action", proj)
+	}
+	if len(proj.Actions[0].Input) != 1 || proj.Actions[0].Input[0].Name != "reason" || proj.Actions[0].Input[0].DatabaseType != "string" {
+		t.Fatalf("action input = %+v, want reason:string", proj.Actions[0].Input)
+	}
+	if proj.Scope == nil || proj.Scope.Via != "Membership" || proj.Scope.ActiveValue != "Active" {
+		t.Fatalf("Project.Scope = %+v, want Membership scope", proj.Scope)
+	}
+	found := false
+	for _, ep := range proj.Endpoints() {
+		if ep.Operation == "action:archive" && ep.Path == "api/projects/{id}/actions/archive" && ep.SuccessStatus == 204 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Endpoints() missing archive action endpoint: %+v", proj.Endpoints())
+	}
+	if len(project.Actions) != 1 || len(project.ProjectActionEndpoints()) != 1 || project.ProjectActionEndpoints()[0].Path != "api/webhooks/stripe" {
+		t.Fatalf("project actions = %+v endpoints=%+v", project.Actions, project.ProjectActionEndpoints())
+	}
+}
+
+// An explicit join entity (ProductTag with FKs to both sides) must be
+// detected so bridges map the many-to-many through it instead of
+// inventing a shadow join table that diverges from the join CRUD.
+func TestBuildExplicitJoinDetection(t *testing.T) {
+	t.Parallel()
+	mkField := func(name, def string) *parser.ParsedField { return testutil.MustParsedField(t, name, def) }
+	schema := &parser.ParsedSchema{
+		Project:    parser.ProjectConfig{Name: "Test"},
+		Database:   "postgresql",
+		EntityOrder: []string{"Product", "Tag", "ProductTag"},
+		Entities: map[string]*parser.ParsedEntity{
+			"Product": {Name: "Product", NamePlural: "Products", FieldOrder: []string{"id", "tags"}, Fields: map[string]*parser.ParsedField{
+				"id": mkField("id", "uuid [primary]"), "tags": mkField("tags", "relation(Tag) [many]"),
+			}},
+			"Tag": {Name: "Tag", NamePlural: "Tags", FieldOrder: []string{"id", "name"}, Fields: map[string]*parser.ParsedField{
+				"id": mkField("id", "uuid [primary]"), "name": mkField("name", "string [required]"),
+			}},
+			"ProductTag": {Name: "ProductTag", NamePlural: "ProductTags", FieldOrder: []string{"id", "productId", "tagId"}, Fields: map[string]*parser.ParsedField{
+				"id": mkField("id", "uuid [primary]"),
+				"productId": mkField("productId", "relation(Product) [required]"),
+				"tagId": mkField("tagId", "relation(Tag) [required]"),
+			}},
+		},
+		Enums: map[string][]string{},
+	}
+
+	project, err := Build(schema)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	var product *Entity
+	for i := range project.Entities {
+		if project.Entities[i].Name == "Product" {
+			product = &project.Entities[i]
+		}
+	}
+	if product == nil || len(product.RelationsOut) != 1 {
+		t.Fatalf("Product relations = %+v, want one tags relation", product)
+	}
+	rel := product.RelationsOut[0]
+	if rel.JoinEntity != "ProductTag" || rel.JoinLeftField != "productId" || rel.JoinRightField != "tagId" {
+		t.Fatalf("tags relation join = entity:%q left:%q right:%q, want ProductTag/productId/tagId",
+			rel.JoinEntity, rel.JoinLeftField, rel.JoinRightField)
+	}
+}
+
 func TestBuildDetachesSeedFromParsedSchema(t *testing.T) {
 	t.Parallel()
 	seedRow := map[string]any{"id": "11111111-1111-4111-8111-111111111111"}

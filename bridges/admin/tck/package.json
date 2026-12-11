@@ -1,0 +1,10 @@
+{
+  "name": "admin-tck",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hermetic TCK for the admin-alpine bridge: stdlib-only static assertions against the generated admin panel (generated/ from compliance-suite/kitchen-sink.yaml).",
+  "scripts": {
+    "certify": "node verify.mjs"
+  }
+}

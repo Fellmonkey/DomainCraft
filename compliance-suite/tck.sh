@@ -53,7 +53,7 @@ raw = matrix.get("targets", [])
 ids = [t.get("id", "") for t in raw]
 if not ids or len(ids) != len(set(ids)):
     sys.exit("tck-matrix.json: targets must be non-empty with unique ids")
-kinds = {"hermetic", "glue", "k6"}
+kinds = {"hermetic", "glue", "k6", "dotnet"}
 for t in raw:
     k, tid = t.get("kind"), t["id"]
     if k not in kinds: sys.exit("%s: unknown kind %r" % (tid, k))
@@ -61,6 +61,7 @@ for t in raw:
     if k == "hermetic" and not (t.get("tck_dir") and t.get("script")): sys.exit("%s: hermetic needs tck_dir and script" % tid)
     if k == "glue" and not (t.get("output") and t.get("script")): sys.exit("%s: glue needs output and script" % tid)
     if k == "k6" and not (t.get("output") and t.get("port") and t.get("health_path")): sys.exit("%s: k6 needs output, port, health_path" % tid)
+    if k == "dotnet" and not t.get("tck_dir"): sys.exit("%s: dotnet needs tck_dir" % tid)
     for it in t.get("interop", []):
         if not (it.get("id") and it.get("bridge") and it.get("tck_dir") and it.get("script")):
             sys.exit("%s: interop needs id, bridge, tck_dir, script" % tid)
@@ -123,7 +124,7 @@ selected = [t for t in targets if t["id"] in ids]
 
 def bucket(kinds):
     return json.dumps([t for t in selected if t["kind"] in kinds], separators=(",", ":"))
-print("node=" + bucket(("hermetic", "glue")))
+print("node=" + bucket(("hermetic", "glue", "dotnet")))
 print("k6=" + bucket(("k6",)))
 PY
 )"
@@ -143,6 +144,13 @@ node_suite() {
     out="$(output_dir "$target")"; script="$(field "$target" script)"
     echo "typecheck: $script in $out" >&2
     (cd "$out" && npm install --no-audit --no-fund && npm run "$script")
+  elif [[ "$kind" == dotnet ]]; then
+    need dotnet
+    dir="$(field "$target" tck_dir)"
+    echo "certify: dotnet test in $dir" >&2
+    # Roll-forward covers a newer local SDK without the net10.0 runtime;
+    # CI installs SDK 10 via setup-dotnet, where it is a no-op.
+    (cd "$dir" && DOTNET_ROLL_FORWARD=LatestMajor dotnet test --nologo)
   else
     dir="$(field "$target" tck_dir)"; script="$(field "$target" script)"
     echo "certify: $script in $dir" >&2

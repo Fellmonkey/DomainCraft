@@ -5,8 +5,9 @@
   "type": "module",
   "description": "Runtime TCK for react-rest generated hooks: hand-written oracle against kitchen-sink.yaml covering optimistic rollback, auth token lifecycle and the forgot-password contract. The generated project lands in ./generated (tck.sh) before certify runs.",
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "certify": "vitest run"
+    "certify": "npm run typecheck && npm run test"
   },
   "devDependencies": {
     "@tanstack/react-query": "^5.62.0",

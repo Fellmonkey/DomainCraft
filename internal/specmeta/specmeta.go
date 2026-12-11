@@ -33,6 +33,7 @@ const (
 	FieldTypeUUID     = "uuid"
 	FieldTypeJSON     = "json"
 	FieldTypeJSONB    = "jsonb"
+	FieldTypeFile     = "file"
 
 	AuthTypeJWT      = "jwt"
 	AuthTypeNone     = "none"
@@ -105,7 +106,20 @@ var DeployTargets = []string{DefaultDeployTarget, "fly", "railway", "render"}
 
 // JobKeys lists the accepted keys of a project.jobs entry. The parser uses it
 // for strict decoding and for the error message, so both stay in sync.
-var JobKeys = []string{"name", "schedule"}
+var JobKeys = []string{"name", "schedule", "on_event"}
+
+// ActionKeys lists the accepted keys of an entity custom action
+// (entities.<E>.actions.<name>). Project-level webhook actions use
+// ProjectActionKeys instead.
+var ActionKeys = []string{"method", "roles", "input", "output", "emits"}
+
+// ProjectActionKeys lists the accepted keys of a top-level project action
+// (webhook receivers). v1 supports webhook actions only.
+var ProjectActionKeys = []string{"webhook", "path"}
+
+// ScopeKeys lists the accepted keys of an entity read-scope declaration
+// (entities.<E>.scope): membership-mediated tenant visibility for reads.
+var ScopeKeys = []string{"via", "tenant", "key", "user", "active_field", "active_value"}
 
 // Features lists the entity features the core injects fields for.
 var Features = []string{"audit", "audit_log", "soft_delete", "optimistic_lock", "event_sourced", "cacheable"}
@@ -154,7 +168,7 @@ var OnDeleteValues = []string{OnDeleteCascade, OnDeleteSetNull, OnDeleteRestrict
 // PrimitiveFieldTypes lists the scalar field types.
 var PrimitiveFieldTypes = []string{
 	FieldTypeString, FieldTypeText, FieldTypeInt, FieldTypeBigint, FieldTypeFloat, FieldTypeDecimal,
-	FieldTypeBoolean, FieldTypeDate, FieldTypeDatetime, FieldTypeUUID, FieldTypeJSON, FieldTypeJSONB,
+	FieldTypeBoolean, FieldTypeDate, FieldTypeDatetime, FieldTypeUUID, FieldTypeJSON, FieldTypeJSONB, FieldTypeFile,
 }
 
 // IntegralFieldTypes lists the integral scalar types.
@@ -166,8 +180,9 @@ var FloatFieldTypes = []string{FieldTypeFloat, FieldTypeDecimal}
 // NumericFieldTypes lists the numeric scalar types.
 var NumericFieldTypes = append(append([]string{}, IntegralFieldTypes...), FloatFieldTypes...)
 
-// StringFieldTypes lists the string scalar types.
-var StringFieldTypes = []string{FieldTypeString, FieldTypeText}
+// StringFieldTypes lists the string scalar types. File keys are strings
+// (storage keys), so file classifies as string-kind for query/validation.
+var StringFieldTypes = []string{FieldTypeString, FieldTypeText, FieldTypeFile}
 
 // NumericValidationModifiers lists numeric validation modifier names.
 var NumericValidationModifiers = []string{"gte", "gt", "lte", "lt"}
@@ -317,7 +332,7 @@ func IsIntegralType(typeName string) bool { return integralSet[typeName] }
 // IsFloatType reports whether typeName is a floating-point field type (float or decimal).
 func IsFloatType(typeName string) bool { return floatSet[typeName] }
 
-// IsStringType reports whether typeName is a string or text field type.
+// IsStringType reports whether typeName is a string, text or file field type.
 func IsStringType(typeName string) bool { return stringSet[typeName] }
 
 // IsBooleanType reports whether typeName is a boolean field type.

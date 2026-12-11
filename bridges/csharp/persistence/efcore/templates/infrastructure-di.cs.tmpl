@@ -20,6 +20,10 @@ using {{ $proj }}.Infrastructure.Repositories;
 using {{ $proj }}.Infrastructure.Security;
 {{- end }}
 using {{ $proj }}.Infrastructure.Storage;
+{{- if .Project.HasOutbox }}
+using {{ $proj }}.Infrastructure.Outbox;
+using {{ $proj }}.Infrastructure.Persistence;
+{{- end }}
 
 namespace {{ $proj }}.Infrastructure;
 
@@ -33,6 +37,11 @@ public static class DependencyInjection
 {{- if .Project.HasAuth }}
         // Password hashing (Security/1.3) — BCrypt, never plain text.
         services.AddScoped<IPasswordHasher, BcryptPasswordHasher>();
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+        // Refresh-token store (auth.endpoints.refresh): hashed tokens over
+        // the scoped DbContext (Infrastructure.Security).
+        services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
+{{- end }}
 {{- end }}
 {{- if .Project.HasAddon "dapr" }}
         // Dapr addon enabled — publish via the sidecar, send email through its
@@ -55,6 +64,12 @@ public static class DependencyInjection
         services.AddScoped<IEmailService, InMemoryEmailService>();
         services.AddSingleton<IStorageService, LocalFileStorageService>();
         services.AddSingleton<ICacheService, InMemoryCacheService>();
+{{- end }}
+{{- if .Project.HasOutbox }}
+        // Transactional outbox (events.outbox): unit of work + writer over the
+        // scoped DbContext; the relay job is registered with Hangfire in WebApi.
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IOutboxWriter, OutboxWriter>();
 {{- end }}
 
         return services;

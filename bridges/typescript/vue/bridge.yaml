@@ -1,0 +1,35 @@
+name: vue-rest
+contract_version: 2
+description: Vue + TypeScript client for DomainCraft — a thin adapter over the ts-client data layer, adding Vue Query composables, JWT auth composables and a role-based useCan guard. Mirrors react-rest semantics on the same ts-core/ts-client contract.
+version: "1.0.0"
+layer: framework
+extends: ts-client
+output_dir: frontend
+
+templates:
+  # ===== FRAMEWORK GLUE (the only Vue-specific part) =====
+  - for: project
+    source: templates/composables.ts.tmpl
+    target: "src/generated/composables.ts"
+
+  - for: project
+    source: templates/auth.ts.tmpl
+    target: "src/generated/auth.ts"
+    when: hasAuth
+
+  # ===== PROJECT SCAFFOLD (framework-shaped: deps, entry) =====
+  - for: project
+    source: templates/index.ts.tmpl
+    target: "src/index.ts"
+
+  - for: project
+    source: templates/package.json.tmpl
+    target: "package.json"
+
+  - for: project
+    source: templates/tsconfig.json.tmpl
+    target: "tsconfig.json"
+
+  - for: project
+    source: templates/README.md.tmpl
+    target: "README.md"

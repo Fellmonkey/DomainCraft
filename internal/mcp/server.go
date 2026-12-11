@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // Protocol versions this server negotiates, newest first. The client picks
@@ -44,9 +45,12 @@ const (
 )
 
 // maxMessageBytes bounds one JSON-RPC line. Domain files and tool arguments
-// are small; a larger line is a broken or hostile peer. A variable (not a
-// const) so tests can shrink it instead of allocating 32 MiB fixtures.
-var maxMessageBytes = 32 << 20
+// are small; a larger line is a broken or hostile peer. Atomic (not a const)
+// so tests can shrink it without racing reader goroutines leaked from
+// earlier cancelled sessions.
+var maxMessageBytes atomic.Int64
+
+func init() { maxMessageBytes.Store(32 << 20) }
 
 // Options configures one Serve run. Zero values fall back to the CLI
 // defaults so the command layer stays a thin wiring shim.
@@ -202,7 +206,7 @@ func readLineLimited(r *bufio.Reader) (line string, tooLarge bool, err error) {
 		frag, rerr := r.ReadSlice('\n')
 		if !tooLarge {
 			sb.Write(frag)
-			if sb.Len() > maxMessageBytes {
+			if int64(sb.Len()) > maxMessageBytes.Load() {
 				tooLarge = true
 				sb.Reset()
 			}

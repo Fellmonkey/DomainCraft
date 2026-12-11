@@ -2,6 +2,7 @@ package ir
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/DomainCraft/DomainCraft/internal/specmeta"
 )
@@ -89,4 +90,36 @@ func (e Entity) PermissionPlan(operation string) *PermissionPlan {
 		return nil
 	}
 	return e.Permissions.Plan(operation)
+}
+
+// OwnerFields returns the entity's owner columns for @Owner SQL-pushdown
+// filtering: the single source of truth every bridge renders the same
+// predicate from. A field qualifies when it is uuid-typed and is one of:
+//   - the auth entity's own primary key,
+//   - a single (non-collection) foreign key to the auth entity,
+//   - the audit-log createdBy column.
+//
+// Uuid-only because the pushdown compares against the caller's uuid claim;
+// broader in-memory ownership checks (OwnerResolver) may accept more, but
+// list filtering must stay in SQL for correct totals.
+func (p *Project) OwnerFields(e *Entity) []Field {
+	if p == nil || e == nil || !p.HasAuth() {
+		return nil
+	}
+	authEntity := p.Auth.Entity
+	var out []Field
+	for _, f := range e.Fields {
+		if f.DatabaseType != specmeta.FieldTypeUUID {
+			continue
+		}
+		switch {
+		case e.Name == authEntity && f.IsPrimary:
+			out = append(out, f)
+		case f.IsRelation && !f.IsMany && f.RelationTarget == authEntity:
+			out = append(out, f)
+		case !f.IsRelation && strings.EqualFold(f.Name, "createdBy"):
+			out = append(out, f)
+		}
+	}
+	return out
 }

@@ -457,6 +457,17 @@ public sealed class ListQuery
     /// <summary>Current user id for an owner-scoped read. Ignored unless <see cref="OwnerOnly"/> is true.</summary>
     public Guid OwnerId { get; set; }
 
+    /// <summary>
+    /// When true, the query is restricted by the entity's membership read
+    /// scope (domain.yaml `scope:`) to tenant rows linked to
+    /// <see cref="ScopeUserId"/>. Set by the controller for non-privileged
+    /// callers; the repository pushes the predicate into SQL like OwnerOnly.
+    /// </summary>
+    public bool ScopeOnly { get; set; }
+
+    /// <summary>Current user id for a scope-restricted read. Ignored unless <see cref="ScopeOnly"/> is true.</summary>
+    public Guid ScopeUserId { get; set; }
+
     /// <summary>True when the caller requested keyset pagination via <see cref="Cursor"/>.</summary>
     public bool HasCursor => !string.IsNullOrEmpty(Cursor);
 

@@ -47,6 +47,9 @@ func applyProjectConfig(target *Project, p parser.ProjectConfig) {
 	target.Infrastructure = convertInfrastructure(p.Infrastructure)
 	target.Jobs = convertJobs(p.Jobs)
 	target.Email = convertEmailConfig(p.Email)
+	if p.Events != nil {
+		target.Events = &EventsConfig{Outbox: p.Events.Outbox}
+	}
 }
 
 func convertJobs(src []parser.JobConfig) []Job {
@@ -55,7 +58,7 @@ func convertJobs(src []parser.JobConfig) []Job {
 	}
 	out := make([]Job, 0, len(src))
 	for _, j := range src {
-		out = append(out, Job{Name: j.Name, Schedule: j.Schedule})
+		out = append(out, Job{Name: j.Name, Schedule: j.Schedule, OnEvent: j.OnEvent})
 	}
 	return out
 }
@@ -144,6 +147,55 @@ func convertInfrastructure(src *parser.InfrastructureConfig) *Infrastructure {
 	}
 }
 
+// convertField converts one parsed field (entity field or action input)
+// into its IR form, resolving the database type through the schema.
+func convertField(field *parser.ParsedField, schema *parser.ParsedSchema) (Field, error) {
+	databaseType, err := resolveDatabaseType(field, schema, make(map[string]bool))
+	if err != nil {
+		return Field{}, err
+	}
+	return Field{
+		Name:                  field.Name,
+		OldName:               field.OldName,
+		DatabaseType:          databaseType,
+		DatabaseColumnName:    field.DatabaseColumnName,
+		OldDatabaseColumnName: oldDatabaseColumnName(field),
+		NavigationName:        field.NavigationName(),
+		IsPrimary:             field.IsPrimary,
+		IsNullable:            field.IsOptional,
+		IsUnique:              field.IsUnique,
+		IsHidden:              field.IsHidden,
+		IsReadonly:            field.IsReadonly,
+		IsRelation:            field.IsRelation(),
+		IsMany:                field.IsMany,
+		RelationTarget:        field.TargetEntity,
+		DefaultValue:          field.DefaultValue,
+		DefaultIsFunc:         field.DefaultIsFunc,
+		Validations:           convertValidations(field.Validations),
+	}, nil
+}
+
+// convertAction converts one parsed entity action, resolving its input
+// field types through the schema like entity fields.
+func convertAction(action parser.ParsedAction, entityName string, schema *parser.ParsedSchema) (Action, error) {
+	out := Action{
+		Name:   action.Name,
+		Entity: entityName,
+		Method: action.Method,
+		Roles:  append([]string(nil), action.Roles...),
+		Output: action.Output,
+		Emits:  append([]string(nil), action.Emits...),
+	}
+	for _, input := range action.Input {
+		converted, err := convertField(input, schema)
+		if err != nil {
+			return Action{}, fmt.Errorf("input field '%s': %w", input.Name, err)
+		}
+		out.Input = append(out.Input, converted)
+	}
+	return out, nil
+}
+
 // Build converts ParsedSchema into Project.
 func Build(schema *parser.ParsedSchema) (*Project, error) {
 	if schema == nil {
@@ -163,6 +215,14 @@ func Build(schema *parser.ParsedSchema) (*Project, error) {
 	}
 
 	applyProjectConfig(irProject, schema.Project)
+	for _, action := range schema.ProjectActions {
+		irProject.Actions = append(irProject.Actions, Action{
+			Name:    action.Name,
+			Method:  "POST",
+			Webhook: action.Webhook,
+			Path:    action.Path,
+		})
+	}
 
 	// Pass 1: build entities
 	entityIndex := make(map[string]*Entity, len(schema.Entities))
@@ -191,30 +251,29 @@ func Build(schema *parser.ParsedSchema) (*Project, error) {
 				continue
 			}
 
-			databaseType, err := resolveDatabaseType(field, schema, make(map[string]bool))
+			converted, err := convertField(field, schema)
 			if err != nil {
 				return nil, fmt.Errorf("field '%s.%s': %w", sourceEntity.Name, field.Name, err)
 			}
+			irEntity.Fields = append(irEntity.Fields, converted)
+		}
 
-			irEntity.Fields = append(irEntity.Fields, Field{
-				Name:                  field.Name,
-				OldName:               field.OldName,
-				DatabaseType:          databaseType,
-				DatabaseColumnName:    field.DatabaseColumnName,
-				OldDatabaseColumnName: oldDatabaseColumnName(field),
-				NavigationName:        field.NavigationName(),
-				IsPrimary:             field.IsPrimary,
-				IsNullable:            field.IsOptional,
-				IsUnique:              field.IsUnique,
-				IsHidden:              field.IsHidden,
-				IsReadonly:            field.IsReadonly,
-				IsRelation:            field.IsRelation(),
-				IsMany:                field.IsMany,
-				RelationTarget:        field.TargetEntity,
-				DefaultValue:          field.DefaultValue,
-				DefaultIsFunc:         field.DefaultIsFunc,
-				Validations:           convertValidations(field.Validations),
-			})
+		for _, action := range sourceEntity.Actions {
+			converted, err := convertAction(action, sourceEntity.Name, schema)
+			if err != nil {
+				return nil, fmt.Errorf("entity '%s' action '%s': %w", sourceEntity.Name, action.Name, err)
+			}
+			irEntity.Actions = append(irEntity.Actions, converted)
+		}
+		if sourceEntity.Scope != nil {
+			irEntity.Scope = &ScopeConfig{
+				Via:         sourceEntity.Scope.Via,
+				Tenant:      sourceEntity.Scope.Tenant,
+				Key:         sourceEntity.Scope.Key,
+				User:        sourceEntity.Scope.User,
+				ActiveField: sourceEntity.Scope.ActiveField,
+				ActiveValue: sourceEntity.Scope.ActiveValue,
+			}
 		}
 
 		for _, idx := range sourceEntity.Indexes {
@@ -241,6 +300,7 @@ func Build(schema *parser.ParsedSchema) (*Project, error) {
 
 	// Pass 2b: reconcile one-to-many
 	reconcileOneToMany(irProject.Entities, relationIndex)
+	detectExplicitJoins(irProject.Entities)
 
 	// Pass 2c: resolve inverse navigation names
 	resolveInverseNavs(irProject.Entities, relationIndex)
@@ -376,6 +436,7 @@ func convertAuth(source *parser.AuthConfig, schema *parser.ParsedSchema) *AuthCo
 			HasSetup:    setup,
 			HasVerify:   source.Endpoints.HasVerify(),
 			HasReset:    source.Endpoints.HasReset(),
+			HasRefresh:  source.Endpoints.HasRefresh(),
 		},
 	}
 }

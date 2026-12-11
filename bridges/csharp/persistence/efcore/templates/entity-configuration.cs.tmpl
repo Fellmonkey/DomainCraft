@@ -104,6 +104,15 @@ public class {{ .Entity.Name }}Configuration : IEntityTypeConfiguration<{{ .Enti
             .HasForeignKey(e => e.{{ fkName .PairFieldName | pascalcase }})
             .OnDelete(DeleteBehavior.{{ deleteBehaviorName .OnDeleteBehavior }})
             .IsRequired({{ if .IsNullable }}false{{ else }}true{{ end }});
+{{- else if .JoinEntity }}
+        // Many-to-many via the explicit join entity {{ .JoinEntity }} declared in the
+        // domain model: navigation writes through that entity's CRUD are visible here.
+        builder
+            .HasMany(e => e.{{ .FieldName | pascalcase }})
+            .WithMany(e => e.{{ .InverseNavName | pascalcase }})
+            .UsingEntity<{{ .JoinEntity }}>(
+                j => j.HasOne<{{ .TargetEntity.Name }}>().WithMany().HasForeignKey(j => j.{{ fkName .JoinRightField | pascalcase }}),
+                j => j.HasOne<{{ $.Entity.Name }}>().WithMany().HasForeignKey(j => j.{{ fkName .JoinLeftField | pascalcase }}));
 {{- else }}
         // Many-to-many join: {{ .FieldName }} <-> {{ .InverseNavName | pascalcase }}
         // EF Core creates the join table; the inverse collection lives on the target entity.

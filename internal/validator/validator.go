@@ -82,6 +82,7 @@ func (v *Validator) Validate() []ValidationError {
 	var errs []ValidationError
 
 	errs = append(errs, v.validateProject()...)
+	errs = append(errs, v.validateProjectActions()...)
 	errs = append(errs, v.validateEnums()...)
 
 	// Entity vs enum name collision.
@@ -100,6 +101,36 @@ func (v *Validator) Validate() []ValidationError {
 			continue
 		}
 		errs = append(errs, v.validateEntity(entityName, entity)...)
+	}
+
+	// Typed event names are project-global payload shapes: the same name
+	// declared for two different aggregates would be ambiguous.
+	{
+		eventOwners := make(map[string]string)
+		register := func(event, entityName string) {
+			if owner, exists := eventOwners[event]; exists && owner != entityName {
+				errs = append(errs, invalidf("<schema>", "",
+					"event %q is declared for both %s and %s; event names must be unique per project", event, owner, entityName))
+				return
+			}
+			eventOwners[event] = entityName
+		}
+		for _, entityName := range v.schema.EntityOrder {
+			entity := v.schema.Entities[entityName]
+			if entity == nil {
+				continue
+			}
+			if entity.Features["event_sourced"] {
+				register(entityName+"Created", entityName)
+				register(entityName+"Updated", entityName)
+				register(entityName+"Deleted", entityName)
+			}
+			for _, action := range entity.Actions {
+				for _, event := range action.Emits {
+					register(event, entityName)
+				}
+			}
+		}
 	}
 
 	errs = append(errs, v.validateCircularRelations()...)
@@ -191,9 +222,20 @@ func validateJobsConfig(p parser.ProjectConfig) []ValidationError {
 				"project.jobs: duplicate job name %q", job.Name))
 		}
 		seen[job.Name] = true
-		if !specmeta.IsCronExpression(job.Schedule) {
+		hasSchedule := strings.TrimSpace(job.Schedule) != ""
+		hasOnEvent := strings.TrimSpace(job.OnEvent) != ""
+		if hasSchedule == hasOnEvent {
+			errs = append(errs, invalidf("<schema>", "",
+				"project.jobs[%d] %q must declare exactly one trigger: schedule (cron) or on_event", i, job.Name))
+			continue
+		}
+		if hasSchedule && !specmeta.IsCronExpression(job.Schedule) {
 			errs = append(errs, invalidf("<schema>", "",
 				"project.jobs[%d].schedule %q must be a five-field cron expression (minute hour day month weekday)", i, job.Schedule))
+		}
+		if hasOnEvent && !specmeta.IsValidIdentifier(job.OnEvent) {
+			errs = append(errs, invalidf("<schema>", "",
+				"project.jobs[%d].on_event %q must be a valid event name (identifier)", i, job.OnEvent))
 		}
 	}
 	return errs
@@ -438,6 +480,10 @@ func (v *Validator) validateAuth() []ValidationError {
 		errs = append(errs, invalidf("<schema>", "",
 			"auth.endpoints.verify/reset require auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
 	}
+	if auth.Endpoints.HasRefresh() && auth.Type != specmeta.AuthTypeJWT {
+		errs = append(errs, invalidf("<schema>", "",
+			"auth.endpoints.refresh requires auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
+	}
 
 	if !specmeta.IsAuthEnabled(auth.Type) {
 		return errs
@@ -535,6 +581,215 @@ func authEntityHasConfirmedField(entity *parser.ParsedEntity) bool {
 		}
 		if strings.EqualFold(field.Name, "emailConfirmed") && field.Type == specmeta.FieldTypeBoolean {
 			return true
+		}
+	}
+	return false
+}
+
+// reservedOperationNames are built-in endpoint operation names a custom
+// action must not shadow (routes and client symbols would collide).
+var reservedOperationNames = map[string]bool{
+	"list": true, "get": true, "create": true, "update": true,
+	"patch": true, "delete": true, "login": true, "register": true,
+	"me": true, "setup": true, "verify": true, "forgot": true,
+	"reset": true, "resend": true, "refresh": true, "logout": true,
+}
+
+var validActionMethods = map[string]bool{
+	"POST": true, "PUT": true, "PATCH": true, "DELETE": true,
+}
+
+// validateProjectActions checks top-level webhook actions: v1 supports
+// webhook receivers only, each with a unique clean path under api/.
+func (v *Validator) validateProjectActions() []ValidationError {
+	var errs []ValidationError
+	seenPaths := make(map[string]bool, len(v.schema.ProjectActions))
+	for _, action := range v.schema.ProjectActions {
+		if !specmeta.IsValidIdentifier(action.Name) {
+			errs = append(errs, invalidf("<schema>", "",
+				"actions.%s: name is not a valid identifier", action.Name))
+		}
+		if reservedOperationNames[action.Name] {
+			errs = append(errs, invalidf("<schema>", "",
+				"actions.%s: name collides with a built-in operation", action.Name))
+		}
+		if !action.Webhook {
+			errs = append(errs, invalidf("<schema>", "",
+				"actions.%s: project actions v1 support webhook receivers only (webhook: true)", action.Name))
+		}
+		if !isValidActionPath(action.Path) {
+			errs = append(errs, invalidf("<schema>", "",
+				"actions.%s.path %q must be a clean route segment like webhooks/stripe", action.Name, action.Path))
+		} else if seenPaths[action.Path] {
+			errs = append(errs, invalidf("<schema>", "",
+				"actions: duplicate webhook path %q", action.Path))
+		}
+		seenPaths[action.Path] = true
+	}
+	return errs
+}
+
+// isValidActionPath reports whether path is a slash-separated route of
+// lowercase identifier segments (no leading/trailing/double slashes).
+func isValidActionPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	for segment := range strings.SplitSeq(path, "/") {
+		if segment == "" {
+			return false
+		}
+		for _, r := range segment {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// validateEntityActions checks one entity's custom actions.
+func (v *Validator) validateEntityActions(entityName string, entity *parser.ParsedEntity) []ValidationError {
+	var errs []ValidationError
+	var declaredRoles []string
+	if v.schema.Auth != nil {
+		declaredRoles = v.schema.Auth.Roles
+	}
+	roleSet := specmeta.SliceToSet(declaredRoles)
+	for _, action := range entity.Actions {
+		if !specmeta.IsValidIdentifier(action.Name) {
+			errs = append(errs, invalid(entityName, "",
+				fmt.Sprintf("action %q: name is not a valid identifier", action.Name)))
+		}
+		if reservedOperationNames[action.Name] {
+			errs = append(errs, invalid(entityName, "",
+				fmt.Sprintf("action %q: name collides with a built-in operation", action.Name)))
+		}
+		if !validActionMethods[action.Method] {
+			errs = append(errs, invalid(entityName, "",
+				fmt.Sprintf("action %q: method %q must be one of POST, PUT, PATCH, DELETE", action.Name, action.Method)))
+		}
+		if action.Output != "" && action.Output != "void" && action.Output != entityName {
+			errs = append(errs, invalid(entityName, "",
+				fmt.Sprintf("action %q: output %q is not supported (own entity or void)", action.Name, action.Output)))
+		}
+		for _, role := range action.Roles {
+			if !specmeta.IsValidIdentifier(role) {
+				errs = append(errs, invalid(entityName, "",
+					fmt.Sprintf("action %q: role %q is not a valid identifier", action.Name, role)))
+			} else if len(declaredRoles) > 0 && !roleSet[role] {
+				errs = append(errs, warnf(entityName, "",
+					"action %q: role %q is not declared in auth.roles", action.Name, role))
+			}
+		}
+		seenEmits := make(map[string]bool, len(action.Emits))
+		for _, event := range action.Emits {
+			if !specmeta.IsValidIdentifier(event) {
+				errs = append(errs, invalid(entityName, "",
+					fmt.Sprintf("action %q: emits event %q must be a valid event name (identifier)", action.Name, event)))
+			}
+			if seenEmits[event] {
+				errs = append(errs, invalid(entityName, "",
+					fmt.Sprintf("action %q: duplicate emits event %q", action.Name, event)))
+			}
+			seenEmits[event] = true
+		}
+		seenInputs := make(map[string]bool, len(action.Input))
+		for _, input := range action.Input {
+			if input == nil || input.FieldDefinition == nil {
+				continue
+			}
+			if !specmeta.IsValidIdentifier(input.Name) {
+				errs = append(errs, invalid(entityName, "",
+					fmt.Sprintf("action %q input field %q is not a valid identifier", action.Name, input.Name)))
+			}
+			if seenInputs[input.Name] {
+				errs = append(errs, invalid(entityName, "",
+					fmt.Sprintf("action %q: duplicate input field %q", action.Name, input.Name)))
+			}
+			seenInputs[input.Name] = true
+			if input.IsRelation() {
+				errs = append(errs, invalid(entityName, input.Name,
+					fmt.Sprintf("action %q input field %q: relation inputs are not supported (declare a scalar FK id field instead)", action.Name, input.Name)))
+			}
+		}
+	}
+	return errs
+}
+
+// validateEntityScope checks the membership-mediated read scope chain:
+// tenant field (FK) → via entity → key (FK to same tenant entity) + user
+// (FK to the auth entity), all uuid keys in v1.
+func (v *Validator) validateEntityScope(entityName string, entity *parser.ParsedEntity) []ValidationError {
+	if entity.Scope == nil {
+		return nil
+	}
+	s := entity.Scope
+	var errs []ValidationError
+	if entity.Permissions == nil {
+		errs = append(errs, warnf(entityName, "",
+			"scope declared but the entity has no permissions block; the scope predicate only applies behind an authorization plan"))
+	}
+	fail := func(msg string) {
+		errs = append(errs, invalid(entityName, "", fmt.Sprintf("scope: %s", msg)))
+	}
+
+	authType := ""
+	if v.schema.Auth != nil {
+		authType = v.schema.Auth.Type
+	}
+	if !specmeta.IsAuthEnabled(authType) {
+		fail("read scope requires auth (auth.type: jwt)")
+		return errs
+	}
+	authEntityName := v.schema.Auth.Entity
+	if authEntityName == "" {
+		authEntityName = specmeta.FindAuthEntity(v.schema.EntityOrder, v.buildEntityFields())
+	}
+
+	tenantField := entity.Fields[s.Tenant]
+	if tenantField == nil || !tenantField.IsRelation() || tenantField.IsMany {
+		fail(fmt.Sprintf("tenant field %q must be a single relation field on %s", s.Tenant, entityName))
+		return errs
+	}
+	tenantEntityName := tenantField.TargetEntity
+	via := v.schema.Entities[s.Via]
+	if via == nil {
+		fail(fmt.Sprintf("via entity %q does not exist", s.Via))
+		return errs
+	}
+	keyField := via.Fields[s.Key]
+	if keyField == nil || !keyField.IsRelation() || keyField.IsMany || keyField.TargetEntity != tenantEntityName {
+		fail(fmt.Sprintf("key field %q must be a single relation to %s on %s", s.Key, tenantEntityName, s.Via))
+	}
+	userField := via.Fields[s.User]
+	if userField == nil || !userField.IsRelation() || userField.IsMany || userField.TargetEntity != authEntityName {
+		fail(fmt.Sprintf("user field %q must be a single relation to the auth entity %s on %s", s.User, authEntityName, s.Via))
+	}
+	if !primaryKeyIsUUID(v.schema.Entities[tenantEntityName]) {
+		fail(fmt.Sprintf("tenant entity %s must have a uuid primary key (scope v1)", tenantEntityName))
+	}
+	if !primaryKeyIsUUID(v.schema.Entities[authEntityName]) {
+		fail(fmt.Sprintf("auth entity %s must have a uuid primary key (scope v1)", authEntityName))
+	}
+	if (s.ActiveField == "") != (s.ActiveValue == "") {
+		fail("active_field and active_value must be declared together")
+	} else if s.ActiveField != "" {
+		if f := via.Fields[s.ActiveField]; f == nil || f.IsRelation() {
+			fail(fmt.Sprintf("active field %q must be a scalar field on %s", s.ActiveField, s.Via))
+		}
+	}
+	return errs
+}
+
+// primaryKeyIsUUID reports whether the entity's primary key field is uuid.
+func primaryKeyIsUUID(entity *parser.ParsedEntity) bool {
+	if entity == nil {
+		return false
+	}
+	for _, f := range entity.Fields {
+		if f != nil && f.IsPrimary {
+			return f.Type == specmeta.FieldTypeUUID
 		}
 	}
 	return false
@@ -753,6 +1008,34 @@ func (v *Validator) validateEntity(entityName string, entity *parser.ParsedEntit
 	// Permissions.
 	if entity.Permissions != nil {
 		errs = append(errs, v.validatePermissions(entityName, entity.Permissions)...)
+	}
+
+	// Custom actions and read scope.
+	errs = append(errs, v.validateEntityActions(entityName, entity)...)
+	errs = append(errs, v.validateEntityScope(entityName, entity)...)
+
+	// File fields hold a storage key (a plain string), never an identity or a
+	// collection: they cannot be the primary key, an array element, or a relation.
+	for _, fieldName := range entity.FieldOrder {
+		field := entity.Fields[fieldName]
+		if field == nil {
+			continue
+		}
+		if field.Type == specmeta.FieldTypeArray && strings.EqualFold(field.TargetType, specmeta.FieldTypeFile) {
+			errs = append(errs, invalid(entityName, fieldName,
+				"array(file) is not supported; declare a single file field (it stores one storage key)"))
+			continue
+		}
+		if strings.EqualFold(field.Type, specmeta.FieldTypeFile) {
+			if field.IsPrimary {
+				errs = append(errs, invalid(entityName, fieldName,
+					"file field cannot be a primary key (it stores a storage key, not an identity)"))
+			}
+			if field.IsRelation() {
+				errs = append(errs, invalid(entityName, fieldName,
+					"file field cannot be a relation (it stores a storage key)"))
+			}
+		}
 	}
 
 	// Seed data.

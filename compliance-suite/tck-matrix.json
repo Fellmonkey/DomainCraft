@@ -34,6 +34,38 @@
       "script": "certify"
     },
     {
+      "id": "vue-rest",
+      "kind": "glue",
+      "enabled": true,
+      "bridge": "bridges/typescript/vue",
+      "output": "bridges/typescript/vue/tck/generated",
+      "script": "typecheck"
+    },
+    {
+      "id": "vue-rest-runtime",
+      "kind": "hermetic",
+      "enabled": true,
+      "bridge": "bridges/typescript/vue",
+      "tck_dir": "bridges/typescript/vue/tck",
+      "script": "certify"
+    },
+    {
+      "id": "admin-alpine",
+      "kind": "hermetic",
+      "enabled": true,
+      "bridge": "bridges/admin",
+      "tck_dir": "bridges/admin/tck",
+      "script": "certify"
+    },
+    {
+      "id": "appwrite",
+      "kind": "hermetic",
+      "enabled": true,
+      "bridge": "bridges/appwrite",
+      "tck_dir": "bridges/appwrite/tck",
+      "script": "certify"
+    },
+    {
       "id": "csharp-rest",
       "kind": "k6",
       "enabled": true,
@@ -49,6 +81,13 @@
           "script": "interop"
         }
       ]
+    },
+    {
+      "id": "csharp-core",
+      "kind": "dotnet",
+      "enabled": true,
+      "bridge": "bridges/csharp/core",
+      "tck_dir": "bridges/csharp/core/tck"
     }
   ]
 }

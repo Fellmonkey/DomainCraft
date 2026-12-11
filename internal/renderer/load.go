@@ -99,6 +99,11 @@ const (
 	whenJobs        = "hasJobs"
 	whenEmail       = "hasEmailProvider"
 	whenDeploy      = "hasDeployTarget"
+	whenProjActions = "hasProjectActions"
+	whenOutbox      = "hasOutbox"
+	whenEvents      = "hasEvents"
+	whenAuthRefresh = "hasAuthRefresh"
+	whenFiles       = "hasFiles"
 )
 
 // whenSpec is one entry of the closed `when:` vocabulary. Validation and
@@ -158,6 +163,21 @@ var whenSpecs = map[string]whenSpec{
 			return false
 		}
 		return c.Project.Deploy.Target == strings.TrimSpace(name)
+	}},
+	whenProjActions: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && len(c.Project.Actions) > 0
+	}},
+	whenOutbox: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && c.Project.HasOutbox()
+	}},
+	whenEvents: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && c.Project.HasEvents()
+	}},
+	whenAuthRefresh: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && c.Project.Auth != nil && c.Project.HasAuth() && c.Project.Auth.Endpoints.HasRefresh
+	}},
+	whenFiles: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && c.Project.HasFiles()
 	}},
 }
 

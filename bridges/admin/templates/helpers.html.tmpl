@@ -218,10 +218,19 @@
 
       async api(url, options = {}) {
         if (!this.token) { this.logout(); return null; }
-        options.headers = { ...options.headers, 'Authorization': `Bearer ${this.token}`, 'Content-Type': 'application/json' };
+        options.headers = { ...options.headers, 'Authorization': `Bearer ${this.token}` };
+        // FormData bodies need their own multipart Content-Type (with the
+        // boundary) — setting application/json here would break the upload.
+        if (!(options.body instanceof FormData)) {
+          options.headers['Content-Type'] = 'application/json';
+        }
         const response = await fetch(url, options);
         if (response.status === 401) { this.logout(); return null; }
         return response;
+      },
+
+      async upload(url, formData) {
+        return this.api(url, { method: 'POST', body: formData });
       }
     });
 
@@ -351,6 +360,11 @@
     </select>
     {{- else if $f.IsJson }}
     <textarea class="z-textarea" x-model="form.{{ $f.Name }}" placeholder="{ &quot;key&quot;: &quot;value&quot; }" rows="5"></textarea>
+    {{- else if eq (inputType $f.DatabaseType) "file" }}
+    <input type="file" class="z-input" @change="uploadFile('{{ $f.Name }}', $event)" />
+    <div class="z-form-help text-small text-muted" x-show="form.{{ $f.Name }}" x-cloak>
+      Stored key: <span x-text="form.{{ $f.Name }}"></span>
+    </div>
     {{- else if $f.IsTextOnly }}
     <textarea class="z-textarea" x-model="form.{{ $f.Name }}"{{ if $f.HasValidation "required" }} required{{ end }}{{ if $f.HasValidation "min" }} minlength="{{ $f.ValidationValue "min" }}"{{ end }}{{ if $f.HasValidation "max" }} maxlength="{{ $f.ValidationValue "max" }}"{{ end }} rows="4"></textarea>
     {{- else }}

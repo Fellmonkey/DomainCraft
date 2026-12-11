@@ -1,5 +1,7 @@
 {{- $proj := .Project.Name | pascalcase }}
 {{- $auth := .Project.Auth.Entity }}
+using {{ $proj }}.Application.Repositories;
+using {{ $proj }}.Application.Security;
 using {{ $proj }}.Application.Services;
 using {{ $proj }}.Domain.Entities;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,8 +13,14 @@ namespace {{ $proj }}.Application.Services;
 /// Generated once (overwrite: false) — DomainCraft never overwrites this file,
 /// so you can safely add custom business logic here.
 /// </summary>
-public partial class AuthService
+public partial class AuthService : AuthServiceBase
 {
+    // Forwarding constructor: the generated base owns registration/login;
+    // this class only adds hook overrides (keep the signature in sync with
+    // the base if you add your own dependencies).
+    public AuthService(I{{ $auth }}Repository repository, IPasswordHasher passwordHasher, IServiceProvider services)
+        : base(repository, passwordHasher, services) { }
+
     // Runs before a new {{ $auth }} is saved (registration). Return
     // HookResult.Fail("reason") to reject registration (mapped to HTTP 400);
     // return HookResult.Success() to allow it.

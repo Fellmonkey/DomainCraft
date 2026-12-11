@@ -11,6 +11,7 @@ import {
   resetRetry,
   setToken,
 } from "./generated/src/generated/client";
+import { createProduct, listProducts, patchProduct } from "./generated/src/generated/api";
 import { OrderCreateSchema, zodFieldErrors } from "./generated/src/generated/schemas";
 
 /** Awaits `p`, returning the thrown ApiError (fails the test if it resolved). */
@@ -172,6 +173,35 @@ describe("validation error mapping", () => {
     });
   });
 
+  it("prefers the canonical fieldErrors[] array (codes/order kept) over the legacy errors map", () => {
+    // spec/errors.md shape; the legacy `errors` map must not leak through.
+    const err = new ApiError(400, {
+      fieldErrors: [
+        { field: "sku", code: "REGEX", message: "m1" },
+        { field: "sku", code: "X", message: "m2" },
+      ],
+      errors: { sku: ["legacy"] },
+    });
+    expect(err.isValidationError()).toBe(true);
+    expect(err.validationErrors()).toEqual([
+      { field: "sku", code: "REGEX", message: "m1" },
+      { field: "sku", code: "X", message: "m2" },
+    ]);
+    // Forms collapse to the first message per field.
+    expect(err.fieldErrors()).toEqual({ sku: "m1" });
+  });
+
+  it("synthesizes VALIDATION_FAILED entries from the legacy errors map only", () => {
+    const err = new ApiError(400, {
+      errors: { title: ["Too short", "Too long"] },
+    });
+    expect(err.validationErrors()).toEqual([
+      { field: "title", code: "VALIDATION_FAILED", message: "Too short" },
+      { field: "title", code: "VALIDATION_FAILED", message: "Too long" },
+    ]);
+    expect(err.fieldErrors()).toEqual({ title: "Too short" });
+  });
+
   it("returns no field errors for non-validation responses", () => {
     const err = new ApiError(409, { code: "UNIQUE_CONFLICT" });
     expect(err.isValidationError()).toBe(false);
@@ -185,5 +215,79 @@ describe("validation error mapping", () => {
     const errors = zodFieldErrors(parsed.error);
     expect(typeof errors.orderNumber).toBe("string");
     expect(typeof errors.totalAmount).toBe("string");
+  });
+});
+
+describe("typed api functions (stub fetch)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setToken(null);
+    configureApiBase("");
+    resetRetry();
+  });
+
+  /** Stubs fetch with one canned response and returns the recorded calls. */
+  function stubFetchOnce(status: number, body: unknown) {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal("fetch", fetchMock);
+    configureApiBase("");
+    return fetchMock;
+  }
+
+  function firstCall(fetchMock: ReturnType<typeof stubFetchOnce>): [string, RequestInit] {
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    return fetchMock.mock.calls[0] as [string, RequestInit];
+  }
+
+  it("createProduct sends POST with the JSON body to the collection route", async () => {
+    const fetchMock = stubFetchOnce(201, { id: "p-1", sku: "SKU-0001" });
+    const input = {
+      sku: "SKU-0001",
+      title: "Widget Pro",
+      price: 19.99,
+      stock: 5,
+      status: "draft" as const,
+      viewCount: 0,
+    };
+
+    const created = await createProduct(input);
+
+    const [url, init] = firstCall(fetchMock);
+    expect(url).toContain("api/products");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual(input);
+    expect(created).toMatchObject({ id: "p-1", sku: "SKU-0001" });
+  });
+
+  it("listProducts serializes filter and include into the query string", async () => {
+    const fetchMock = stubFetchOnce(200, {
+      items: [],
+      totalCount: 0,
+      totalPages: 1,
+      page: 1,
+      pageSize: 20,
+    });
+
+    await listProducts({ filter: { status: "published" }, include: ["tags"] });
+
+    const [url, init] = firstCall(fetchMock);
+    expect(init.method).toBeUndefined(); // plain GET via api() defaults
+    const params = new URL(url, "http://localhost").searchParams;
+    expect(params.get("filter")).toBe("status:eq:published");
+    expect(params.get("include")).toBe("tags");
+  });
+
+  it("patchProduct sends PATCH with the JSON body to the detail route", async () => {
+    const fetchMock = stubFetchOnce(200, { id: "p-1", price: 24.5 });
+
+    const patched = await patchProduct("p-1", { price: 24.5 });
+
+    const [url, init] = firstCall(fetchMock);
+    expect(url).toContain("api/products/p-1");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(String(init.body))).toEqual({ price: 24.5 });
+    expect(patched).toMatchObject({ id: "p-1", price: 24.5 });
   });
 });

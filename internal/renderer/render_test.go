@@ -163,6 +163,60 @@ templates:
 	}
 }
 
+// A `for: job` template renders once per declared recurring job with
+// .Job bound — the per-element scaffold granularity bridges use so a new
+// job in an existing project appears without touching other files.
+func TestRenderJobScope(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	write := func(dir, name, content string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s/%s: %v", dir, name, err)
+		}
+	}
+	bridgeDir := filepath.Join(tmpDir, "bridge")
+	write(bridgeDir, "bridge.yaml", `name: jobs-bridge
+templates:
+  - for: job
+    source: templates/job.tmpl
+    target: "jobs/{{ .Job.Name }}.txt"
+    when: hasJobs
+`)
+	write(filepath.Join(bridgeDir, "templates"), "job.tmpl", `{{ .Job.Name }}={{ .Job.Schedule }}`)
+
+	r, err := New(bridgeDir, nil)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	project := &ir.Project{Name: "TestProject", Jobs: []ir.Job{
+		{Name: "dailyDigest", Schedule: "0 3 * * *"},
+		{Name: "cleanup", Schedule: "*/30 * * * *"},
+	}}
+	written, _, err := r.Render(project, filepath.Join(tmpDir, "out"))
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if len(written) != 2 {
+		t.Fatalf("got %d files, want 2 (one per job): %v", len(written), written)
+	}
+	for name, want := range map[string]string{
+		"dailyDigest.txt": "dailyDigest=0 3 * * *",
+		"cleanup.txt":     "cleanup=*/30 * * * *",
+	} {
+		data, err := os.ReadFile(filepath.Join(tmpDir, "out", "jobs", name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if got := string(data); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestMergeTypeMappingsOverlay(t *testing.T) {
 	t.Parallel()
 	base := &typeMappings{

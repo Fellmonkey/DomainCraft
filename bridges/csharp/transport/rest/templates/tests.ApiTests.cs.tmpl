@@ -7,6 +7,15 @@
 {{- $proj := .Project.Name | pascalcase }}
 {{- $hasSeed := false }}
 {{- range .Project.Entities }}{{ if .Seed }}{{ $hasSeed = true }}{{ end }}{{ end }}
+{{- $hasVerify := false }}
+{{- $hasReset := false }}
+{{- $hasOutbox := .Project.HasOutbox }}
+{{- $hasProviders := false }}
+{{- if .Project.HasAuth }}
+{{- if .Project.Auth.Endpoints.HasVerify }}{{- $hasVerify = true }}{{- end }}
+{{- if .Project.Auth.Endpoints.HasReset }}{{- $hasReset = true }}{{- end }}
+{{- if .Project.Auth.Providers }}{{- $hasProviders = true }}{{- end }}
+{{- end }}
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -20,6 +29,13 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+{{- if $hasProviders }}
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+{{- end }}
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -44,9 +60,27 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
 {
     private WebApplicationFactory<Program> _factory;
     private HttpClient _client = null!;
-    private readonly JsonSerializerOptions _jsonOptions = new() { PropertyNameCaseInsensitive = true };
+    // Enum converters mirror the WebApi JsonOptions registration: without
+    // them DTO enums serialize as numbers and the server rejects the wire
+    // string contract (400 on create in generated tests).
+    private readonly JsonSerializerOptions _jsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+{{- if .Project.EnumOrder }}
+        Converters =
+        {
+{{- range $i, $enumName := .Project.EnumOrder }}{{ if $i }},{{ end }} new {{ $enumName | pascalcase }}JsonConverter(){{ end }}
+        },
+{{- end }}
+    };
     private readonly Dictionary<string, object> _createdIds = new();
     private readonly string _dbName = "test_" + Guid.NewGuid().ToString("N");
+{{- if or $hasVerify $hasReset }}
+    private readonly CapturingEmailService _capturingEmailService = new();
+{{- end }}
+{{- if $hasOutbox }}
+    private readonly CapturingEventPublisher _capturingEventPublisher = new();
+{{- end }}
 
     // One PostgreSQL container shared by all tests in this run; each test gets its own
     // database inside it, so test runs are isolated from each other.
@@ -88,6 +122,9 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
             builder.UseSetting("Jwt:Secret", "TestSecretKey123456789012345678901234567890");
             builder.UseSetting("Jwt:Issuer", "test-issuer");
             builder.UseSetting("Jwt:Audience", "test-audience");
+{{- if $hasProviders }}
+            builder.UseSetting("Auth:FrontendUrl", "https://frontend.example.test");
+{{- end }}
 {{- end }}
             builder.ConfigureAppConfiguration((context, config) =>
             {
@@ -97,6 +134,9 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
                     ["Jwt:Secret"] = "TestSecretKey123456789012345678901234567890",
                     ["Jwt:Issuer"] = "test-issuer",
                     ["Jwt:Audience"] = "test-audience",
+{{- if $hasProviders }}
+                    ["Auth:FrontendUrl"] = "https://frontend.example.test",
+{{- end }}
 {{- end }}
                     ["ConnectionStrings:PostgreSQL"] = _connectionString,
                     ["TestDb:ConnectionString"] = _connectionString,
@@ -119,13 +159,53 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
                     .ToList();
                 foreach (var d in cacheDescriptors) services.Remove(d);
                 services.AddSingleton<{{ $proj }}.Application.Caching.ICacheService, {{ $proj }}.Tests.NoOpCacheService>();
+{{- if $hasProviders }}
+
+                // Substitute the declared OAuth providers (Google/GitHub) with an
+                // in-memory test handler, so the OAuth callback flow runs
+                // end-to-end in tests without real provider accounts or network.
+                var schemeProviderDescriptors = services.Where(d =>
+                    d.ServiceType == typeof(IAuthenticationSchemeProvider)
+                    || d.ImplementationType?.Name == "AuthenticationSchemeProvider")
+                    .ToList();
+                foreach (var d in schemeProviderDescriptors) services.Remove(d);
+                services.AddSingleton<IAuthenticationSchemeProvider, TestOAuthSchemeProvider>();
+{{- end }}
+{{- if or $hasVerify $hasReset }}
+
+                // Replace email with a capturing fake so verify/reset flows can be asserted.
+                var emailDescriptors = services.Where(d =>
+                    d.ServiceType?.Name == "IEmailService")
+                    .ToList();
+                foreach (var d in emailDescriptors) services.Remove(d);
+                services.AddSingleton<{{ $proj }}.Application.Email.IEmailService>(_capturingEmailService);
+{{- end }}
+{{- if $hasOutbox }}
+
+                // Replace the event publisher with a capturing fake for outbox assertions.
+                var publisherDescriptors = services.Where(d =>
+                    d.ServiceType?.Name == "IEventPublisher")
+                    .ToList();
+                foreach (var d in publisherDescriptors) services.Remove(d);
+                services.AddSingleton<{{ $proj }}.Application.Events.IEventPublisher>(_capturingEventPublisher);
+{{- end }}
             });
         });
         _client = _factory.CreateClient();
 
         using var scope = _factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
-        await context.Database.EnsureCreatedAsync();
+        // EnsureCreatedAsync() is a no-op when ANY table exists in the database —
+        // including Hangfire's schema the test host installs before this runs —
+        // so check the public schema and run the create script explicitly when
+        // it is still empty (the app's own initializer is skipped in Testing).
+        var domainTables = await context.Database
+            .SqlQueryRaw<long>("SELECT COUNT(*) AS \"Value\" FROM pg_tables WHERE schemaname = 'public'")
+            .FirstAsync();
+        if (domainTables == 0)
+        {
+            await context.Database.ExecuteSqlRawAsync(context.Database.GenerateCreateScript());
+        }
 
         await SeedTestEntities();
     }
@@ -244,3 +324,208 @@ internal class NoOpCacheService : {{ $proj }}.Application.Caching.ICacheService
     public Task RemoveAsync(string key, CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
+{{- if or $hasVerify $hasReset }}
+
+internal sealed class CapturingEmailService : {{ $proj }}.Application.Email.IEmailService
+{
+    public sealed record SentEmail(string To, string Subject, string Body);
+
+    private readonly object _gate = new();
+    private readonly List<SentEmail> _sent = new();
+
+    public IReadOnlyList<SentEmail> Sent
+    {
+        get { lock (_gate) return _sent.ToList(); }
+    }
+
+    public Task SendAsync(string to, string subject, string body, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) _sent.Add(new SentEmail(to, subject, body));
+        return Task.CompletedTask;
+    }
+}
+{{- end }}
+{{- if $hasOutbox }}
+
+internal sealed class CapturingEventPublisher : {{ $proj }}.Application.Events.IEventPublisher
+{
+    public sealed record PublishedEvent(string EventType, object Payload);
+
+    private readonly object _gate = new();
+    private readonly List<PublishedEvent> _events = new();
+
+    public IReadOnlyList<PublishedEvent> Events
+    {
+        get { lock (_gate) return _events.ToList(); }
+    }
+
+    public Task PublishAsync(string eventName, object payload, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) _events.Add(new PublishedEvent(eventName, payload));
+        return Task.CompletedTask;
+    }
+}
+{{- end }}
+{{- if $hasProviders }}
+
+/// <summary>
+/// In-memory stand-in for the declared OAuth providers: AuthenticateAsync on
+/// the provider scheme returns a ticket built from the static test state, so
+/// the generated OAuth callback can be exercised against the real host.
+/// Tests in this class run sequentially, so static mode/email are safe.
+/// </summary>
+internal sealed class TestOAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
+{
+    public enum Mode
+    {
+        Success,
+        Failure,
+        NoEmail,
+    }
+
+    public static Mode CurrentMode = Mode.Success;
+    public static string? TestEmail;
+
+    public TestOAuthHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder)
+        : base(options, logger, encoder)
+    {
+    }
+
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        if (CurrentMode == Mode.Failure)
+        {
+            return Task.FromResult(AuthenticateResult.Fail("provider failure (test double)"));
+        }
+
+        var claims = new List<Claim>();
+        if (CurrentMode != Mode.NoEmail)
+        {
+            claims.Add(new Claim(ClaimTypes.Email, TestEmail ?? "oauth-test@example.com"));
+        }
+
+        claims.Add(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()));
+        var identity = new ClaimsIdentity(claims, Scheme.Name);
+        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name);
+        return Task.FromResult(AuthenticateResult.Success(ticket));
+    }
+}
+
+/// <summary>
+/// Scheme provider that delegates to the application's authentication options
+/// but substitutes every declared OAuth provider scheme with
+/// <see cref="TestOAuthHandler"/>. All other schemes (JWT bearer) pass through.
+/// </summary>
+internal sealed class TestOAuthSchemeProvider : IAuthenticationSchemeProvider
+{
+    private static readonly string[] TestSchemes =
+    {
+{{- range .Project.Auth.Providers }}
+        "{{ .Scheme }}",
+{{- end }}
+    };
+
+    private readonly IOptions<AuthenticationOptions> _options;
+    private readonly List<AuthenticationScheme> _added = new();
+    private readonly HashSet<string> _removed = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
+
+    public TestOAuthSchemeProvider(IOptions<AuthenticationOptions> options)
+    {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+    }
+
+    private IEnumerable<AuthenticationScheme> Schemes()
+    {
+        lock (_gate)
+        {
+            var schemes = _options.Value.Schemes
+                .Where(scheme => !_removed.Contains(scheme.Name))
+                .Select(scheme => Substitute(scheme))
+                .ToList();
+            foreach (var added in _added.Where(scheme => schemes.All(existing => existing.Name != scheme.Name)))
+            {
+                schemes.Add(Substitute(added));
+            }
+
+            return schemes;
+        }
+    }
+
+    private static AuthenticationScheme Substitute(AuthenticationSchemeBuilder scheme)
+        => TestSchemes.Contains(scheme.Name)
+            ? new AuthenticationSchemeBuilder(scheme.Name) { DisplayName = scheme.DisplayName, HandlerType = typeof(TestOAuthHandler) }.Build()
+            : scheme.Build();
+
+    private static AuthenticationScheme Substitute(AuthenticationScheme scheme)
+        => Substitute(new AuthenticationSchemeBuilder(scheme.Name) { DisplayName = scheme.DisplayName, HandlerType = scheme.HandlerType });
+
+    public Task<IEnumerable<AuthenticationScheme>> GetAllSchemesAsync()
+        => Task.FromResult(Schemes());
+
+    public Task<AuthenticationScheme?> GetSchemeAsync(string name)
+        => Task.FromResult(Schemes().FirstOrDefault(scheme =>
+            string.Equals(scheme.Name, name, StringComparison.Ordinal)));
+
+    // Mirror AuthenticationSchemeProvider: each default falls back to
+    // DefaultScheme, which is what AddAuthentication(scheme) sets.
+    private async Task<AuthenticationScheme?> ResolveDefaultAsync(params string?[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!string.IsNullOrEmpty(name))
+            {
+                var scheme = await GetSchemeAsync(name!);
+                if (scheme != null)
+                {
+                    return scheme;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public Task<AuthenticationScheme?> GetDefaultAuthenticateSchemeAsync()
+        => ResolveDefaultAsync(_options.Value.DefaultAuthenticateScheme, _options.Value.DefaultScheme);
+
+    public Task<AuthenticationScheme?> GetDefaultChallengeSchemeAsync()
+        => ResolveDefaultAsync(_options.Value.DefaultChallengeScheme, _options.Value.DefaultAuthenticateScheme, _options.Value.DefaultScheme);
+
+    public Task<AuthenticationScheme?> GetDefaultForbidSchemeAsync()
+        => ResolveDefaultAsync(_options.Value.DefaultForbidScheme, _options.Value.DefaultChallengeScheme, _options.Value.DefaultScheme);
+
+    public Task<AuthenticationScheme?> GetDefaultSignInSchemeAsync()
+        => ResolveDefaultAsync(_options.Value.DefaultSignInScheme, _options.Value.DefaultScheme);
+
+    public Task<AuthenticationScheme?> GetDefaultSignOutSchemeAsync()
+        => ResolveDefaultAsync(_options.Value.DefaultSignOutScheme, _options.Value.DefaultScheme);
+
+    public Task<IEnumerable<AuthenticationScheme>> GetRequestHandlerSchemesAsync()
+        => Task.FromResult(Schemes()
+            .Where(scheme => scheme.HandlerType != null
+                && typeof(IAuthenticationRequestHandler).IsAssignableFrom(scheme.HandlerType)));
+
+    public void AddScheme(AuthenticationScheme scheme)
+    {
+        lock (_gate)
+        {
+            _removed.Remove(scheme.Name);
+            _added.RemoveAll(existing => existing.Name == scheme.Name);
+            _added.Add(scheme);
+        }
+    }
+
+    public void RemoveScheme(string name)
+    {
+        lock (_gate)
+        {
+            _removed.Add(name);
+            _added.RemoveAll(existing => existing.Name == name);
+        }
+    }
+}
+{{- end }}

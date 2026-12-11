@@ -48,6 +48,11 @@ auth:
   endpoints:
     verify: true
     reset: true
+    refresh: true
+actions:
+  stripeWebhook:
+    webhook: true
+    path: webhooks/stripe
 entities:
   User:
     fields:
@@ -56,6 +61,42 @@ entities:
       password: string [required, hidden]
       role: string [required, default:User]
       emailConfirmed: boolean [required, default:false]
+  Workspace:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+  Membership:
+    fields:
+      id: uuid [primary]
+      workspaceId: relation(Workspace) [required]
+      userId: relation(User) [required]
+      status: string [required, default:Active]
+  Project:
+    fields:
+      id: uuid [primary]
+      name: string [required]
+      workspaceId: relation(Workspace) [required]
+    scope:
+      via: Membership
+      tenant: workspaceId
+      key: workspaceId
+      user: userId
+      active_field: status
+      active_value: Active
+    permissions:
+      read: ["@Owner", Admin]
+      create: ["@Owner", Admin]
+      update: ["@Owner", Admin]
+      delete: ["@Owner", Admin]
+  Subscription:
+    fields:
+      id: uuid [primary]
+      workspaceId: relation(Workspace) [required]
+    actions:
+      cancel:
+        roles: [Admin]
+        input:
+          reason: string [optional, max:255]
 `
 
 func readTree(t *testing.T, root string) map[string]string {
@@ -110,12 +151,14 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			"AddGoogle", "AddGitHub", "SmtpEmailService", "LoginOrRegisterExternalAsync",
 			"DailyDigestJob", "Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub",
 			"RequestPasswordResetAsync", "VerifyEmailAsync", "verify-email", "forgot-password",
+			"CreateRefreshTokenAsync", "RefreshAsync", "IRefreshTokenStore", "auth_refresh_tokens",
+			"actions/cancel", "IsInScopeAsync", "webhooks/stripe", "OnStripeWebhookAsync",
 		} {
 			if strings.Contains(joined, marker) {
 				t.Errorf("baseline output contains %q; SaaS blocks leaked into the no-blocks variant", marker)
 			}
 		}
-		for _, path := range []string{"fly.toml", "railway.toml", "render.yaml", filepath.ToSlash(filepath.Join("src", "Application", "Jobs", "Jobs.cs"))} {
+		for _, path := range []string{"fly.toml", "railway.toml", "render.yaml", filepath.ToSlash(filepath.Join("src", "Application", "Jobs", "DailyDigestJob.cs"))} {
 			if _, ok := files[path]; ok {
 				t.Errorf("baseline output contains %s", path)
 			}
@@ -135,20 +178,29 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 				`oauth/google`, `oauth/github-callback`, "OAuthGoogleCallback", "OAuthGitHubCallback",
 				"LoginOrRegisterExternalAsync", `AuthenticateAsync("GitHub")`,
 				`"verify-email"`, `"resend-verification"`, `"forgot-password"`, `"reset-password"`,
+				`"refresh"`, `"logout"`, "refreshToken", "RefreshAsync", "CreateRefreshTokenAsync",
 				"auth/callback#token=",
 			},
 			"src/Application/Services/IAuthService.g.cs": {
 				"LoginOrRegisterExternalAsync",
 				"RequestEmailVerificationAsync", "VerifyEmailAsync",
 				"RequestPasswordResetAsync", "ResetPasswordAsync",
+				"CreateRefreshTokenAsync", "RefreshAsync", "RevokeRefreshTokenAsync",
 			},
 			"src/Application/Generated/AuthService.g.cs": {
 				"CreateAuthToken", `"verify-email"`, `"reset-password"`,
+				"CreateRefreshTokenAsync", "RedeemAsync", "RevokeAllAsync",
+			},
+			"src/Infrastructure/Persistence/AuthRefreshToken.g.cs": {
+				"auth_refresh_tokens", "TokenHash", "token_hash",
+			},
+			"src/Infrastructure/Persistence/DomainDbContext.g.cs": {
+				"DbSet<AuthRefreshToken> AuthRefreshTokens",
 			},
 			"src/WebApi/Controllers/CustomController.cs": {
 				"webhooks/incoming", "Ping",
 			},
-			"src/Application/Jobs/Jobs.cs": {
+			"src/Application/Jobs/DailyDigestJob.cs": {
 				"class DailyDigestJob", "ExecuteAsync",
 			},
 			"src/Infrastructure/Email/SmtpEmailService.g.cs": {
@@ -156,10 +208,24 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			},
 			"src/Infrastructure/DependencyInjection.g.cs": {
 				"IEmailService, SmtpEmailService",
+				"IRefreshTokenStore, RefreshTokenStore",
 			},
 			"src/WebApi/Extensions/ApplicationBuilderExtensions.g.cs": {
 				`RecurringJob.AddOrUpdate<DailyDigestJob>("dailyDigest", job => job.ExecuteAsync(), "0 3 * * *")`,
 				"GenerateCreateScript", "AdminDashboardAuthorizationFilter",
+				"ValidationProblemDetailsMiddleware",
+			},
+			"src/WebApi/Controllers/SubscriptionsController.g.cs": {
+				`"{id}/actions/cancel"`, "CancelAsync",
+			},
+			"src/Application/Generated/ProjectService.g.cs": {
+				"IsInScopeAsync",
+			},
+			"src/Infrastructure/Repositories/ProjectRepository.g.cs": {
+				"ScopeOnly", "_context.Set<Membership>()",
+			},
+			"src/WebApi/Controllers/ProjectActionsController.g.cs": {
+				`"webhooks/stripe"`, "StripeWebhookAsync",
 			},
 			"src/WebApi/WebApi.csproj": {
 				"Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub", "Hangfire",
@@ -199,9 +265,9 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		if !strings.Contains(string(typesData), `AuthProviders = ["google", "github"] as const`) {
 			t.Errorf("ts types missing AuthProviders const:\n%s", typesData)
 		}
-		for _, marker := range []string{"VerifyEmailRequest", "ForgotPasswordRequest", "ResetPasswordRequest"} {
+		for _, marker := range []string{"VerifyEmailRequest", "ForgotPasswordRequest", "ResetPasswordRequest", "refreshToken", "RefreshRequest"} {
 			if !strings.Contains(string(typesData), marker) {
-				t.Errorf("ts types missing %q for enabled verify/reset endpoints", marker)
+				t.Errorf("ts types missing %q for enabled verify/reset/refresh endpoints", marker)
 			}
 		}
 		tsBase := t.TempDir()
@@ -212,6 +278,9 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		}
 		if strings.Contains(string(baseTypes), "AuthProviders") {
 			t.Errorf("baseline ts types contain AuthProviders; providers leaked into the no-providers variant")
+		}
+		if strings.Contains(string(baseTypes), "refreshToken") {
+			t.Errorf("baseline ts types contain refreshToken; refresh leaked into the no-refresh variant")
 		}
 
 		// Determinism: a second run over the same model is byte-identical.

@@ -4,6 +4,7 @@
 types:
   string: "string"
   text: "string"
+  file: "string"
   int: "number"
   bigint: "number"
   float: "number"

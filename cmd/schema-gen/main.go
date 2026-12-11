@@ -63,6 +63,11 @@ func buildSchema() map[string]any {
 				"type":                 "object",
 				"additionalProperties": map[string]any{"$ref": "#/$defs/EntityDefinition"},
 			},
+			"actions": map[string]any{
+				"type":                 "object",
+				"description":          "Project-level actions (v1: webhook receivers, anonymous POST under api/<path> with the raw body as input).",
+				"additionalProperties": map[string]any{"$ref": "#/$defs/ProjectActionDefinition"},
+			},
 		},
 		"required": []string{"project", "entities"},
 		"$defs":    schemaDefs(),
@@ -108,6 +113,9 @@ func schemaDefs() map[string]any {
 			"email": map[string]any{
 				"$ref": "#/$defs/EmailConfig",
 			},
+			"events": map[string]any{
+				"$ref": "#/$defs/EventsConfig",
+			},
 		}, []string{"name"}, ""),
 		"CacheConfig": objectDef("CacheConfig", map[string]any{
 			"enabled":           map[string]any{"type": "boolean"},
@@ -133,8 +141,12 @@ func schemaDefs() map[string]any {
 		}, nil, ""),
 		"JobDefinition": objectDef("JobDefinition", map[string]any{
 			"name":     map[string]any{"type": "string", "description": "Handler name (identifier); bridges derive the handler type name from it"},
-			"schedule": map[string]any{"type": "string", "description": "Five-field cron expression: minute hour day-of-month month day-of-week"},
-		}, []string{"name", "schedule"}, ""),
+			"schedule": map[string]any{"type": "string", "description": "Five-field cron expression: minute hour day-of-month month day-of-week. Exactly one of schedule/on_event is required."},
+			"on_event": map[string]any{"type": "string", "description": "Domain event name this job handles (alternative to schedule)"},
+		}, []string{"name"}, ""),
+		"EventsConfig": objectDef("EventsConfig", map[string]any{
+			"outbox": map[string]any{"type": "boolean", "description": "Persist domain events in the same transaction (transactional outbox with a generated relay); off = publish post-commit only"},
+		}, nil, ""),
 		"EmailConfig": objectDef("EmailConfig", map[string]any{
 			"provider": map[string]any{"type": "string", "enum": specmeta.EmailProviders, "description": "Outbound mail provider: log (default, in-memory) or smtp"},
 			"from":     map[string]any{"type": "string", "description": "Default sender address"},
@@ -181,7 +193,38 @@ func schemaDefs() map[string]any {
 				"type":  "array",
 				"items": map[string]any{"type": "object", "additionalProperties": true},
 			},
-		}, []string{"fields"}, "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description)."),
+			"actions": map[string]any{
+				"type":                 "object",
+				"description":          "Custom actions on one entity instance (POST /api/<entities>/{id}/actions/<name> by default). Each value: method, roles, input (field definitions like entity fields), output (void or omitted = the entity).",
+				"additionalProperties": map[string]any{"$ref": "#/$defs/ActionDefinition"},
+			},
+			"scope": map[string]any{
+				"$ref": "#/$defs/ScopeDefinition",
+			},
+		}, []string{"fields"}, "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed, actions, scope. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description)."),
+		"ActionDefinition": objectDef("ActionDefinition", map[string]any{
+			"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "PATCH", "DELETE"}, "description": "HTTP method (default: POST)"},
+			"roles":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Roles that may invoke the action (default: the entity update plan)"},
+			"input": map[string]any{
+				"type":                 "object",
+				"description":          "Input DTO fields, same definition strings as entity fields. Relation inputs are not supported — declare a scalar FK id field instead.",
+				"additionalProperties": map[string]any{"type": "string"},
+			},
+			"output": map[string]any{"type": "string", "description": "Response body: omitted = the entity, \"void\" = no body"},
+			"emits":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Domain event names recorded/published when the action succeeds"},
+		}, nil, ""),
+		"ProjectActionDefinition": objectDef("ProjectActionDefinition", map[string]any{
+			"webhook": map[string]any{"type": "boolean", "description": "Anonymous raw-body receiver (required in v1)"},
+			"path":    map[string]any{"type": "string", "description": "Route under api/ (e.g. webhooks/stripe)"},
+		}, nil, ""),
+		"ScopeDefinition": objectDef("ScopeDefinition", map[string]any{
+			"via":          map[string]any{"type": "string", "description": "Linking entity between user and tenant (e.g. Membership)"},
+			"tenant":       map[string]any{"type": "string", "description": "FK field on this entity pointing at the tenant entity (e.g. workspaceId)"},
+			"key":          map[string]any{"type": "string", "description": "FK field on the via entity pointing at the tenant entity"},
+			"user":         map[string]any{"type": "string", "description": "FK field on the via entity pointing at the auth entity"},
+			"active_field": map[string]any{"type": "string", "description": "Optional status-like field on the via entity that must match active_value"},
+			"active_value": map[string]any{"type": "string", "description": "Required value of active_field (declare together with active_field)"},
+		}, nil, ""),
 		"IndexDefinition": objectDef("IndexDefinition", map[string]any{
 			"fields": map[string]any{
 				"type":  "array",
@@ -211,6 +254,7 @@ func schemaDefs() map[string]any {
 			"setup":    map[string]any{"type": "boolean", "description": "Generate /setup endpoint that bootstraps the first Admin (default: true)"},
 			"verify":   map[string]any{"type": "boolean", "description": "Generate email verification endpoints (opt-in, default: false; requires a boolean emailConfirmed field on the auth entity)"},
 			"reset":    map[string]any{"type": "boolean", "description": "Generate forgot/reset password endpoints (opt-in, default: false)"},
+			"refresh":  map[string]any{"type": "boolean", "description": "Generate refresh-token sessions: login also returns a refresh token, POST /refresh rotates it, POST /logout revokes it (opt-in, default: false)"},
 		}, nil, ""),
 	}
 }

@@ -29,6 +29,7 @@ types:
   uuid: "varchar"
   json: "text"
   jsonb: "text"
+  file: "varchar"
 
 # IR on_delete → Appwrite relationship onDelete. no_action has no Appwrite
 # equivalent and maps to restrict (fixed, deterministic).
@@ -44,3 +45,4 @@ behaviors:
 column_sizes:
   string: "255"
   uuid: "36"
+  file: "255"

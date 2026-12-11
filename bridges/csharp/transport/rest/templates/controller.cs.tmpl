@@ -109,6 +109,22 @@ public class {{ pluralize $entity }}Controller : ControllerBase
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and $.Entity.Scope .Auth }}
+{{- if not .Auth.IsPublic }}
+        // Membership read scope (domain.yaml `scope:`): non-privileged callers
+        // only see tenant rows they belong to (SQL pushdown, like @Owner).
+{{- if gt (len .Auth.Roles) 0 }}
+        if (!_permissionService.HasAnyRole(new[] { {{- range $i, $r := .Auth.Roles }}{{ if $i }}, {{ end }}"{{ $r }}"{{- end }} }))
+        {
+            listQuery.ScopeOnly = true;
+            listQuery.ScopeUserId = GetCurrentUserId();
+        }
+{{- else }}
+        listQuery.ScopeOnly = true;
+        listQuery.ScopeUserId = GetCurrentUserId();
+{{- end }}
+{{- end }}
+{{- end }}
         PagedResult<{{ $entity }}> result;
         try
         {
@@ -158,13 +174,19 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner read: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "entity") }})
         {
             return Forbid();
         }
 {{- end }}
+{{- end }}
+{{- if and $.Entity.Scope .Auth }}
+        if ({{ template "scopeGuard" (dict "Plan" .Auth "Var" "entity") }})
+        {
+            return Forbid();
+        }
 {{- end }}
         var dto = MapToDto(entity);
         return Ok(dto);
@@ -229,13 +251,19 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner check: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "existingEntity") }})
         {
             return Forbid();
         }
 {{- end }}
+{{- end }}
+{{- if and $.Entity.Scope .Auth }}
+        if ({{ template "scopeGuard" (dict "Plan" .Auth "Var" "existingEntity") }})
+        {
+            return Forbid();
+        }
 {{- end }}
         MapUpdateRequestToEntity(request, existingEntity);
 
@@ -282,13 +310,19 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner check: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "existingEntity") }})
         {
             return Forbid();
         }
 {{- end }}
+{{- end }}
+{{- if and $.Entity.Scope .Auth }}
+        if ({{ template "scopeGuard" (dict "Plan" .Auth "Var" "existingEntity") }})
+        {
+            return Forbid();
+        }
 {{- end }}
         try
         {
@@ -343,13 +377,19 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner check: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "entity") }})
         {
             return Forbid();
         }
 {{- end }}
+{{- end }}
+{{- if and $.Entity.Scope .Auth }}
+        if ({{ template "scopeGuard" (dict "Plan" .Auth "Var" "entity") }})
+        {
+            return Forbid();
+        }
 {{- end }}
         var deleted = await _service.DeleteAsync(id);
         if (!deleted)
@@ -361,6 +401,61 @@ public class {{ pluralize $entity }}Controller : ControllerBase
         _logger.LogInformation("{{ $entity }} with ID {id} deleted successfully", id);
         return NoContent();
     }
+{{- else if hasPrefix "action:" .Operation }}
+{{- $method := .Method }}
+{{- $plan := .Auth }}
+{{- $policyOp := .AuthPolicy }}
+{{- $actionOp := index (splitList ":" .Operation) 1 }}
+{{- range $.Entity.Actions }}
+{{- if eq .Name $actionOp }}
+{{- $action := . }}
+
+    /// <summary>
+    /// {{ .Name }} action on {{ $entity | lowercase }} (domain.yaml actions.{{ .Name }}).
+    /// Implementation lives in the On{{ .Name | pascalcase }} hook of the custom service partial.
+    /// </summary>
+{{- template "authOrAuthorize" (dict "Plan" $plan "Entity" $entity "Op" $policyOp) }}
+    [Http{{ title (lower $method) }}("{id}/actions/{{ .Name }}")]
+{{- if eq .Output "void" }}
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+{{- else }}
+    [ProducesResponseType(typeof({{ $entity }}Dto), StatusCodes.Status200OK)]
+{{- end }}
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> {{ $entity }}{{ .Name | pascalcase }}({{ $pkType }} id, [FromBody] {{ $entity }}{{ .Name | pascalcase }}Request request)
+    {
+        _logger.LogInformation("{{ .Name }} action on {{ $entity }} {id}", id);
+        var entity = await _service.GetByIdAsync(id);
+        if (entity == null)
+        {
+            _logger.LogWarning("{{ $entity }} with ID {id} not found for {{ .Name }} action", id);
+            return NotFound();
+        }
+{{- if $plan }}
+{{- if and $plan.HasOwner (not $.Entity.Scope) }}
+        if ({{ template "ownerCheck" (dict "Plan" $plan "Var" "entity") }})
+        {
+            return Forbid();
+        }
+{{- end }}
+{{- end }}
+{{- if and $.Entity.Scope $plan }}
+        if ({{ template "scopeGuard" (dict "Plan" $plan "Var" "entity") }})
+        {
+            return Forbid();
+        }
+{{- end }}
+{{- if eq $action.Output "void" }}
+        await _service.{{ .Name | pascalcase }}Async(entity, request);
+        return NoContent();
+{{- else }}
+        var result = await _service.{{ .Name | pascalcase }}Async(entity, request);
+        return Ok(MapToDto(result));
+{{- end }}
+    }
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 

@@ -11,3 +11,4 @@ input_types:
   json: "textarea"
   jsonb: "textarea"
   text: "textarea"
+  file: "file"

@@ -44,6 +44,14 @@ templates:
     target: "src/Infrastructure/Security/BcryptPasswordHasher.g.cs"
     when: hasAuth
   - for: project
+    source: templates/auth-refresh-token.cs.tmpl
+    target: "src/Infrastructure/Persistence/AuthRefreshToken.g.cs"
+    when: hasAuthRefresh
+  - for: project
+    source: templates/refresh-token-store.cs.tmpl
+    target: "src/Infrastructure/Security/RefreshTokenStore.g.cs"
+    when: hasAuthRefresh
+  - for: project
     source: templates/InMemoryCacheService.cs.tmpl
     target: "src/Infrastructure/Caching/InMemoryCacheService.g.cs"
     when: notHasAddon:dapr
@@ -75,6 +83,22 @@ templates:
     source: templates/InMemoryEventPublisher.cs.tmpl
     target: "src/Infrastructure/Events/InMemoryEventPublisher.g.cs"
     when: notHasAddon:dapr
+  - for: project
+    source: templates/unit-of-work.cs.tmpl
+    target: "src/Infrastructure/Persistence/UnitOfWork.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/outbox-message.cs.tmpl
+    target: "src/Infrastructure/Persistence/OutboxMessage.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/outbox-writer.cs.tmpl
+    target: "src/Infrastructure/Outbox/OutboxWriter.g.cs"
+    when: hasOutbox
+  - for: project
+    source: templates/outbox-relay.cs.tmpl
+    target: "src/Infrastructure/Outbox/OutboxRelayJob.g.cs"
+    when: hasOutbox
   - for: project
     source: templates/DaprEventPublisher.cs.tmpl
     target: "src/Infrastructure/Events/DaprEventPublisher.g.cs"

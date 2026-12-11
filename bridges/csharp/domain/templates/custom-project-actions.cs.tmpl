@@ -1,0 +1,23 @@
+{{- $proj := .Project.Name | pascalcase }}
+using {{ $proj }}.Domain.Shared;
+
+namespace {{ $proj }}.Application.Services;
+
+/// <summary>
+/// Developer-owned webhook handlers for the project actions declared in
+/// domain.yaml (`actions:`). Generated once (overwrite: false) — DomainCraft
+/// never overwrites this file, so you can safely implement the hooks here.
+/// </summary>
+public partial class ProjectActionService : ProjectActionServiceBase
+{
+{{- range .Project.Actions }}
+    // protected override async Task<HookResult> On{{ .Name | pascalcase }}Async(string rawBody, IReadOnlyDictionary<string, string> headers, CancellationToken ct)
+    // {
+    //     // Verify the provider signature over rawBody first; return
+    //     // HookResult.Fail("bad signature") (-> HTTP 400) when it does not
+    //     // match. Then apply the event idempotently and return Success().
+    //     await Task.CompletedTask;
+    //     return HookResult.Success();
+    // }
+{{- end }}
+}

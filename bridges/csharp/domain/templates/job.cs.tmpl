@@ -1,0 +1,53 @@
+/*
+ * DomainCraft - developer-owned scaffold: this file is generated ONCE and
+ * never overwritten. The job is declared in domain.yaml (project.jobs);
+ * the generated pipeline code registers its cron schedule here — implement
+ * the work in ExecuteAsync below. Regenerate scaffolds one file per job,
+ * so adding a job never touches this file.
+ */
+{{- $proj := .Project.Name | pascalcase }}
+{{- $job := .Job }}
+using Microsoft.Extensions.Logging;
+
+namespace {{ $proj }}.Application.Jobs;
+
+/// <summary>
+{{- if $job.OnEvent }}
+/// Event job "{{ $job.Name }}" — handles "{{ $job.OnEvent }}" events from the
+/// transactional outbox (domain.yaml project.jobs on_event). Delivery is
+/// at-least-once: keep the handler idempotent (key on the payload id).
+{{- else }}
+/// Recurring job "{{ $job.Name }}" — schedule: {{ $job.Schedule }} (domain.yaml
+/// project.jobs). Registered with Hangfire; implement the body below.
+{{- end }}
+/// </summary>
+public class {{ $job.Name | pascalcase }}Job
+{
+    private readonly ILogger<{{ $job.Name | pascalcase }}Job> _logger;
+
+    public {{ $job.Name | pascalcase }}Job(ILogger<{{ $job.Name | pascalcase }}Job> logger)
+    {
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+{{- if $job.OnEvent }}
+
+    public async Task ExecuteAsync({{ $job.OnEvent }}Event evt, CancellationToken cancellationToken = default)
+    {
+        _logger.LogInformation("Event job {{ $job.Name }} handling {{ $job.OnEvent }} for aggregate {Id}", evt.Id);
+        // TODO: implement the work. evt is the typed outbox payload (aggregate
+        // id + FK fields). Resolve other services via constructor injection
+        // when you need repositories or IEmailService.
+        await Task.CompletedTask;
+    }
+{{- else }}
+
+    public async Task ExecuteAsync(CancellationToken cancellationToken = default)
+    {
+        _logger.LogInformation("Job {{ $job.Name }} started");
+        // TODO: implement the work. Resolve other services via constructor
+        // injection when you need repositories or IEmailService.
+        await Task.CompletedTask;
+        _logger.LogInformation("Job {{ $job.Name }} finished");
+    }
+{{- end }}
+}
