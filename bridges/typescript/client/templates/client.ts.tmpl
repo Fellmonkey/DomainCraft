@@ -157,6 +157,16 @@ function parseRetryAfterSeconds(value: string | null): number | undefined {
 }
 
 const TOKEN_KEY = "domaincraft_token";
+const REFRESH_TOKEN_KEY = "domaincraft_refresh_token";
+{{- if .Project.HasAuth }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+const REFRESH_PATH = {{ jsonValue (printf "api/%s/refresh" (.Project.Auth.Entity | lower)) }};
+{{- else }}
+const REFRESH_PATH: string | null = null;
+{{- end }}
+{{- else }}
+const REFRESH_PATH: string | null = null;
+{{- end }}
 {{- if .Project.Deploy }}
 const DEFAULT_BASE = {{ jsonValue (printf "http://%s:%d" .Project.Deploy.Domain .Project.Deploy.Port) }};
 {{- else }}
@@ -174,6 +184,7 @@ export const PAGINATION = {
 
 let apiBase = DEFAULT_BASE;
 let token: string | null = null;
+let refreshTokenValue: string | null = null;
 
 /** Override the API origin at runtime (e.g. `configureApiBase("http://localhost:9000")`). */
 export function configureApiBase(base: string): void {
@@ -196,12 +207,45 @@ export function getToken(): string | null {
   return token;
 }
 
+// Refresh tokens are stored separately from the access token: setToken(null)
+// deliberately leaves the refresh token alone (the /me 401 path clears only
+// the access token) — logout clears both via setRefreshToken(null) + setToken(null).
+export function setRefreshToken(next: string | null): void {
+  refreshTokenValue = next;
+  if (typeof localStorage !== "undefined") {
+    if (next === null) localStorage.removeItem(REFRESH_TOKEN_KEY);
+    else localStorage.setItem(REFRESH_TOKEN_KEY, next);
+  }
+}
+
+export function getRefreshToken(): string | null {
+  if (refreshTokenValue !== null) return refreshTokenValue;
+  if (typeof localStorage !== "undefined") {
+    refreshTokenValue = localStorage.getItem(REFRESH_TOKEN_KEY);
+  }
+  return refreshTokenValue;
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const url = `${apiBase}/${path.replace(/^\//, "")}`;
-  for (let attempt = 0; ; attempt++) {
+  let attempt = 0;
+  let refreshed = false;
+  for (;;) {
     const res = await request(url, init);
 
     if (res.ok) return (await readJson(res)) as T;
+
+    // One-shot auto-refresh: a 401 with a stored refresh token exchanges it
+    // (raw fetch — never through api(), so no recursion) and replays the
+    // original request once with the new access token. Auth endpoints
+    // themselves are excluded; a failed refresh surfaces the original 401.
+    // `attempt` only counts 429 retries, so the refresh replay cannot eat
+    // into the rate-limit budget.
+    if (res.status === 401 && !refreshed && isRefreshablePath(path) && (await tryRefreshToken())) {
+      refreshed = true;
+      continue;
+    }
+    if (res.status === 401) refreshed = true;
 
     const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get("Retry-After"));
     if (res.status === 429 && attempt < retryOptions.maxRetries) {
@@ -209,11 +253,46 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
         retryOptions.respectRetryAfter && retryAfterSeconds !== undefined
           ? retryAfterSeconds * 1000
           : backoffDelay(attempt);
+      attempt++;
       await sleep(delayMs);
       continue;
     }
 
     throw new ApiError(res.status, await readJson(res), retryAfterSeconds);
+  }
+}
+
+const AUTH_EXCLUDED_SEGMENTS = ["/login", "/register", "/setup", "/refresh", "/logout"];
+
+function isRefreshablePath(path: string): boolean {
+  if (REFRESH_PATH === null) return false;
+  if (getRefreshToken() === null) return false;
+  return !AUTH_EXCLUDED_SEGMENTS.some((segment) => path.includes(segment));
+}
+
+// Raw POST /refresh (auth.endpoints.refresh): stores both rotated tokens
+// on success. Network/parse failures are a plain `false` — the caller
+// rethrows the original ApiError.
+async function tryRefreshToken(): Promise<boolean> {
+  if (REFRESH_PATH === null) return false;
+  const current = getRefreshToken();
+  if (current === null) return false;
+  try {
+    const res = await fetch(`${apiBase}/${REFRESH_PATH.replace(/^\//, "")}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: current }),
+    });
+    if (!res.ok) return false;
+    const data = (await readJson(res)) as { token?: unknown; refreshToken?: unknown } | null;
+    if (data === null || typeof data.token !== "string" || data.token === "") return false;
+    setToken(data.token);
+    if (typeof data.refreshToken === "string" && data.refreshToken !== "") {
+      setRefreshToken(data.refreshToken);
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -236,3 +315,47 @@ async function readJson(res: Response): Promise<unknown> {
     return text;
   }
 }
+{{- if .Project.HasFiles }}
+
+// ---- files (api/files) ----
+// Only emitted when the model declares a `file` field. Raw fetch on purpose:
+// the shared request() helper forces Content-Type: application/json, which
+// would break the multipart upload (the browser must set its own boundary).
+
+/** Server response of POST /api/files/upload: the storage key a `file` field holds. */
+export interface UploadedFile {
+  key: string;
+  fileName: string;
+  size: number;
+  contentType: string;
+}
+
+function fileAuthHeaders(): Headers {
+  const headers = new Headers();
+  const auth = getToken();
+  if (auth) headers.set("Authorization", `Bearer ${auth}`);
+  return headers;
+}
+
+/** Upload one file; resolves with the storage key to send in a `file` field. */
+export async function uploadFile(file: File): Promise<UploadedFile> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${apiBase}/api/files/upload`, {
+    method: "POST",
+    headers: fileAuthHeaders(),
+    body: form,
+  });
+  if (!res.ok) throw new ApiError(res.status, await readJson(res));
+  return (await readJson(res)) as UploadedFile;
+}
+
+/** Download the object stored under `key` (e.g. a value read from a `file` field). */
+export async function downloadFile(key: string): Promise<Blob> {
+  const res = await fetch(`${apiBase}/api/files/download?key=${encodeURIComponent(key)}`, {
+    headers: fileAuthHeaders(),
+  });
+  if (!res.ok) throw new ApiError(res.status, await readJson(res));
+  return res.blob();
+}
+{{- end }}

@@ -3,9 +3,9 @@
 {{- $authEntity := .Project.AuthEntity }}
 {{- $hasRole := false }}{{ range $authEntity.Fields }}{{ if eq (lower .Name) "role" }}{{ $hasRole = true }}{{ end }}{{ end }}
 import { useMutation, useQuery, useQueryClient, type UseMutationOptions, type UseQueryOptions } from "@tanstack/vue-query";
-import { api, ApiError, setToken } from "./client";
+import { api, ApiError, setToken{{- if $auth.Endpoints.HasRefresh }}, getRefreshToken, setRefreshToken{{- end }} } from "./client";
 import { can, type EntityName, type PermissionOp } from "./permissions";
-import type { {{ if $auth.Endpoints.HasLogin }}AuthResponse, LoginRequest, {{ end }}{{ if or $auth.Endpoints.HasRegister $auth.Endpoints.HasSetup }}RegisterRequest, {{ end }}{{ if $auth.Endpoints.HasVerify }}VerifyEmailRequest, {{ end }}{{ if or $auth.Endpoints.HasReset $auth.Endpoints.HasVerify }}ForgotPasswordRequest, {{ end }}{{ if $auth.Endpoints.HasReset }}ResetPasswordRequest, {{ end }}{{ if $auth.Providers }}AuthProvider, {{ end }}{{ $auth.Entity }} } from "./types";
+import type { {{ if or $auth.Endpoints.HasLogin $auth.Endpoints.HasRefresh }}AuthResponse, {{ end }}{{ if $auth.Endpoints.HasLogin }}LoginRequest, {{ end }}{{ if or $auth.Endpoints.HasRegister $auth.Endpoints.HasSetup }}RegisterRequest, {{ end }}{{ if $auth.Endpoints.HasVerify }}VerifyEmailRequest, {{ end }}{{ if or $auth.Endpoints.HasReset $auth.Endpoints.HasVerify }}ForgotPasswordRequest, {{ end }}{{ if $auth.Endpoints.HasReset }}ResetPasswordRequest, {{ end }}{{ if $auth.Endpoints.HasRefresh }}RefreshRequest, {{ end }}{{ if $auth.Providers }}AuthProvider, {{ end }}{{ $auth.Entity }} } from "./types";
 
 // Auth endpoint paths come from the core's endpoint contract
 // (Project.AuthEndpoints) — only endpoints enabled in domain.yaml exist here.
@@ -29,10 +29,20 @@ type VueMutationOptions<TData, TError, TVariables, TContext = unknown> =
 export const meKeys = { me: ["auth", "me"] as const };
 
 /** Clears the session client-side: drops the JWT and every cached query
- * (the /me profile included), so no other user's data lingers in memory. */
+ * (the /me profile included), so no other user's data lingers in memory.
+ * With refresh tokens enabled the stored refresh token is also revoked
+ * server-side (fire-and-forget — errors never block the local logout)
+ * and dropped locally. */
 export function useLogout(): () => void {
   const queryClient = useQueryClient();
   return () => {
+{{- if $auth.Endpoints.HasRefresh }}
+    const refreshToken = getRefreshToken();
+    if (refreshToken !== null) {
+      void api<void>(AUTH_ROUTES.logout, { method: "POST", body: JSON.stringify({ refreshToken }) }).catch(() => undefined);
+    }
+    setRefreshToken(null);
+{{- end }}
     setToken(null);
     queryClient.clear();
   };
@@ -49,6 +59,9 @@ export function useLogin(options?: VueMutationOptions<AuthResponse, Error, Login
     ...options,
     onSuccess: (res, ...rest) => {
       setToken(res.token);
+{{- if $auth.Endpoints.HasRefresh }}
+      if (res.refreshToken) setRefreshToken(res.refreshToken);
+{{- end }}
       options?.onSuccess?.(res, ...rest);
     },
   });
@@ -107,7 +120,34 @@ export function useMe(options?: Omit<UseQueryOptions<{{ $auth.Entity }}>, "query
   });
 }
 {{ end }}
+{{ if $auth.Endpoints.HasRefresh }}
 
+/** Exchanges the stored refresh token for a fresh token pair (rotation:
+ * the presented token is revoked server-side). Rejects without a network
+ * call when no refresh token is stored. */
+export function refreshNow(): Promise<AuthResponse> {
+  const refreshToken = getRefreshToken();
+  if (refreshToken === null) {
+    return Promise.reject(new Error("No refresh token stored"));
+  }
+  const body: RefreshRequest = { refreshToken };
+  return api<AuthResponse>(AUTH_ROUTES.refresh, { method: "POST", body: JSON.stringify(body) });
+}
+
+export function useRefresh(options?: VueMutationOptions<AuthResponse, Error, void>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: refreshNow,
+    ...options,
+    onSuccess: (res, ...rest) => {
+      setToken(res.token);
+      if (res.refreshToken) setRefreshToken(res.refreshToken);
+      void queryClient.invalidateQueries({ queryKey: meKeys.me });
+      options?.onSuccess?.(res, ...rest);
+    },
+  });
+}
+{{ end }}
 {{ if $auth.Providers }}
 /** Path of the backend OAuth challenge route for a provider — navigate the
  * browser there to start sign-in (the backend redirects back to the SPA

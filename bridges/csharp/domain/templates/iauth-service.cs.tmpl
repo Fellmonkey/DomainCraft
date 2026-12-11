@@ -59,6 +59,21 @@ public interface IAuthService
     /// <summary>Sets a new password for a valid reset token. Returns false on an invalid/expired token.</summary>
     Task<bool> ResetPasswordAsync(string token, string newPassword, CancellationToken cancellationToken = default);
 {{- end }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+
+    /// <summary>Mints a refresh token for the account (returned alongside the access token on login).</summary>
+    Task<string> CreateRefreshTokenAsync({{ $auth }} entity, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Exchanges a refresh token for the account: the presented token is
+    /// revoked (rotation — the caller mints its replacement). Returns null
+    /// on an invalid, expired or revoked token.
+    /// </summary>
+    Task<{{ $auth }}?> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default);
+
+    /// <summary>Revokes a refresh token (logout). A no-op for unknown tokens.</summary>
+    Task RevokeRefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default);
+{{- end }}
 {{- if and .Project.Auth .Project.Auth.Providers }}
 
     /// <summary>

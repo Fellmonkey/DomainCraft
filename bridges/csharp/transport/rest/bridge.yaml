@@ -39,6 +39,10 @@ templates:
     source: templates/auth-controller.cs.tmpl
     target: "src/WebApi/Controllers/{{ .Project.Auth.Entity }}Controller.g.cs"
     when: hasAuth
+  - for: project
+    source: templates/files-controller.cs.tmpl
+    target: "src/WebApi/Controllers/FilesController.g.cs"
+    when: hasFiles
   # Developer-owned scaffold for custom actions the model does not describe
   # (provider webhooks, uploads, one-off operations): add your own plain
   # controller files next to it — MVC discovers them, this file only shows

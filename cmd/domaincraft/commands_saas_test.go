@@ -48,6 +48,7 @@ auth:
   endpoints:
     verify: true
     reset: true
+    refresh: true
 actions:
   stripeWebhook:
     webhook: true
@@ -150,6 +151,7 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			"AddGoogle", "AddGitHub", "SmtpEmailService", "LoginOrRegisterExternalAsync",
 			"DailyDigestJob", "Microsoft.AspNetCore.Authentication.Google", "AspNet.Security.OAuth.GitHub",
 			"RequestPasswordResetAsync", "VerifyEmailAsync", "verify-email", "forgot-password",
+			"CreateRefreshTokenAsync", "RefreshAsync", "IRefreshTokenStore", "auth_refresh_tokens",
 			"actions/cancel", "IsInScopeAsync", "webhooks/stripe", "OnStripeWebhookAsync",
 		} {
 			if strings.Contains(joined, marker) {
@@ -176,15 +178,24 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 				`oauth/google`, `oauth/github-callback`, "OAuthGoogleCallback", "OAuthGitHubCallback",
 				"LoginOrRegisterExternalAsync", `AuthenticateAsync("GitHub")`,
 				`"verify-email"`, `"resend-verification"`, `"forgot-password"`, `"reset-password"`,
+				`"refresh"`, `"logout"`, "refreshToken", "RefreshAsync", "CreateRefreshTokenAsync",
 				"auth/callback#token=",
 			},
 			"src/Application/Services/IAuthService.g.cs": {
 				"LoginOrRegisterExternalAsync",
 				"RequestEmailVerificationAsync", "VerifyEmailAsync",
 				"RequestPasswordResetAsync", "ResetPasswordAsync",
+				"CreateRefreshTokenAsync", "RefreshAsync", "RevokeRefreshTokenAsync",
 			},
 			"src/Application/Generated/AuthService.g.cs": {
 				"CreateAuthToken", `"verify-email"`, `"reset-password"`,
+				"CreateRefreshTokenAsync", "RedeemAsync", "RevokeAllAsync",
+			},
+			"src/Infrastructure/Persistence/AuthRefreshToken.g.cs": {
+				"auth_refresh_tokens", "TokenHash", "token_hash",
+			},
+			"src/Infrastructure/Persistence/DomainDbContext.g.cs": {
+				"DbSet<AuthRefreshToken> AuthRefreshTokens",
 			},
 			"src/WebApi/Controllers/CustomController.cs": {
 				"webhooks/incoming", "Ping",
@@ -197,6 +208,7 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 			},
 			"src/Infrastructure/DependencyInjection.g.cs": {
 				"IEmailService, SmtpEmailService",
+				"IRefreshTokenStore, RefreshTokenStore",
 			},
 			"src/WebApi/Extensions/ApplicationBuilderExtensions.g.cs": {
 				`RecurringJob.AddOrUpdate<DailyDigestJob>("dailyDigest", job => job.ExecuteAsync(), "0 3 * * *")`,
@@ -253,9 +265,9 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		if !strings.Contains(string(typesData), `AuthProviders = ["google", "github"] as const`) {
 			t.Errorf("ts types missing AuthProviders const:\n%s", typesData)
 		}
-		for _, marker := range []string{"VerifyEmailRequest", "ForgotPasswordRequest", "ResetPasswordRequest"} {
+		for _, marker := range []string{"VerifyEmailRequest", "ForgotPasswordRequest", "ResetPasswordRequest", "refreshToken", "RefreshRequest"} {
 			if !strings.Contains(string(typesData), marker) {
-				t.Errorf("ts types missing %q for enabled verify/reset endpoints", marker)
+				t.Errorf("ts types missing %q for enabled verify/reset/refresh endpoints", marker)
 			}
 		}
 		tsBase := t.TempDir()
@@ -266,6 +278,9 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		}
 		if strings.Contains(string(baseTypes), "AuthProviders") {
 			t.Errorf("baseline ts types contain AuthProviders; providers leaked into the no-providers variant")
+		}
+		if strings.Contains(string(baseTypes), "refreshToken") {
+			t.Errorf("baseline ts types contain refreshToken; refresh leaked into the no-refresh variant")
 		}
 
 		// Determinism: a second run over the same model is byte-identical.

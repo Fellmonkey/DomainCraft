@@ -241,6 +241,48 @@ public abstract partial class AuthServiceBase : IAuthService
 {{- end }}
         return entity;
     }
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+
+    // --- refresh tokens (auth.endpoints.refresh) ---
+    // Raw tokens (32 random bytes, base64url) reach the client once; only
+    // their SHA-256 hash is stored (IRefreshTokenStore). Redeem revokes the
+    // presented token, so every refresh rotates it.
+    public async Task<string> CreateRefreshTokenAsync({{ $auth }} entity, CancellationToken cancellationToken = default)
+    {
+{{- if eq $authPkType "Guid" }}
+        return await Services.GetRequiredService<IRefreshTokenStore>().CreateAsync(entity.{{ $authPk }}, cancellationToken);
+{{- else }}
+        throw new NotSupportedException("Refresh tokens (auth.endpoints.refresh) require a Guid auth key.");
+{{- end }}
+    }
+
+    public async Task<{{ $auth }}?> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return null;
+        }
+{{- if eq $authPkType "Guid" }}
+        var userId = await Services.GetRequiredService<IRefreshTokenStore>().RedeemAsync(refreshToken, cancellationToken);
+        if (userId == null)
+        {
+            return null;
+        }
+        return await _repository.GetByIdAsync(userId.Value, cancellationToken);
+{{- else }}
+        return null;
+{{- end }}
+    }
+
+    public async Task RevokeRefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return;
+        }
+        await Services.GetRequiredService<IRefreshTokenStore>().RevokeAsync(refreshToken, cancellationToken);
+    }
+{{- end }}
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
 
     // --- email verification / password reset (auth.endpoints.verify/reset) ---
@@ -308,6 +350,10 @@ public abstract partial class AuthServiceBase : IAuthService
 {{- end }}
         _repository.Update(entity);
         await _repository.SaveChangesAsync(cancellationToken);
+{{- if and .Project.Auth.Endpoints.HasRefresh (eq $authPkType "Guid") }}
+        // A password change invalidates every outstanding session.
+        await Services.GetRequiredService<IRefreshTokenStore>().RevokeAllAsync(entity.{{ $authPk }}, cancellationToken);
+{{- end }}
         return true;
     }
 {{- end }}

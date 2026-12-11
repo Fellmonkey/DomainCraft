@@ -69,7 +69,12 @@ public class {{ $authType }}Controller : ControllerBase
             return Unauthorized(new { message = "Invalid credentials" });
 
         var token = GenerateJwtToken(entity);
+{{- if $.Project.Auth.Endpoints.HasRefresh }}
+        var refreshToken = await _authService.CreateRefreshTokenAsync(entity);
+        return Ok(new { token, refreshToken });
+{{- else }}
         return Ok(new { token });
+{{- end }}
     }
 {{- else if eq .Operation "register" }}
 
@@ -185,6 +190,39 @@ public class {{ $authType }}Controller : ControllerBase
 
         return Ok(new { message = "Password reset" });
     }
+{{- else if eq .Operation "refresh" }}
+
+    /// <summary>
+    /// Rotates a refresh token: the presented token is revoked on redeem
+    /// and a fresh pair is issued. Invalid, expired or revoked tokens get
+    /// 401 — the client then falls back to a full login.
+    /// </summary>
+    [Http{{ title (lower .Method) }}("{{ .Operation }}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Refresh([FromBody] RefreshRequest request)
+    {
+        var entity = await _authService.RefreshAsync(request.RefreshToken);
+        if (entity == null)
+            return Unauthorized(new { message = "Invalid or expired refresh token" });
+
+        var token = GenerateJwtToken(entity);
+        var refreshToken = await _authService.CreateRefreshTokenAsync(entity);
+        return Ok(new { token, refreshToken });
+    }
+{{- else if eq .Operation "logout" }}
+
+    /// <summary>
+    /// Revokes the presented refresh token. Always 204 — an unknown or
+    /// already-revoked token is indistinguishable from a successful
+    /// logout (idempotent), so clients can fire-and-forget.
+    /// </summary>
+    [Http{{ title (lower .Method) }}("{{ .Operation }}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Logout([FromBody] LogoutRequest request)
+    {
+        await _authService.RevokeRefreshTokenAsync(request.RefreshToken);
+        return NoContent();
+    }
 {{- end }}
 {{- end }}
 
@@ -292,5 +330,17 @@ public class ResetPasswordRequest
 {
     public string Token { get; set; } = "";
     public string Password { get; set; } = "";
+}
+{{- end }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+
+public class RefreshRequest
+{
+    public string RefreshToken { get; set; } = "";
+}
+
+public class LogoutRequest
+{
+    public string RefreshToken { get; set; } = "";
 }
 {{- end }}

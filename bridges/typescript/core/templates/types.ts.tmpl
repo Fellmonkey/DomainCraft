@@ -57,14 +57,19 @@ export type {{ $e.Name }} = {{ $e.Name }}Detail;
 {{ end }}
 {{ if .Project.HasAuth }}
 // Auth contract (Project.AuthEndpoints) — only enabled endpoints get types.
+{{ if or .Project.Auth.Endpoints.HasLogin .Project.Auth.Endpoints.HasRefresh }}
 {{ if .Project.Auth.Endpoints.HasLogin }}
 export interface LoginRequest {
   email: string;
   password: string;
 }
 
+{{ end }}
 export interface AuthResponse {
   token: string;
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+  refreshToken?: string;
+{{- end }}
 }
 {{ end }}
 {{ if .Project.Auth.Providers }}
@@ -94,6 +99,15 @@ export interface ForgotPasswordRequest {
 export interface ResetPasswordRequest {
   token: string;
   password: string;
+}
+{{ end }}
+{{ if .Project.Auth.Endpoints.HasRefresh }}
+export interface RefreshRequest {
+  refreshToken: string;
+}
+
+export interface LogoutRequest {
+  refreshToken: string;
 }
 {{ end }}
 {{ end }}

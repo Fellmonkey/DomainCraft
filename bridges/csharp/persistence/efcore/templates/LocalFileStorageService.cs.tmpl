@@ -5,6 +5,7 @@
  * </auto-generated>
  */
 {{- $proj := .Project.Name | pascalcase }}
+using System.Text.Json;
 using {{ $proj }}.Application.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -40,6 +41,29 @@ public class LocalFileStorageService : IStorageService
         return Path.Combine(new[] { _root }.Concat(safeParts).ToArray());
     }
 
+    // "<key>.meta.json" sidecar next to the object: carries the content type
+    // recorded by PutAsync so GetAsync can return it via StoredObject.
+    private static string MetaPath(string path) => path + ".meta.json";
+
+    private string? ReadContentType(string path)
+    {
+        try
+        {
+            var metaPath = MetaPath(path);
+            if (!File.Exists(metaPath))
+            {
+                return null;
+            }
+            using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            return doc.RootElement.TryGetProperty("contentType", out var value) ? value.GetString() : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Local storage metadata read failed for path {Path}", path);
+            return null;
+        }
+    }
+
     public Task<StoredObject?> GetAsync(string key, CancellationToken cancellationToken = default)
     {
         var path = ResolvePath(key);
@@ -50,7 +74,7 @@ public class LocalFileStorageService : IStorageService
         try
         {
             var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true);
-            return Task.FromResult<StoredObject?>(new StoredObject(stream, Length: stream.Length));
+            return Task.FromResult<StoredObject?>(new StoredObject(stream, ReadContentType(path), stream.Length));
         }
         catch (Exception ex)
         {
@@ -69,8 +93,19 @@ public class LocalFileStorageService : IStorageService
         }
         try
         {
-            await using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-            await content.CopyToAsync(file, cancellationToken);
+            await using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                await content.CopyToAsync(file, cancellationToken);
+            }
+            if (!string.IsNullOrEmpty(contentType))
+            {
+                await File.WriteAllTextAsync(MetaPath(path), JsonSerializer.Serialize(new { contentType }), cancellationToken);
+            }
+            else if (File.Exists(MetaPath(path)))
+            {
+                // Overwriting without a content type must not keep a stale one.
+                File.Delete(MetaPath(path));
+            }
         }
         catch (Exception ex)
         {
@@ -87,6 +122,10 @@ public class LocalFileStorageService : IStorageService
             if (File.Exists(path))
             {
                 File.Delete(path);
+            }
+            if (File.Exists(MetaPath(path)))
+            {
+                File.Delete(MetaPath(path));
             }
         }
         catch (Exception ex)

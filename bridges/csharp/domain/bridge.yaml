@@ -30,6 +30,10 @@ templates:
     target: "src/Application/Security/IPasswordHasher.g.cs"
     when: hasAuth
   - for: project
+    source: templates/IRefreshTokenStore.cs.tmpl
+    target: "src/Application/Security/IRefreshTokenStore.g.cs"
+    when: hasAuthRefresh
+  - for: project
     source: templates/service-hooks.cs.tmpl
     target: "src/Application/Services/ServiceHooks.g.cs"
   - for: entity
