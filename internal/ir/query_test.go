@@ -57,9 +57,10 @@ func TestSearchableSortableFilterableFields(t *testing.T) {
 	if got := names(e.SortableFields()); !reflect.DeepEqual(got, []string{"name", "description", "price", "stock", "active", "sku", "createdAt"}) {
 		t.Errorf("SortableFields = %v", got)
 	}
-	// Filterable adds the enum; excludes arrays/json/relations/feature
-	// fields (createdAt included)/primary.
-	if got := names(e.FilterableFields()); !reflect.DeepEqual(got, []string{"name", "description", "price", "stock", "active", "status", "sku"}) {
+	// Filterable adds the enum and the audit timestamp createdAt (the one
+	// feature-field exception); excludes arrays/json/relations/other
+	// feature fields/primary.
+	if got := names(e.FilterableFields()); !reflect.DeepEqual(got, []string{"name", "description", "price", "stock", "active", "status", "sku", "createdAt"}) {
 		t.Errorf("FilterableFields = %v", got)
 	}
 }
@@ -159,8 +160,9 @@ func TestQuerySchema(t *testing.T) {
 // sort=-createdAt / sort=-updatedAt being rejected with 400: the audit
 // timestamps are ordinary datetime columns, so they must be sortable like
 // any user datetime field, while every other feature field stays excluded
-// from sorting and the audit pair stays out of the filterable surface
-// (feature fields are not filterable).
+// from sorting. The audit pair is also filterable (the one feature-field
+// exception in spec/query.md) with the datetime operator set; every other
+// feature field stays out of the filterable surface.
 func TestAuditTimestampsAreSortable(t *testing.T) {
 	t.Parallel()
 
@@ -202,7 +204,22 @@ func TestAuditTimestampsAreSortable(t *testing.T) {
 	for _, p := range e.FilterablePaths() {
 		byPath[p.Path] = p
 	}
-	for _, excluded := range []string{"createdAt", "updatedAt", "createdBy", "updatedBy", "deletedAt", "version"} {
+	for _, want := range []string{"createdAt", "updatedAt"} {
+		p, ok := byPath[want]
+		if !ok {
+			t.Errorf("FilterablePaths() missing audit timestamp %q, got %v", want, e.FilterablePaths())
+			continue
+		}
+		if p.Kind != SegmentScalar {
+			t.Errorf("FilterablePaths()[%q].Kind = %q, want %q", want, p.Kind, SegmentScalar)
+		}
+		// Datetime operator set, same as an ordinary datetime field.
+		wantOps := []FilterOp{OpEq, OpNe, OpGt, OpGte, OpLt, OpLte, OpIn}
+		if !reflect.DeepEqual(p.Operators, wantOps) {
+			t.Errorf("FilterablePaths()[%q].Operators = %v, want %v", want, p.Operators, wantOps)
+		}
+	}
+	for _, excluded := range []string{"createdBy", "updatedBy", "deletedAt", "version"} {
 		if _, ok := byPath[excluded]; ok {
 			t.Errorf("FilterablePaths() must exclude feature field %q", excluded)
 		}

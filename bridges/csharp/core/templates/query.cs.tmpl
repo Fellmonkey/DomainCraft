@@ -95,7 +95,9 @@ public static class FilterParser
 
     private static FilterNode ParseTerm(string s, IReadOnlyDictionary<string, FilterOperator[]> allowed, IReadOnlyDictionary<string, FilterOperator[]>? jsonRoots)
     {
-        var parts = s.Split(':');
+        // Only the first two ':' separate path and operator: the value is the
+        // remainder and may itself contain ':' (ISO-8601 times/offsets).
+        var parts = s.Split(':', 3);
         if (parts.Length != 3)
             throw new FormatException($"Invalid filter term '{s}' (want field:op:value)");
 
@@ -239,7 +241,16 @@ public static class FilterExpression
         {
             if (type.IsEnum) return ParseEnumValue(type, v);
             if (type == typeof(Guid)) return Guid.Parse(v);
-            if (type == typeof(DateTime)) return DateTime.Parse(v, null, DateTimeStyles.RoundtripKind);
+            if (type == typeof(DateTime))
+            {
+                var parsed = DateTime.Parse(v, null, DateTimeStyles.RoundtripKind);
+                // Npgsql rejects Unspecified/Local kinds for timestamptz: a
+                // naive or date-only value reads as UTC, an offset value keeps
+                // its instant, and a 'Z' value already arrives as Utc.
+                return parsed.Kind == DateTimeKind.Utc ? parsed
+                    : parsed.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(parsed, DateTimeKind.Utc)
+                    : parsed.ToUniversalTime();
+            }
             return Convert.ChangeType(v, type, CultureInfo.InvariantCulture) ?? throw new InvalidOperationException($"Cannot convert '{v}' to {type.Name}");
         }
 

@@ -66,13 +66,22 @@ func MustParseTime(s string) time.Time {
 	return t.UTC()
 }
 
-// ParseTime parses an RFC 3339 timestamp.
+// ParseTime parses a filter timestamp: RFC 3339 (Z suffix or numeric
+// offset, fractional seconds included), a naive `YYYY-MM-DDTHH:MM:SS`, or a
+// date-only `YYYY-MM-DD`. Naive and date-only values are read as midnight /
+// wall-clock UTC — the mirror of the C# bridge's SpecifyKind(Utc) coercion,
+// so `createdAt:gte:2020-01-01` is a valid datetime filter, not a 400.
 func ParseTime(s string) (time.Time, error) {
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		return time.Time{}, err
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC(), nil
 	}
-	return t.UTC(), nil
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
+			return t, nil
+		}
+	}
+	_, err := time.Parse(time.RFC3339, s)
+	return time.Time{}, err
 }
 
 func validEmail(s string) bool {
