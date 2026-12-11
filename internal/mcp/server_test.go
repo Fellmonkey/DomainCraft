@@ -598,9 +598,9 @@ func TestGeneratePreviewNeverWrites(t *testing.T) {
 // TestOversizeLineResyncs: with a shrunken cap, an oversize line gets one
 // -32600 (id null) and the following ping is still answered.
 func TestOversizeLineResyncs(t *testing.T) {
-	old := maxMessageBytes
-	maxMessageBytes = 64
-	t.Cleanup(func() { maxMessageBytes = old })
+	old := maxMessageBytes.Load()
+	maxMessageBytes.Store(64)
+	t.Cleanup(func() { maxMessageBytes.Store(old) })
 
 	input := strings.Repeat("x", 500) + "\n" + requestLine(9, "ping", nil)
 	msgs := serveMessages(t, input, Options{})

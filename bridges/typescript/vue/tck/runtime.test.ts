@@ -40,8 +40,12 @@ function stubFetch(impl: (call: FetchCall) => Response): void {
   );
 }
 
+const mountedWrappers: { unmount: () => void }[] = [];
+
 // Runs a composable inside a mounted component with Vue Query installed,
-// capturing its return value (the vue equivalent of renderHook).
+// capturing its return value (the vue equivalent of renderHook). The
+// component stays mounted until afterEach: unmounting before an async
+// query settles can cancel it and leave the result pending forever.
 function runComposable<T>(factory: () => T, queryClient: QueryClient): T {
   let captured: T | undefined;
   const wrapper = mount(
@@ -53,7 +57,7 @@ function runComposable<T>(factory: () => T, queryClient: QueryClient): T {
     }),
     { global: { plugins: [[VueQueryPlugin, { queryClient }]] } },
   );
-  wrapper.unmount();
+  mountedWrappers.push(wrapper);
   if (captured === undefined) throw new Error("composable was not captured");
   return captured;
 }
@@ -74,6 +78,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  while (mountedWrappers.length > 0) mountedWrappers.pop()?.unmount();
   vi.unstubAllGlobals();
 });
 
