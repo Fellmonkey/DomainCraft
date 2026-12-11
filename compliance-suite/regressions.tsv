@@ -133,3 +133,4 @@ internal/renderer/csharp_token_revocation_test.go::TestCsharpRestAccessTokenRevo
 internal/renderer/auth_refresh_atomic_test.go::TestRefreshRedeemAtomicReuseAndSetupLock	#27	C# refresh redeem was read-modify-write (double redeem), no reuse detection in either bridge, and /setup raced under concurrency
 internal/renderer/csharp_email_password_parity_test.go::TestCsharpRestEmailNormalizationAndPasswordPolicy	#25	C# accepted duplicate accounts differing only in email case and 1-char passwords (Go parity)
 internal/renderer/csharp_oauth_test.go::TestCsharpRestOAuthRequiresVerifiedEmail	#33	C# OAuth callback trusted unverified provider emails and auto-confirmed accounts (Go checks email_verified)
+internal/renderer/register_verify_email_test.go::TestRegisterSendsVerifyEmailAndOutboxOnInsertAuth	#22	register never sent the verify email (Go users could never verify, login stuck at 401)
