@@ -129,7 +129,7 @@ auth:
 			t.Errorf("update path is missing %q:\n%s", want, updateSrc)
 		}
 	}
-	if s, m, r := strings.Index(updateSrc, "var savedRole = existingEntity.Role;"), strings.Index(updateSrc, "MapUpdateRequestToEntity(request, existingEntity)"), strings.Index(updateSrc, "existingEntity.Role = savedRole;"); !(0 <= s && s < m && m < r) {
+	if s, m, r := strings.Index(updateSrc, "var savedRole = existingEntity.Role;"), strings.Index(updateSrc, "MapUpdateRequestToEntity(request, existingEntity)"), strings.Index(updateSrc, "existingEntity.Role = savedRole;"); s < 0 || s >= m || m >= r {
 		t.Errorf("update guard order must be snapshot(%d) < mapping(%d) < restore(%d):\n%s", s, m, r, updateSrc)
 	}
 
@@ -145,7 +145,7 @@ auth:
 			t.Errorf("patch path is missing %q:\n%s", want, patchSrc)
 		}
 	}
-	if s, a, r := strings.Index(patchSrc, "var savedEmailConfirmed = existingEntity.EmailConfirmed;"), strings.Index(patchSrc, "ApplyPatch(patch, existingEntity)"), strings.Index(patchSrc, "existingEntity.EmailConfirmed = savedEmailConfirmed;"); !(0 <= s && s < a && a < r) {
+	if s, a, r := strings.Index(patchSrc, "var savedEmailConfirmed = existingEntity.EmailConfirmed;"), strings.Index(patchSrc, "ApplyPatch(patch, existingEntity)"), strings.Index(patchSrc, "existingEntity.EmailConfirmed = savedEmailConfirmed;"); s < 0 || s >= a || a >= r {
 		t.Errorf("patch guard order must be snapshot(%d) < ApplyPatch(%d) < restore(%d):\n%s", s, a, r, patchSrc)
 	}
 
