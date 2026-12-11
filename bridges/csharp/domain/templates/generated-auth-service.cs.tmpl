@@ -95,8 +95,20 @@ public abstract partial class AuthServiceBase : IAuthService
         return await _repository.AnyAsync(e => e.Email == email, cancellationToken);
     }
 
+{{- if .Project.Auth.Endpoints.HasVerify }}
+
     public async Task<{{ $auth }}> RegisterAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        return await RegisterCoreAsync(email, password, sendVerificationEmail: true, cancellationToken);
+    }
+
+    private async Task<{{ $auth }}> RegisterCoreAsync(string email, string password, bool sendVerificationEmail, CancellationToken cancellationToken)
+    {
+{{- else }}
+
+    public async Task<{{ $auth }}> RegisterAsync(string email, string password, CancellationToken cancellationToken = default)
+    {
+{{- end }}
         var entity = new {{ $auth }}
         {
 {{- if eq $authPkType "Guid" }}
@@ -140,6 +152,17 @@ public abstract partial class AuthServiceBase : IAuthService
             throw;
         }
 {{- end }}
+{{- if .Project.Auth.Endpoints.HasVerify }}
+        // Send the verification mail right away (same helper as resend):
+        // without it a new account could never confirm its email and login
+        // would stay locked while verification is enabled. Best-effort —
+        // SendAuthEmailAsync swallows mail failures, so the registration
+        // above (already committed) still succeeds when mail fails.
+        if (sendVerificationEmail)
+        {
+            await SendVerificationEmailAsync(entity, cancellationToken);
+        }
+{{- end }}
         return entity;
     }
 
@@ -151,8 +174,14 @@ public abstract partial class AuthServiceBase : IAuthService
 
     /// <summary>
     /// Find-or-create for external (OAuth provider) sign-in. A new account goes
+{{- if .Project.Auth.Endpoints.HasVerify }}
+    /// through RegisterCoreAsync, so the OnBeforeRegister hook still applies; its
+    /// password is a random GUID hash input — unusable for password login. No
+    /// verify mail is sent: the provider already verified mailbox ownership.
+{{- else }}
     /// through RegisterAsync, so the OnBeforeRegister hook still applies; its
     /// password is a random GUID hash input — unusable for password login.
+{{- end }}
     /// </summary>
     public async Task<{{ $auth }}> LoginOrRegisterExternalAsync(string email, CancellationToken cancellationToken = default)
     {
@@ -171,7 +200,13 @@ public abstract partial class AuthServiceBase : IAuthService
             return existing;
         }
 
+{{- if .Project.Auth.Endpoints.HasVerify }}
+
+        var created = await RegisterCoreAsync(email, Guid.NewGuid().ToString("N"), sendVerificationEmail: false, cancellationToken);
+{{- else }}
+
         var created = await RegisterAsync(email, Guid.NewGuid().ToString("N"), cancellationToken);
+{{- end }}
 {{- if $confirmedProp }}
         created.{{ $confirmedProp }} = true;
         _repository.Update(created);
@@ -298,6 +333,19 @@ public abstract partial class AuthServiceBase : IAuthService
         {
             return;
         }
+{{- if $confirmedProp }}
+        if (entity.{{ $confirmedProp }})
+        {
+            return;
+        }
+{{- end }}
+        await SendVerificationEmailAsync(entity, cancellationToken);
+    }
+
+    // Shared by resend (RequestEmailVerificationAsync) and registration
+    // (RegisterCoreAsync): mints the token and sends through SendAuthEmailAsync.
+    private async Task SendVerificationEmailAsync({{ $auth }} entity, CancellationToken cancellationToken)
+    {
 {{- if $confirmedProp }}
         if (entity.{{ $confirmedProp }})
         {

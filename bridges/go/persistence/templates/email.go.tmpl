@@ -9,6 +9,7 @@ package email
 import (
 	"context"
 	"log/slog"
+	"os"
 )
 
 // LogMailer is the default mailer (domain.Mailer port): it logs instead of
@@ -23,8 +24,14 @@ func NewLogMailer(logger *slog.Logger) *LogMailer { return &LogMailer{Logger: lo
 
 func (m *LogMailer) Send(ctx context.Context, to, subject, body string) error {
 	if m.Logger != nil {
-		// Never log bodies: verify/reset mails carry tokens.
-		m.Logger.Info("email (log provider)", "to", to, "subject", subject, "body_len", len(body))
+		// Bodies carry verify/reset tokens: log them only under
+		// APP_ENV=development (the config.go gate), never in production
+		// logs — there only metadata and the body length are logged.
+		if os.Getenv("APP_ENV") == "development" {
+			m.Logger.Info("email (log provider)", "to", to, "subject", subject, "body", body)
+		} else {
+			m.Logger.Info("email (log provider)", "to", to, "subject", subject, "body_len", len(body))
+		}
 	}
 	return nil
 }
