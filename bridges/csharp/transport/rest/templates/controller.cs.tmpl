@@ -174,7 +174,7 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner read: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "entity") }})
         {
@@ -251,7 +251,7 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner check: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "existingEntity") }})
         {
@@ -310,7 +310,7 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner check: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "existingEntity") }})
         {
@@ -377,7 +377,7 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if .Auth }}
-{{- if .Auth.HasOwner }}
+{{- if and .Auth.HasOwner (not $.Entity.Scope) }}
         // @Owner check: forbid unless the caller is the owner or holds an explicit role.
         if ({{ template "ownerCheck" (dict "Plan" .Auth "Var" "entity") }})
         {
@@ -433,7 +433,7 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return NotFound();
         }
 {{- if $plan }}
-{{- if $plan.HasOwner }}
+{{- if and $plan.HasOwner (not $.Entity.Scope) }}
         if ({{ template "ownerCheck" (dict "Plan" $plan "Var" "entity") }})
         {
             return Forbid();

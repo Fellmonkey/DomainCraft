@@ -7,6 +7,13 @@
 {{- $proj := .Project.Name | pascalcase }}
 {{- $hasSeed := false }}
 {{- range .Project.Entities }}{{ if .Seed }}{{ $hasSeed = true }}{{ end }}{{ end }}
+{{- $hasVerify := false }}
+{{- $hasReset := false }}
+{{- $hasOutbox := .Project.HasOutbox }}
+{{- if .Project.HasAuth }}
+{{- if .Project.Auth.Endpoints.HasVerify }}{{- $hasVerify = true }}{{- end }}
+{{- if .Project.Auth.Endpoints.HasReset }}{{- $hasReset = true }}{{- end }}
+{{- end }}
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -44,9 +51,27 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
 {
     private WebApplicationFactory<Program> _factory;
     private HttpClient _client = null!;
-    private readonly JsonSerializerOptions _jsonOptions = new() { PropertyNameCaseInsensitive = true };
+    // Enum converters mirror the WebApi JsonOptions registration: without
+    // them DTO enums serialize as numbers and the server rejects the wire
+    // string contract (400 on create in generated tests).
+    private readonly JsonSerializerOptions _jsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+{{- if .Project.EnumOrder }}
+        Converters =
+        {
+{{- range $i, $enumName := .Project.EnumOrder }}{{ if $i }},{{ end }} new {{ $enumName | pascalcase }}JsonConverter(){{ end }}
+        },
+{{- end }}
+    };
     private readonly Dictionary<string, object> _createdIds = new();
     private readonly string _dbName = "test_" + Guid.NewGuid().ToString("N");
+{{- if or $hasVerify $hasReset }}
+    private readonly CapturingEmailService _capturingEmailService = new();
+{{- end }}
+{{- if $hasOutbox }}
+    private readonly CapturingEventPublisher _capturingEventPublisher = new();
+{{- end }}
 
     // One PostgreSQL container shared by all tests in this run; each test gets its own
     // database inside it, so test runs are isolated from each other.
@@ -119,13 +144,41 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
                     .ToList();
                 foreach (var d in cacheDescriptors) services.Remove(d);
                 services.AddSingleton<{{ $proj }}.Application.Caching.ICacheService, {{ $proj }}.Tests.NoOpCacheService>();
+{{- if or $hasVerify $hasReset }}
+
+                // Replace email with a capturing fake so verify/reset flows can be asserted.
+                var emailDescriptors = services.Where(d =>
+                    d.ServiceType?.Name == "IEmailService")
+                    .ToList();
+                foreach (var d in emailDescriptors) services.Remove(d);
+                services.AddSingleton<{{ $proj }}.Application.Email.IEmailService>(_capturingEmailService);
+{{- end }}
+{{- if $hasOutbox }}
+
+                // Replace the event publisher with a capturing fake for outbox assertions.
+                var publisherDescriptors = services.Where(d =>
+                    d.ServiceType?.Name == "IEventPublisher")
+                    .ToList();
+                foreach (var d in publisherDescriptors) services.Remove(d);
+                services.AddSingleton<{{ $proj }}.Application.Events.IEventPublisher>(_capturingEventPublisher);
+{{- end }}
             });
         });
         _client = _factory.CreateClient();
 
         using var scope = _factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<DomainDbContext>();
-        await context.Database.EnsureCreatedAsync();
+        // EnsureCreatedAsync() is a no-op when ANY table exists in the database —
+        // including Hangfire's schema the test host installs before this runs —
+        // so check the public schema and run the create script explicitly when
+        // it is still empty (the app's own initializer is skipped in Testing).
+        var domainTables = await context.Database
+            .SqlQueryRaw<long>("SELECT COUNT(*) AS \"Value\" FROM pg_tables WHERE schemaname = 'public'")
+            .FirstAsync();
+        if (domainTables == 0)
+        {
+            await context.Database.ExecuteSqlRawAsync(context.Database.GenerateCreateScript());
+        }
 
         await SeedTestEntities();
     }
@@ -244,3 +297,45 @@ internal class NoOpCacheService : {{ $proj }}.Application.Caching.ICacheService
     public Task RemoveAsync(string key, CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
+{{- if or $hasVerify $hasReset }}
+
+internal sealed class CapturingEmailService : {{ $proj }}.Application.Email.IEmailService
+{
+    public sealed record SentEmail(string To, string Subject, string Body);
+
+    private readonly object _gate = new();
+    private readonly List<SentEmail> _sent = new();
+
+    public IReadOnlyList<SentEmail> Sent
+    {
+        get { lock (_gate) return _sent.ToList(); }
+    }
+
+    public Task SendAsync(string to, string subject, string body, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) _sent.Add(new SentEmail(to, subject, body));
+        return Task.CompletedTask;
+    }
+}
+{{- end }}
+{{- if $hasOutbox }}
+
+internal sealed class CapturingEventPublisher : {{ $proj }}.Application.Events.IEventPublisher
+{
+    public sealed record PublishedEvent(string EventType, object Payload);
+
+    private readonly object _gate = new();
+    private readonly List<PublishedEvent> _events = new();
+
+    public IReadOnlyList<PublishedEvent> Events
+    {
+        get { lock (_gate) return _events.ToList(); }
+    }
+
+    public Task PublishAsync(string eventName, object payload, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) _events.Add(new PublishedEvent(eventName, payload));
+        return Task.CompletedTask;
+    }
+}
+{{- end }}

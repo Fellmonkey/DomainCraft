@@ -125,6 +125,22 @@ public class {{ .Entity.Name }}Repository : I{{ .Entity.Name }}Repository
             var scopeUserId = query.ScopeUserId;
             source = source.Where(e => (query.OwnerOnly && ({{ $ownerExpr }})) || (query.ScopeOnly && ({{ $scopeExpr }})));
         }
+{{- if .Entity.EagerLoadRelations }}
+        if (!string.IsNullOrEmpty(query.Include))
+        {
+            // Unknown include names are client errors (400 via the controller's
+            // FormatException mapping), like unknown filter fields — silently
+            // ignoring them would hide typos and drift between bridges.
+            var knownIncludes = new[] { {{- range $i, $r := .Entity.EagerLoadRelations }}{{ if $i }}, {{ end }}"{{ $r.FieldName | camelcase }}"{{- end }} };
+            foreach (var includeName in query.Include.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!knownIncludes.Contains(includeName, StringComparer.OrdinalIgnoreCase))
+                {
+                    throw new FormatException($"Unknown include '{includeName}'");
+                }
+            }
+        }
+{{- end }}
 {{- range .Entity.EagerLoadRelations }}
 {{- if .IsMany }}
         if (query.ShouldInclude("{{ .FieldName | camelcase }}"))

@@ -83,7 +83,7 @@ _passwordHasher.HashPassword({{ literalValue $dbType $value }})
 {{- define "scopeGuard" -}}
 {{- $plan := .Plan -}}
 {{- $var := .Var -}}
-{{- if gt (len $plan.Roles) 0 }}!_permissionService.HasAnyRole(new[] { {{- range $i, $r := $plan.Roles }}{{ if $i }}, {{ end }}"{{ $r }}"{{- end }} }) && {{ end }}!await _service.IsInScopeAsync({{ $var }}, GetCurrentUserId()){{- end -}}
+{{- if gt (len $plan.Roles) 0 }}!_permissionService.HasAnyRole(new[] { {{- range $i, $r := $plan.Roles }}{{ if $i }}, {{ end }}"{{ $r }}"{{- end }} }) && {{ end }}{{- if $plan.HasOwner }}!_permissionService.IsOwner({{ $var }}) && {{ end }}!await _service.IsInScopeAsync({{ $var }}, GetCurrentUserId()){{- end -}}
 
 {{- /* validationAttributes emits C# validation attributes from the CORE's normalized
      validation rules (Field.ValidationRules()). The core has already classified
@@ -227,7 +227,7 @@ _passwordHasher.HashPassword({{ literalValue $dbType $value }})
             {{ .Name | pascalcase }} = {{ literalDefault .DatabaseType }},
 {{- else if .IsText }}
 {{- if .HasValidation "email" }}
-            {{ .Name | pascalcase }} = "test@example.com",
+            {{ .Name | pascalcase }} = $"test_{Guid.NewGuid():N}@example.com",
 {{- else if .HasValidation "url" }}
             {{ .Name | pascalcase }} = "https://example.com",
 {{- else if .DefaultValue }}

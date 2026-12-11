@@ -89,7 +89,7 @@ public partial class ApiTests
 {{- template "testHttpRequestBody" (dict "Entity" . "Suffix" "") }}
         };
 
-        var response = await _client.PostAsJsonAsync("/api/{{ .NamePlural | lowercase }}", request);
+        var response = await _client.PostAsJsonAsync("/api/{{ .NamePlural | lowercase }}", request, _jsonOptions);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 {{- else if not $createPublic }}
