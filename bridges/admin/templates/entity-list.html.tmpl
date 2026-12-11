@@ -16,6 +16,26 @@
         alert: { show: false, message: '', type: 'success' }, relatedData: {}, fileNames: {},
         selectedIds: [], viewItem: null,
         search: '', page: 1, pageSize: {{ $defaultPageSize }}, pageInput: 1, totalCount: 0,
+        hasLoaded: false, focusedId: '', relCache: {}, relLabelsLoaded: false,
+        RELATIONS: {
+          {{- $firstRel := true -}}
+          {{- range $r := .Entity.RelationsOut -}}
+          {{- if and $r.TargetEntity (not $r.IsMany) -}}
+          {{- $hasName := false -}}{{- $hasTitle := false -}}{{- $hasEmail := false -}}{{- $hasSlug := false -}}
+          {{- range $tf := $r.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasName = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitle = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmail = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlug = true }}{{ end -}}
+          {{- end -}}
+          {{- $labelField := "" -}}
+          {{- if $hasName }}{{ $labelField = "name" }}{{ else if $hasTitle }}{{ $labelField = "title" }}{{ else if $hasEmail }}{{ $labelField = "email" }}{{ else if $hasSlug }}{{ $labelField = "slug" }}{{ end -}}
+          {{- if not $firstRel }},{{ end -}}
+          {{- $firstRel = false }}
+          '{{ $r.FieldName }}': { target: '{{ $r.TargetEntity.NamePlural | lowercase }}', labelField: {{ if $labelField }}'{{ $labelField }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+        },
         filters: {
           {{- $firstFilter := true -}}
           {{- range $f := .Entity.Fields -}}
@@ -46,6 +66,76 @@
           if (['pending', 'draft', 'trialing', 'in_progress', 'processing', 'shipped', 'review'].includes(s)) return 'b-warning';
           if (['cancelled', 'canceled', 'failed', 'past_due', 'overdue', 'rejected'].includes(s)) return 'b-danger';
           return 'b-neutral';
+        },
+
+        shortId(id) {
+          const s = String(id == null ? '' : id);
+          return s.length > 8 ? s.slice(0, 8) + '…' : s;
+        },
+
+        fkLabel(item, field) {
+          if (!item || item[field] == null || item[field] === '') return '';
+          const named = item[field + 'Name'];
+          if (named) return String(named);
+          const meta = (this.RELATIONS || {})[field];
+          const id = String(item[field]);
+          const cached = meta ? (this.relCache[meta.target] || {})[id] : '';
+          if (cached) return cached;
+          return this.shortId(id);
+        },
+
+        fkHref(field, id) {
+          const meta = (this.RELATIONS || {})[field];
+          if (!meta || id == null || id === '') return '#';
+          return meta.target + '.html?focus=' + encodeURIComponent(String(id));
+        },
+
+        async loadRelationLabels() {
+          if (this.relLabelsLoaded) return;
+          this.relLabelsLoaded = true;
+          const metas = Object.values(this.RELATIONS || {});
+          if (!metas.length) return;
+          const byTarget = {};
+          for (const m of metas) { if (m.target && !byTarget[m.target]) byTarget[m.target] = m; }
+          const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+          await Promise.all(Object.entries(byTarget).map(async ([target, meta]) => {
+            const map = {};
+            try {
+              const r = await Alpine.store('auth').api(base + '/' + target + '?page=1&pageSize=100');
+              if (r && r.ok) {
+                const d = await r.json();
+                const rows = Array.isArray(d) ? d : (d.items || []);
+                for (const row of rows) {
+                  const rid = row.id ?? row.Id;
+                  if (rid == null) continue;
+                  let label = '';
+                  if (meta.labelField) {
+                    label = row[meta.labelField] ?? row[meta.labelField.charAt(0).toUpperCase() + meta.labelField.slice(1)] ?? '';
+                  }
+                  if (label == null || label === '') label = this.shortId(rid);
+                  map[String(rid)] = String(label);
+                }
+              }
+            } catch(e) { }
+            this.relCache[target] = map;
+          }));
+        },
+
+        async handleFocus() {
+          const fid = new URLSearchParams(window.location.search).get('focus');
+          if (!fid) return;
+          let item = this.items.find(i => String(i.id ?? i.Id ?? '') === String(fid));
+          if (!item) {
+            try {
+              const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+              const r = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}/' + encodeURIComponent(fid));
+              if (r && r.ok) item = await r.json();
+            } catch(e) { }
+          }
+          if (!item) return;
+          this.focusedId = String(fid);
+          this.openView(item);
+          setTimeout(() => { if (this.focusedId === String(fid)) this.focusedId = ''; }, 2000);
         },
 
         fmtDate(v) {
@@ -94,7 +184,9 @@
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
           {{- end }}
-          await this.loadRelated(); await this.load();
+          await Promise.all([this.loadRelated(), this.loadRelationLabels()]);
+          await this.load();
+          await this.handleFocus();
         },
 
         async loadRelated() {
@@ -129,6 +221,7 @@
                 if (typeof d.pageSize === 'number' && d.pageSize > 0) this.pageSize = d.pageSize;
               }
               this.pageInput = this.page;
+              this.hasLoaded = true;
             }
             else { this.loadError = 'Could not load rows (HTTP ' + (r ? r.status : 'network') + ').'; }
           } catch(e) { this.loadError = 'Could not load rows: ' + e.message; }
@@ -169,7 +262,7 @@
         },
 
         closeView() {
-          this.viewItem = null;
+          this.viewItem = null; this.focusedId = '';
           const el = document.getElementById('viewModal');
           if (el) { const m = zUIkit.modal(el); if (m) m.hide(); }
         },
@@ -180,13 +273,14 @@
         },
 
         viewDefs() {
+          const self = this;
           const esc = (v) => { v = (v == null ? '' : String(v)); return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
           const fd = (v) => v ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v)) : '-';
           return [
             {{- range .Entity.Fields }}
             {{- if and (not (.IsFeatureField)) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
             {{- if .IsRelation }}
-            { label: '{{ humanize .NavigationName | title }}', html: (it) => it.{{ .Name }}Name || it.{{ .Name }} ? esc(it.{{ .Name }}Name || it.{{ .Name }}) : '-' },
+            { label: '{{ humanize .NavigationName | title }}', html: (it) => { const id = it.{{ .Name }}; if (!id) return ''; return '<a class="dc-badge b-neutral" style="text-decoration: none;" href="' + esc(self.fkHref('{{ .Name }}', id)) + '"><span class="dc-badge-dot"></span>' + esc(self.fkLabel(it, '{{ .Name }}')) + '</a>'; } },
             {{- else if .IsBoolean }}
             { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-badge b-success"><span class="dc-badge-dot"></span>Yes</span>' : '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>No</span>' },
             {{- else if .IsArray }}
@@ -212,7 +306,7 @@
             {{- range .Entity.Fields }}
             {{- if and (not (.IsFeatureField)) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
             {{- if .IsRelation }}
-            { label: '{{ humanize .NavigationName | title }}', val: (it) => it.{{ .Name }}Name || it.{{ .Name }} || '' },
+            { label: '{{ humanize .NavigationName | title }}', val: (it) => it.{{ .Name }} ? this.fkLabel(it, '{{ .Name }}') : '' },
             {{- else if .IsArray }}
             { label: '{{ humanize .Name | title }}', val: (it) => Array.isArray(it.{{ .Name }}) ? it.{{ .Name }}.join('; ') : (it.{{ .Name }} ?? '') },
             {{- else if .IsJson }}
@@ -293,7 +387,7 @@
 
       {{ template "alert" . }}
 
-      <template x-if="loading">
+      <template x-if="loading && !hasLoaded">
         <div class="data-card" style="padding: 1rem; display: flex; flex-direction: column; gap: 8px;" aria-busy="true" aria-label="Loading rows">
           <div class="dc-skel-row"></div>
           <div class="dc-skel-row"></div>
@@ -303,21 +397,28 @@
         </div>
       </template>
 
-      <template x-if="!loading && loadError">
+      <template x-if="!loading && loadError && !hasLoaded">
         <div class="dc-error" role="alert">
           <span x-text="loadError"></span>
           <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
         </div>
       </template>
 
-      <template x-if="!loading && !loadError">
+      <template x-if="hasLoaded">
         <div class="data-card">
+          <template x-if="loadError">
+            <div class="dc-error" role="alert" style="margin: 12px 16px 0;">
+              <span x-text="loadError"></span>
+              <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
+            </div>
+          </template>
           <div class="dc-toolbar">
             <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
               <label class="dc-search" style="width: 260px;">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
                 <input type="search" placeholder="Search" aria-label="Search rows" x-model="search" @input.debounce.400ms="page = 1; load()">
               </label>
+              <span x-show="loading && hasLoaded" x-cloak aria-live="polite" style="color: var(--dc-text-3); font-size: 0.8125rem; white-space: nowrap;">Updating…</span>
               {{- range $f := .Entity.Fields }}
               {{- if and (not ($f.IsFeatureField)) (not $f.IsHidden) (not $f.IsArray) $f.IsEnum (not $f.IsRelation) }}
               <span class="dc-section-label">{{ humanize $f.Name | title }}</span>
@@ -358,8 +459,8 @@
           </template>
 
           <template x-if="items.length > 0">
-            <div style="overflow-x: auto;">
-              <table class="dc-table" style="min-width: 100%;">
+            <div style="overflow-x: auto; width: 100%; transition: opacity 150ms ease-out;" :style="loading && hasLoaded ? { opacity: 0.55 } : { opacity: 1 }">
+              <table class="dc-table" style="width: 100%;">
                 <thead>
                   <tr>
                     <th><input type="checkbox" :checked="allSelected()" @change="toggleAll()" style="cursor: pointer;" aria-label="Select all rows on this page"></th>
@@ -377,12 +478,16 @@
                 </thead>
                 <tbody>
                   <template x-for="item in items" :key="item.id || item.Id">
-                    <tr>
+                    <tr style="transition: background-color 150ms ease-out;" :style="focusedId && String(item.id ?? item.Id ?? '') === focusedId ? { backgroundColor: 'var(--dc-surface-2)' } : {}">
                       <td><input type="checkbox" :checked="isSelected(item)" @change="toggleSelect(item)" style="cursor: pointer;"></td>
                       {{- range .Entity.Fields }}
                       {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
                       {{- if .IsRelation }}
-                      <td x-text="item.{{ .Name }}Name || item.{{ .Name }}"></td>
+                      <td>
+                        <template x-if="item.{{ .Name }}">
+                          <a class="dc-badge b-neutral" style="text-decoration: none;" :href="fkHref('{{ .Name }}', item.{{ .Name }})"><span class="dc-badge-dot"></span><span x-text="fkLabel(item, '{{ .Name }}')"></span></a>
+                        </template>
+                      </td>
                       {{- else if .IsBoolean }}
                       <td><span class="dc-badge b-success" x-show="item.{{ .Name }}"><span class="dc-badge-dot"></span>Yes</span><span class="dc-badge b-neutral" x-show="!item.{{ .Name }}"><span class="dc-badge-dot"></span>No</span></td>
                       {{- else if .IsArray }}

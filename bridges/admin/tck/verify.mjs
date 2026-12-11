@@ -241,6 +241,49 @@ for (const page of ["index.html", "auth.html", "database.html", "storage.html", 
   ok(html.includes("dc-cmdk"), `${page}: dc-cmdk present`);
 }
 
+// --- 9. Refresh without flicker, full-width table, FK badge links ------------
+// Skeleton only before first load; repeat loads keep rows visible (dimmed,
+// "Updating…" in the toolbar) and surface failures as a banner over the
+// kept rows. The content column carries no max-width, the table no
+// min-width:100%, and single FK cells link to the target page with
+// ?focus=<id> (badge label from the generated RELATIONS map).
+for (const [page, field, target, labelField] of [
+  ["products.html", "categoryId", "categories", "name"],
+  ["products.html", "supplierId", "users", "email"],
+  ["orders.html", "userId", "users", "email"],
+  ["reviews.html", "productId", "products", "title"],
+  ["reviews.html", "userId", "users", "email"],
+  ["categories.html", "parentId", "categories", "name"],
+]) {
+  const html = readPage(page);
+  const re = new RegExp(`'${field}':\\s*\\{\\s*target:\\s*'${target}',\\s*labelField:\\s*'${labelField}'`);
+  ok(re.test(html), `${page}: RELATIONS maps ${field} to ${target} (labelField ${labelField})`);
+  ok(html.includes(`fkHref('${field}'`), `${page}: ${field} cell links via fkHref('${field}')`);
+}
+const paymentsPage = readPage("payments.html");
+ok(
+  /'orderId':\s*\{\s*target:\s*'orders',\s*labelField:\s*null\s*\}/.test(paymentsPage),
+  "payments.html: RELATIONS maps orderId to orders with labelField null (no label field on Order)",
+);
+const usersPage = readPage("users.html");
+ok(/RELATIONS:\s*\{/.test(usersPage), "users.html: RELATIONS map emitted (empty, no single FKs)");
+for (const page of ["products.html", "orders.html", "reviews.html"]) {
+  const html = readPage(page);
+  ok(html.includes("hasLoaded"), `${page}: hasLoaded flag present`);
+  ok(html.includes("loading && !hasLoaded"), `${page}: skeletons gated on primary load only`);
+  ok(html.includes("Updating…"), `${page}: Updating indicator present`);
+  ok(html.includes("opacity: 0.55"), `${page}: table dims to opacity 0.55 while updating`);
+  ok(html.includes(".html?focus="), `${page}: FK href carries ?focus=`);
+  ok(html.includes("get('focus')"), `${page}: focus param read on load`);
+  ok(html.includes("focusedId"), `${page}: focused row state present`);
+  ok(!/min-width:\s*100%/.test(html), `${page}: table carries no min-width:100%`);
+  ok(/\.dc-table\s*\{[^}]*width:\s*100%/.test(html), `${page}: .dc-table width is 100%`);
+}
+const mainRule = index.match(/\.main-content \{([^}]*margin-left[^}]*)\}/);
+ok(!!mainRule, "index.html: .main-content layout rule found");
+ok(mainRule && !mainRule[1].includes("max-width"), ".main-content carries no max-width (full-width column)");
+ok(mainRule && /flex:\s*1/.test(mainRule[1]), ".main-content flexes to the available width");
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
 console.log("✓ CERTIFIED — admin-alpine bridge honors the static contract");

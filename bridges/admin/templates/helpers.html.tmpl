@@ -459,6 +459,9 @@
   /* ---------- Main column ---------- */
   .main-content {
     margin-left: var(--dc-sidebar-w);
+    flex: 1 1 0%;
+    min-width: 0;
+    box-sizing: border-box;
     min-height: 100dvh;
     padding: calc(var(--dc-topbar-h) + 24px) 32px 48px;
     background: var(--dc-canvas);
@@ -579,7 +582,7 @@
   }
 
   /* ---------- Table ---------- */
-  .dc-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--dc-text); }
+  .dc-table { width: 100%; box-sizing: border-box; border-collapse: collapse; font-size: 13px; color: var(--dc-text); }
   .dc-table th {
     height: 36px;
     padding: 0 16px;
@@ -703,6 +706,8 @@
 
   /* ---------- Cards and stats ---------- */
   .data-card {
+    width: 100%;
+    box-sizing: border-box;
     background: var(--dc-surface);
     border: 1px solid var(--dc-border);
     border-radius: var(--dc-radius);
