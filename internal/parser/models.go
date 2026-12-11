@@ -53,6 +53,11 @@ type ProjectConfig struct {
 	// events in the same transaction as the change (relay + handlers);
 	// without it, event_sourced entities just publish post-commit.
 	Events *EventsConfig `yaml:"events" json:"events,omitempty"`
+	// RuntimeConfig marks values and secrets as runtime-managed (admin UI /
+	// environment) instead of declared in domain.yaml, and expands the OAuth
+	// provider menu to the full specmeta dictionary. Structure stays in YAML;
+	// values never enter domain.yaml.
+	RuntimeConfig bool `yaml:"runtime_config" json:"runtime_config,omitempty"`
 }
 
 // EventsConfig declares eventing behaviour in core terms.

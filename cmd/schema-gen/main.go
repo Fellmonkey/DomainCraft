@@ -116,6 +116,7 @@ func schemaDefs() map[string]any {
 			"events": map[string]any{
 				"$ref": "#/$defs/EventsConfig",
 			},
+			specmeta.ProjectRuntimeConfig: map[string]any{"type": "boolean", "description": "Values and secrets are managed at runtime (environment today, admin UI next), never declared in domain.yaml; expands the OAuth provider menu to every known provider (default: false)"},
 		}, []string{"name"}, ""),
 		"CacheConfig": objectDef("CacheConfig", map[string]any{
 			"enabled":           map[string]any{"type": "boolean"},
