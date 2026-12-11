@@ -300,6 +300,7 @@ func Build(schema *parser.ParsedSchema) (*Project, error) {
 
 	// Pass 2b: reconcile one-to-many
 	reconcileOneToMany(irProject.Entities, relationIndex)
+	detectExplicitJoins(irProject.Entities)
 
 	// Pass 2c: resolve inverse navigation names
 	resolveInverseNavs(irProject.Entities, relationIndex)

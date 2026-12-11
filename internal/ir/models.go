@@ -542,6 +542,15 @@ type Relation struct {
 	// target's field is "orderId" so the navigation is "Order" (not "OrderId").
 	// Bridges use this to render WithOne(e => e.Order) correctly.
 	PairNavigationName string
+
+	// JoinEntity is set when a many-to-many relation is materialized through
+	// an explicit join entity declared in the domain (e.g. ProductTag with
+	// FKs to Product and Tag) instead of a bridge-invented join table.
+	// JoinLeftField / JoinRightField are the join entity's FK field names
+	// pointing at this relation's entity / target entity respectively.
+	JoinEntity     string
+	JoinLeftField  string
+	JoinRightField string
 }
 
 // Index represents an index.

@@ -119,6 +119,76 @@ func reconcileOneToMany(entities []Entity, index map[string]*relationIndex) {
 	}
 }
 
+// detectExplicitJoins (Pass 2b2) finds many-to-many relations materialized
+// through an explicit join entity: an entity whose only relations are two
+// single FKs to two distinct entities (ProductTag -> Product + Tag). Such
+// a relation must map through that entity (UsingEntity<J>), not through a
+// bridge-invented shadow join table — otherwise rows written through the
+// join entity's CRUD never appear in the navigation. Ambiguous candidates
+// (two join entities for the same pair) are left implicit.
+func detectExplicitJoins(entities []Entity) {
+	type joinInfo struct {
+		entity string
+		byTarget map[string]string // target entity name -> FK field on the join entity
+	}
+	joins := make(map[string]joinInfo)
+	ambiguous := make(map[string]bool)
+	for i := range entities {
+		j := &entities[i]
+		var singles []Relation
+		for _, rel := range j.RelationsOut {
+			if !rel.IsMany && rel.TargetEntity != nil {
+				singles = append(singles, rel)
+			}
+		}
+		if len(singles) != 2 {
+			continue
+		}
+		a, b := singles[0].TargetEntity.Name, singles[1].TargetEntity.Name
+		if a == b || a == j.Name || b == j.Name {
+			continue
+		}
+		key := pairKey(a, b)
+		if prev, exists := joins[key]; exists && prev.entity != j.Name {
+			ambiguous[key] = true
+			continue
+		}
+		joins[key] = joinInfo{entity: j.Name, byTarget: map[string]string{
+			a: singles[0].FieldName,
+			b: singles[1].FieldName,
+		}}
+	}
+	for key := range ambiguous {
+		delete(joins, key)
+	}
+	if len(joins) == 0 {
+		return
+	}
+	for i := range entities {
+		entity := &entities[i]
+		for j := range entity.RelationsOut {
+			rel := &entity.RelationsOut[j]
+			if !rel.IsMany || rel.TargetEntity == nil || rel.RelationType != specmeta.RelationTypeManyToMany {
+				continue
+			}
+			info, ok := joins[pairKey(entity.Name, rel.TargetEntity.Name)]
+			if !ok {
+				continue
+			}
+			rel.JoinEntity = info.entity
+			rel.JoinLeftField = info.byTarget[entity.Name]
+			rel.JoinRightField = info.byTarget[rel.TargetEntity.Name]
+		}
+	}
+}
+
+func pairKey(a, b string) string {
+	if a < b {
+		return a + "|" + b
+	}
+	return b + "|" + a
+}
+
 // resolveInverseNavs (Pass 2c) resolves each forward relation's inverse-navigation
 // name to the actual collection on the target entity. For OrderItem→Order the
 // inverse should be "Items" (Order's forward nav), not the computed "OrderItems".
