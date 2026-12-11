@@ -48,6 +48,26 @@
           this.loading = false;
         },
 
+        async uploadFile(field, event) {
+          const file = event.target.files && event.target.files[0];
+          if (!file) return;
+          const formData = new FormData();
+          formData.append('file', file);
+          try {
+            const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+            const r = await Alpine.store('auth').upload(base + '/files/upload', formData);
+            if (r && r.ok) {
+              const d = await r.json();
+              this.form[field] = d.key;
+              this.alert = { show: true, message: 'Uploaded: ' + (d.fileName || file.name), type: 'success' };
+            } else {
+              const e = r ? await r.json().catch(() => ({})) : {};
+              this.alert = { show: true, message: e.message || 'Upload failed', type: 'error' };
+              event.target.value = '';
+            }
+          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; }
+        },
+
         async save() {
           this.saving = true; this.alert.show = false;
           const p = {};

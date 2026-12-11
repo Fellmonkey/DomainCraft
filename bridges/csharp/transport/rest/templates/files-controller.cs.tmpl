@@ -5,9 +5,22 @@
  * </auto-generated>
  */
 {{- $proj := .Project.Name | pascalcase }}
+{{- $roleProp := "" }}
+{{- $hasAdminRole := false }}
+{{- if .Project.Auth }}
+{{- range .Project.Auth.Roles }}{{ if eq . "Admin" }}{{ $hasAdminRole = true }}{{ end }}{{ end }}
+{{- if .Project.AuthEntity }}
+{{- range .Project.AuthEntity.Fields }}
+{{- if and (not .IsPrimary) (not .IsRelation) (eq (.Name | lower) "role") }}{{ $roleProp = .Name | pascalcase }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+{{- if .Project.HasAuth }}
+using System.Security.Claims;
+{{- end }}
 using Asp.Versioning;
 using {{ $proj }}.Application.Storage;
 
@@ -18,6 +31,11 @@ namespace {{ $proj }}.WebApi.Controllers;
 /// stores the bytes under a generated key through IStorageService; the key
 /// (not the bytes) is what a file field holds, so clients upload first and
 /// then send the returned key in the entity create/update body.
+/// With auth enabled, uploads are prefixed with the uploader's id
+/// ("u{ownerId}_...") and only the owner (or an Admin) may download or
+/// delete them. Keys without the prefix predate ownership (or were written
+/// by services directly): any authenticated user may download them, only an
+/// Admin may delete them.
 /// </summary>
 [ApiController]
 {{- if .Project.HasVersioning }}
@@ -37,7 +55,9 @@ public class FilesController : ControllerBase
 
     /// <summary>
     /// Upload one file (multipart/form-data, field "file", max 10 MB). The
-    /// stored key is "{guid:N}{sanitized-extension}".
+    /// stored key is "{guid:N}{sanitized-extension}", prefixed with
+    /// "u{ownerId}_" when auth is enabled so later accesses can be
+    /// ownership-checked.
     /// </summary>
 {{- if .Project.HasAuth }}
     [Authorize]
@@ -55,7 +75,17 @@ public class FilesController : ControllerBase
         }
 
         var ext = SanitizedExtension(file.FileName);
+{{- if .Project.HasAuth }}
+        var userId = CurrentUserId();
+        if (userId == null)
+        {
+            return Unauthorized(new { code = "UNAUTHORIZED", message = "Authentication required" });
+        }
+
+        var key = $"u{SanitizeUserId(userId)}_{Guid.NewGuid():N}{ext}";
+{{- else }}
         var key = $"{Guid.NewGuid():N}{ext}";
+{{- end }}
         await using var stream = file.OpenReadStream();
         await _storage.PutAsync(key, stream, file.ContentType, HttpContext.RequestAborted);
         _logger.LogInformation("Uploaded file {Key} ({Size} bytes)", key, file.Length);
@@ -75,6 +105,13 @@ public class FilesController : ControllerBase
         {
             return BadRequest(new { code = "INVALID_KEY", message = "Invalid storage key" });
         }
+{{- if .Project.HasAuth }}
+
+        if (!CanAccessKey(key, isDelete: false))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { code = "FORBIDDEN", message = "This file belongs to another user" });
+        }
+{{- end }}
 
         var stored = await _storage.GetAsync(key, HttpContext.RequestAborted);
         if (stored == null)
@@ -99,11 +136,60 @@ public class FilesController : ControllerBase
         {
             return BadRequest(new { code = "INVALID_KEY", message = "Invalid storage key" });
         }
+{{- if .Project.HasAuth }}
+
+        if (!CanAccessKey(key, isDelete: true))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { code = "FORBIDDEN", message = "This file belongs to another user" });
+        }
+{{- end }}
 
         await _storage.DeleteAsync(key, HttpContext.RequestAborted);
         return NoContent();
     }
 
+{{- if .Project.HasAuth }}
+    private string? CurrentUserId()
+        => User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+
+    // The key is a storage identifier, not a path: keep it to characters
+    // that are safe in keys, URLs and file names on every storage backend.
+    private static string SanitizeUserId(string userId)
+        => new string(userId.Select(c => char.IsLetterOrDigit(c) || c == '-' ? c : '-').ToArray());
+
+    private bool IsAdmin()
+    {
+{{- if and $roleProp $hasAdminRole }}
+        return User.FindAll(ClaimTypes.Role).Any(c => c.Value == "Admin")
+            || User.FindAll("role").Any(c => c.Value == "Admin");
+{{- else }}
+        return false;
+{{- end }}
+    }
+
+    // Prefixed keys ("u{ownerId}_...") belong to the owner captured at upload
+    // time; an Admin bypasses the check. Unprefixed keys cannot be attributed
+    // (written before ownership existed, or by services directly): downloads
+    // stay open to any authenticated user, deletes are Admin-only.
+    private bool CanAccessKey(string key, bool isDelete)
+    {
+        var separator = key.IndexOf('_');
+        if (separator > 1 && key[0] == 'u')
+        {
+            var owner = key.Substring(1, separator - 1);
+            var userId = CurrentUserId();
+            if (userId != null && string.Equals(owner, SanitizeUserId(userId), StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            return IsAdmin();
+        }
+
+        return !isDelete || IsAdmin();
+    }
+
+{{- end }}
     // Keep only [a-z0-9.] from the original extension, at most 10 characters;
     // anything else (or a bare dot) becomes no extension at all.
     private static string SanitizedExtension(string? fileName)
