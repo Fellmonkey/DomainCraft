@@ -113,6 +113,14 @@ var DefaultRegistry = []RegistryEntry{
 		GitHub:      "DomainCraft/domaincraft-bridge-vue",
 		Path:        "typescript/vue",
 	},
+	{
+		ID:          "go-rest",
+		Name:        "Go REST",
+		Description: "Go backend — net/http + pgx + goose migrations, JWT auth, same wire/query contract as csharp-rest (single bridge)",
+		Language:    "Go",
+		GitHub:      "DomainCraft/domaincraft-bridge-go",
+		Path:        "go/rest",
+	},
 }
 
 // Registry provides lookup methods over a set of bridge entries.

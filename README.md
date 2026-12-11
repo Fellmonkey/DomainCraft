@@ -140,7 +140,7 @@ matrix and query grammar — so the agent builds UI instead of guessing. See
 | **Auth providers** | `auth.providers: [google, github]` alongside JWT login — same token issued, account find-or-created, callback redirects to the SPA; credentials stay in env/user-secrets. Opt-in `auth.endpoints.verify/reset` add email verification and password reset (stateless HMAC tokens) |
 | **Jobs & email** | `project.jobs` recurring cron jobs (handler scaffolded once, never overwritten); `project.email.provider: log\|smtp` |
 | **Deploy** | `project.deploy.target: docker\|fly\|railway\|render` presets; `domaincraft deploy` runs the preset command |
-| **Bridges** | C# (domain → EF Core → REST), TypeScript (core → React), Appwrite, admin panel via `--admin` |
+| **Bridges** | C# (domain → EF Core → REST), Go (single REST bridge), TypeScript (core → React/Vue), Appwrite, admin panel via `--admin` |
 | **Migrations** | `old_name` renames produce a core plan; C#/EF Core renders data-preserving `RenameTable`/`RenameColumn`. Other targets get the plan, no bridge artifact yet; `--prune` applies file cleanup and runs bridge migrations best-effort |
 
 Full language: [domain.yaml reference](https://fellmonkey.github.io/domaincraft-site/docs/reference/language/)
@@ -191,6 +191,7 @@ domaincraft generate --bridge csharp-rest --replace persistence=bridges/csharp/p
 | `react-rest` | `framework` — `extends: ts-core` | TanStack Query + auth |
 | `appwrite` | — | Appwrite TablesDB (`appwrite.config.json`) |
 | `admin-alpine` | — | Static admin (`--admin`) |
+| `go-rest` | `transport` | Go REST backend (net/http + pgx + goose migrations) |
 
 Official bridges ship in `bridges/` and are embedded into the binary as the default; `--update-bridges` refreshes them with a contract-version gate. Community bridges are cached in `~/.domaincraft/bridges/`. Full registry: [Bridges](https://fellmonkey.github.io/domaincraft-site/docs/reference/bridges/).
 

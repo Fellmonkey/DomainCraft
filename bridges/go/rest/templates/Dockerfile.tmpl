@@ -1,0 +1,12 @@
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY . .
+RUN go mod tidy && CGO_ENABLED=0 go build -trimpath -o /out/server ./cmd/server
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates wget
+WORKDIR /app
+COPY --from=build /out/server /server
+EXPOSE {{ if .Project.Deploy.Port }}{{ .Project.Deploy.Port }}{{ else }}8080{{ end }}
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 CMD wget -qO- http://localhost:{{ if .Project.Deploy.Port }}{{ .Project.Deploy.Port }}{{ else }}8080{{ end }}/health/live || exit 1
+ENTRYPOINT ["/server"]

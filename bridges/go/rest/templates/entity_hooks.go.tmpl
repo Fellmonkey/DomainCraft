@@ -1,0 +1,50 @@
+/*
+ * DomainCraft scaffold — generated ONCE, then owned by you.
+ * Regeneration never overwrites this file. Implement the {{ .Entity.Name }}
+ * hooks here; the generated store calls them around create/update/delete.
+ * Return a *store.HookError (or any error) from a Before hook to reject the
+ * operation with HTTP 400 HOOK_REJECTED.
+ */
+package hooks
+
+import (
+	"context"
+
+	"{{ .Project.Name | lower }}/internal/store"
+)
+
+// {{ .Entity.Name }}Hooks is the default (no-op) developer implementation of
+// store.{{ .Entity.Name }}Hooks. Edit freely.
+type {{ .Entity.Name }}Hooks struct{}
+
+func ({{ .Entity.Name }}Hooks) OnBeforeCreate(ctx context.Context, e *store.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnAfterCreate(ctx context.Context, e *store.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnBeforeUpdate(ctx context.Context, e *store.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnAfterUpdate(ctx context.Context, e *store.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnBeforeDelete(ctx context.Context, e *store.{{ .Entity.Name }}) error {
+	return nil
+}
+
+func ({{ .Entity.Name }}Hooks) OnAfterDelete(ctx context.Context, e *store.{{ .Entity.Name }}) error {
+	return nil
+}
+{{- range .Entity.Actions }}
+
+func ({{ $.Entity.Name }}Hooks) On{{ .Name | pascalcase }}Action(ctx context.Context, e *store.{{ $.Entity.Name }}, in *store.{{ $.Entity.Name }}{{ .Name | pascalcase }}Input) error {
+	// TODO: implement the {{ .Name }} action (mutate e; the generated handler
+	// persists it and records emitted events transactionally).
+	return nil
+}
+{{- end }}
