@@ -203,6 +203,16 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (*{{
 		}
 		return nil, err
 	}
+{{- if .Project.Auth.Endpoints.HasVerify }}
+	// Send the verification mail right away (same path as resend): without
+	// it a new account could never confirm its email and login would stay
+	// locked while verification is enabled. Best-effort — sendAuthEmail
+	// logs mail failures instead of returning them, so registration (the
+	// account is already committed above) still succeeds when mail fails.
+	if !s.isConfirmed(user) {
+		s.sendAuthEmail(ctx, user, authn.PurposeVerifyEmail, "Verify your email")
+	}
+{{- end }}
 	if s.Hooks != nil {
 		if err := s.Hooks.OnAfterRegister(ctx, user); err != nil && s.Logger != nil {
 			s.Logger.Error("OnAfterRegister failed", "error", err)
