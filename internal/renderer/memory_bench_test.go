@@ -51,9 +51,10 @@ func TestRenderMemoryAllocationBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	// 3595 allocs/op on Go 1.27.4 (3718 under -race). ~25% slack for patch
-	// releases; re-introducing per-call template parsing would add thousands.
-	const budget = 4700
+	// 5554 allocs/op on CI after the admin BaaS console pages (5377 local;
+	// was 3595 before them). ~25% slack for patch releases; re-introducing
+	// per-call template parsing would add thousands.
+	const budget = 7200
 	t.Logf("RenderMemory/admin: %g allocs/op (budget %g)", got, float64(budget))
 	if got > budget {
 		t.Errorf("RenderMemory allocations = %g, budget = %g", got, float64(budget))
