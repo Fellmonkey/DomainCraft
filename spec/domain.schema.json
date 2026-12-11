@@ -506,6 +506,10 @@
         "rate_limit": {
           "$ref": "#/$defs/RateLimitConfig"
         },
+        "runtime_config": {
+          "description": "Values and secrets are managed at runtime (environment today, admin UI next), never declared in domain.yaml; expands the OAuth provider menu to every known provider (default: false)",
+          "type": "boolean"
+        },
         "version": {
           "type": "string"
         },

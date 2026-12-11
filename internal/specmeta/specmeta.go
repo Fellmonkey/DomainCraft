@@ -80,6 +80,11 @@ const (
 // AuthProviders lists the supported external OAuth providers for jwt auth.
 var AuthProviders = []string{AuthProviderGoogle, AuthProviderGitHub}
 
+// ProjectRuntimeConfig is the wire name of the project.runtime_config flag:
+// values and secrets are managed at runtime (admin UI / environment), never
+// declared in domain.yaml. The JSON schema generator emits it under this name.
+const ProjectRuntimeConfig = "runtime_config"
+
 // AuthProviderSchemes maps a provider wire name to its authentication scheme
 // name (the key bridges register and challenge with).
 var AuthProviderSchemes = map[string]string{

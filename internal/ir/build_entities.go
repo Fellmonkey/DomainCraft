@@ -47,6 +47,7 @@ func applyProjectConfig(target *Project, p parser.ProjectConfig) {
 	target.Infrastructure = convertInfrastructure(p.Infrastructure)
 	target.Jobs = convertJobs(p.Jobs)
 	target.Email = convertEmailConfig(p.Email)
+	target.RuntimeConfig = p.RuntimeConfig
 	if p.Events != nil {
 		target.Events = &EventsConfig{Outbox: p.Events.Outbox}
 	}
@@ -422,6 +423,29 @@ func convertAuth(source *parser.AuthConfig, schema *parser.ParsedSchema) *AuthCo
 		if scheme := specmeta.AuthProviderScheme(name); scheme != "" {
 			providers = append(providers, OAuthProvider{Name: name, Scheme: scheme})
 		}
+	}
+	if schema != nil && schema.Project.RuntimeConfig {
+		// Runtime config expands the OAuth menu to the full dictionary so a
+		// provider enabled later in the admin UI needs no regeneration:
+		// declared providers first (deduplicated), then every remaining
+		// dictionary entry in specmeta order.
+		seen := make(map[string]bool, len(providers))
+		deduped := make([]OAuthProvider, 0, len(providers))
+		for _, provider := range providers {
+			if seen[provider.Name] {
+				continue
+			}
+			seen[provider.Name] = true
+			deduped = append(deduped, provider)
+		}
+		for _, name := range specmeta.AuthProviders {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			deduped = append(deduped, OAuthProvider{Name: name, Scheme: specmeta.AuthProviderScheme(name)})
+		}
+		providers = deduped
 	}
 
 	return &AuthConfig{

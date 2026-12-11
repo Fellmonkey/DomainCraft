@@ -104,6 +104,7 @@ const (
 	whenEvents      = "hasEvents"
 	whenAuthRefresh = "hasAuthRefresh"
 	whenFiles       = "hasFiles"
+	whenRuntimeCfg  = "hasRuntimeConfig"
 )
 
 // whenSpec is one entry of the closed `when:` vocabulary. Validation and
@@ -178,6 +179,9 @@ var whenSpecs = map[string]whenSpec{
 	}},
 	whenFiles: {eval: func(c RenderContext, _ string) bool {
 		return c.Project != nil && c.Project.HasFiles()
+	}},
+	whenRuntimeCfg: {eval: func(c RenderContext, _ string) bool {
+		return c.Project != nil && c.Project.HasRuntimeConfig()
 	}},
 }
 

@@ -81,6 +81,42 @@ entities:
 	}
 }
 
+func TestParseRuntimeConfigFlag(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		yaml string
+		want bool
+	}{
+		{"enabled", "project:\n  name: X\n  runtime_config: true\nentities:\n  User:\n    fields:\n      id: uuid [primary]\n", true},
+		{"explicitly disabled", "project:\n  name: X\n  runtime_config: false\nentities:\n  User:\n    fields:\n      id: uuid [primary]\n", false},
+		{"absent stays disabled", "project:\n  name: X\nentities:\n  User:\n    fields:\n      id: uuid [primary]\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			schema, err := ParseRawSchema([]byte(tt.yaml))
+			if err != nil {
+				t.Fatalf("ParseRawSchema() error = %v", err)
+			}
+			if schema.Project.RuntimeConfig != tt.want {
+				t.Errorf("Project.RuntimeConfig = %v, want %v", schema.Project.RuntimeConfig, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseRuntimeConfigUnknownProjectKeyRejected(t *testing.T) {
+	t.Parallel()
+	_, err := ParseRawSchema([]byte("project:\n  name: X\n  runtimeconfig: true\nentities:\n  User:\n    fields:\n      id: uuid [primary]\n"))
+	if err == nil {
+		t.Fatal("expected unknown project key error, got nil")
+	}
+	if !strings.Contains(err.Error(), "not found in type parser.ProjectConfig") {
+		t.Fatalf("error = %q, want it to name parser.ProjectConfig", err.Error())
+	}
+}
+
 func TestParseActionsAndScope(t *testing.T) {
 	t.Parallel()
 	raw, err := ParseRawSchema([]byte(`project:
