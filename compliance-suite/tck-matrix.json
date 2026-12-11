@@ -92,6 +92,15 @@
       "health_path": "/health/ready"
     },
     {
+      "id": "csharp-dapper-stub",
+      "kind": "hermetic",
+      "enabled": true,
+      "bridge": "bridges/csharp/transport/rest",
+      "replace": "persistence=bridges/csharp/persistence/dapper-stub",
+      "tck_dir": "bridges/csharp/persistence/dapper-stub/tck",
+      "script": "certify"
+    },
+    {
       "id": "csharp-core",
       "kind": "dotnet",
       "enabled": true,

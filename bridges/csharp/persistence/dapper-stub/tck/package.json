@@ -1,0 +1,10 @@
+{
+  "name": "csharp-dapper-stub-tck",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hermetic TCK for the csharp-dapper-stub bridge: certifies the --replace composition shape (stub in, EF Core out), not a buildable persistence layer.",
+  "scripts": {
+    "certify": "node verify.mjs"
+  }
+}
