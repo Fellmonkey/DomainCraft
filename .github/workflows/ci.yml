@@ -61,6 +61,13 @@ jobs:
         shell: bash
         run: GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/validate.wasm" ./cmd/wasm-validator
 
+      - name: Smoke test WASM validator exports
+        # Loads the just-built binary in Node via GOROOT's wasm_exec.js and
+        # calls every export. Needs go on PATH (setup-go) for `go env GOROOT`;
+        # node is preinstalled on the GitHub runners.
+        shell: bash
+        run: node cmd/wasm-validator/smoke.mjs "$RUNNER_TEMP/validate.wasm"
+
       - name: Test
         # Shuffles order because suites mutate package-global seams.
         # CI must never skip the bundled-bridge contract gate via local opt-out.

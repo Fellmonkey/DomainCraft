@@ -58,10 +58,16 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
       - uses: actions/setup-node@v7
+        # dotnet targets have a tck_dir but no package-lock.json.
+        if: matrix.target.kind != 'dotnet'
         with:
           node-version: '22'
           cache: 'npm'
           cache-dependency-path: ${{ matrix.target.tck_dir && format('{0}/package-lock.json', matrix.target.tck_dir) || 'bridges/typescript/core/tck/package-lock.json' }}
+      - uses: actions/setup-dotnet@v6
+        if: matrix.target.kind == 'dotnet'
+        with:
+          dotnet-version: '10.0.x'
       - name: Generate and certify
         run: bash compliance-suite/tck.sh node '${{ toJSON(matrix.target) }}'
 

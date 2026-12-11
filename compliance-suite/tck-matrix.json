@@ -81,6 +81,13 @@
           "script": "interop"
         }
       ]
+    },
+    {
+      "id": "csharp-core",
+      "kind": "dotnet",
+      "enabled": true,
+      "bridge": "bridges/csharp/core",
+      "tck_dir": "bridges/csharp/core/tck"
     }
   ]
 }
