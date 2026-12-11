@@ -158,6 +158,35 @@ func EnsureBridge(entry RegistryEntry, opts *EnsureOptions) (string, error) {
 			return "", fmt.Errorf("remove foreign bridge cache %q: %w", cacheDir, err)
 		}
 	}
+	if IsCached(entry) {
+		// An official bridge cached before this binary was built must not
+		// shadow the embedded copy this binary ships (embeddedCacheIsStale).
+		// The snapshot is taken before maybeUpdate: its probe synthesizes
+		// metadata for legacy caches, which would launder the checkout's age.
+		// A forced update (--update-bridges) runs first, though: if it applies
+		// newer content, the refreshed ClonedAt passes the re-check and the
+		// updated cache is kept. Otherwise the stale cache is dropped and the
+		// materialize/clone block below refills it from the embedded copy.
+		stale := embeddedCacheIsStale(entry)
+		if stale && (opts == nil || !opts.Force) {
+			if err := os.RemoveAll(cacheDir); err != nil {
+				return "", fmt.Errorf("remove stale bridge cache %q: %w", cacheDir, err)
+			}
+		} else {
+			if opts != nil {
+				// Cache is advisory: a failed freshness check must never break generation.
+				if err := maybeUpdate(entry, opts); err != nil {
+					warnOpts(opts, "bridge %q update check failed: %v", entry.ID, err)
+				}
+			}
+			if !stale || !embeddedCacheIsStale(entry) {
+				return cacheDir, nil
+			}
+			if err := os.RemoveAll(cacheDir); err != nil {
+				return "", fmt.Errorf("remove stale bridge cache %q: %w", cacheDir, err)
+			}
+		}
+	}
 	if !IsCached(entry) {
 		// Offline fallback: materialize the embedded copy before cloning.
 		ok, err := TryMaterializeEmbedded(entry, opts)
@@ -188,12 +217,9 @@ func EnsureBridge(entry RegistryEntry, opts *EnsureOptions) (string, error) {
 		return cacheDir, nil
 	}
 
-	if opts != nil {
-		// Cache is advisory: a failed freshness check must never break generation.
-		if err := maybeUpdate(entry, opts); err != nil {
-			warnOpts(opts, "bridge %q update check failed: %v", entry.ID, err)
-		}
-	}
+	// Reached only when a stale cache was dropped above: the block above
+	// returned for every kept cache, and the materialize/clone block returns
+	// for every refilled one.
 	return cacheDir, nil
 }
 
