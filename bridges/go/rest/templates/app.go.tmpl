@@ -97,6 +97,23 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	st := store.New(pool)
 	st.Logger = logger
 	a.Store = st
+{{- if .Project.HasRuntimeConfig }}
+	// Fail fast: encrypted runtime secrets exist but the AES key from
+	// RUNTIME_CONFIG_ENCRYPTION_KEY is missing/invalid — starting would
+	// serve undecryptable credentials. No encrypted rows yet: warn only.
+	if err := domain.ValidateRuntimeConfigKey(cfg.RuntimeConfigEncryptionKey); err != nil {
+		count, cerr := st.CountEncryptedSecrets(ctx)
+		if cerr != nil {
+			pool.Close()
+			return nil, fmt.Errorf("runtime config encryption key check: %w", cerr)
+		}
+		if count > 0 {
+			pool.Close()
+			return nil, fmt.Errorf("runtime config encryption: %d encrypted secret(s) stored but the encryption key is unusable: %w", count, err)
+		}
+		logger.Warn("runtime config encryption key is not set or invalid; storing a secret will fail until it is fixed", "error", err)
+	}
+{{- end }}
 {{- range .Project.Entities }}
 	st.{{ .Name }}Hooks = hooks.{{ .Name }}Hooks{Store: st}
 {{- end }}
@@ -161,7 +178,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		ProjectActionHooks: hooks.DefaultProjectActionHooks{},
 {{- end }}
 {{- if .Project.HasFiles }}
+{{- if .Project.HasRuntimeConfig }}
+		Storage: storage.NewRuntimeStorage(storage.NewLocal(cfg.StorageRoot), st, storage.S3Config{
+			Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+			AccessKeyID: cfg.S3AccessKeyID, SecretAccessKey: cfg.S3SecretAccessKey,
+			ForcePathStyle: cfg.S3ForcePathStyle,
+		}, cfg.RuntimeConfigEncryptionKey, logger),
+{{- else }}
 		Storage: storage.NewLocal(cfg.StorageRoot),
+{{- end }}
 {{- end }}
 {{- if .Project.HasJobs }}
 		Jobs: registry,

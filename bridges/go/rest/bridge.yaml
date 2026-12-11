@@ -46,6 +46,10 @@ templates:
     target: "internal/httpapi/jobs_admin.go"
     when: hasJobs
   - for: project
+    source: templates/integrations_admin.go.tmpl
+    target: "internal/httpapi/integrations_admin.go"
+    when: hasRuntimeConfig
+  - for: project
     source: templates/project_actions.go.tmpl
     target: "internal/httpapi/project_actions.go"
     when: hasProjectActions

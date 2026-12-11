@@ -145,3 +145,33 @@ type AuthStore interface {
 {{- end }}
 }
 {{- end }}
+{{- if .Project.HasRuntimeConfig }}
+
+// IntegrationConfigStore is the persistence port for runtime-managed
+// integration configuration (OAuth providers + S3 storage). Upserts and
+// deletes append their audit row in the same transaction; optimistic
+// locking uses each row's Version (a stale version fails the update).
+type IntegrationConfigStore interface {
+	// ListOAuthProviderConfigs returns the full provider snapshot
+	// (ordered by provider) used by the OAuth resolver cache.
+	ListOAuthProviderConfigs(ctx context.Context) ([]*OAuthProviderConfig, error)
+	// UpsertOAuthProviderConfig inserts or updates one provider row and
+	// inserts audit in one transaction.
+	UpsertOAuthProviderConfig(ctx context.Context, cfg *OAuthProviderConfig, audit *IntegrationConfigAudit) error
+	// DeleteOAuthProviderConfig deletes the provider row (absent row is a
+	// no-op) and appends audit in one transaction.
+	DeleteOAuthProviderConfig(ctx context.Context, provider string, audit *IntegrationConfigAudit) error
+	// GetStorageConfig returns the singleton storage row, or (nil, nil)
+	// when none was ever saved.
+	GetStorageConfig(ctx context.Context) (*StorageConfig, error)
+	// UpsertStorageConfig inserts or updates the singleton storage row
+	// and inserts audit in one transaction.
+	UpsertStorageConfig(ctx context.Context, cfg *StorageConfig, audit *IntegrationConfigAudit) error
+	// CountEncryptedSecrets counts provider + storage rows holding an
+	// encrypted secret (the fail-fast gate at boot).
+	CountEncryptedSecrets(ctx context.Context) (int64, error)
+	// AppendIntegrationAudit records an audit-only event (test_connection)
+	// outside a config mutation.
+	AppendIntegrationAudit(ctx context.Context, audit *IntegrationConfigAudit) error
+}
+{{- end }}
