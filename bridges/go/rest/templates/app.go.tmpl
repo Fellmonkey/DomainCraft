@@ -78,8 +78,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	if cfg.JWTExpirationMinutes <= 0 {
 		cfg.JWTExpirationMinutes = 60
 	}
-	if len(cfg.JWTSecret) < 32 {
-		return nil, fmt.Errorf("JWT_SECRET must be at least 32 characters")
+	if cfg.JWTSecret == "" || len(cfg.JWTSecret) < 32 || cfg.JWTSecret == "YourSuperSecretKeyThatIsAtLeast32CharactersLong!" {
+		return nil, fmt.Errorf("JWT_SECRET is missing, shorter than 32 characters, or the known public default shipped in earlier generated docker-compose files; set a unique JWT_SECRET")
 	}
 {{- end }}
 
