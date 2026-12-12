@@ -126,3 +126,4 @@ cmd/domaincraft/commands_snapshot_bridge_test.go::TestSnapshotBridgeRefIsStableW
 internal/contract/gitignore_test.go::TestBridgesGenerateGitignore	#28	generated apps had no .gitignore: snapshot, .env and build output landed in git by default
 internal/renderer/go_bcrypt_test.go::TestGoRestBcryptCostMatchesCSharp	#28	Go bcrypt cost 10 drifted from the C# WorkFactor 12
 internal/renderer/audit_actor_dto_test.go::TestAuditActorFieldsExcludedFromResponseProjections	#35	createdBy/updatedBy actor ids were serialized into every API response (DTO, Go entity JSON, TS types, C# /me)
+internal/renderer/go_imports_test.go::TestGoRestConditionalImports	#30	generated go-rest apps failed to compile on most minimal domains (unused imports), only kitchen-sink/OAuth shapes built
