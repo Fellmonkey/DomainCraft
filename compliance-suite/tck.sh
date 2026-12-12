@@ -24,6 +24,13 @@ output_dir() {
   if [[ -n "$out" ]]; then echo "$out"; else out="$(field "$1" tck_dir)"; [[ -n "$out" ]] || return 1; echo "$out/generated"; fi
 }
 
+# Deterministic test-only secrets (never production values): generated
+# compose files are fail-closed and refuse to interpolate without them.
+# Exported script-wide so backend-down resolves the same interpolation.
+export POSTGRES_PASSWORD="tck-postgres-password"
+export Jwt__Secret="tck-only-jwt-secret-not-for-production-32"
+export JWT_SECRET="$Jwt__Secret"
+
 generate() {
   local target="$1"
   need go
@@ -180,6 +187,7 @@ backend_up() {
   out="$(output_dir "$target")"
   url="http://127.0.0.1:$(field "$target" port 9000)$(field "$target" health_path /health/ready)"
 <<<<<<< HEAD
+<<<<<<< HEAD
   # Deterministic test-only encryption key (bytes 0..31, never a real
   # secret): the runtime-config suite section puts secrets through the
   # admin API, which requires a valid key to encrypt them.
@@ -192,6 +200,8 @@ backend_up() {
   export Jwt__Secret="tck-only-jwt-secret-not-for-production-32"
   export JWT_SECRET="$Jwt__Secret"
 >>>>>>> 14dacdd (CI: fix De Morgan lint; export test secrets for fail-closed compose in TCK)
+=======
+>>>>>>> ee4e54e (CI: SplitSeq in audit test; script-wide test secrets for compose interpolation)
   echo "backend-up: $out, waiting for $url" >&2
   (
     cd "$out"

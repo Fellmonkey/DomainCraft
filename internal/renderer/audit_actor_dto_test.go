@@ -90,7 +90,7 @@ func TestAuditActorFieldsExcludedFromResponseProjections(t *testing.T) {
 
 		for _, field := range []string{"CreatedBy", "UpdatedBy"} {
 			line := ""
-			for _, l := range strings.Split(model, "\n") {
+			for l := range strings.SplitSeq(model, "\n") {
 				if strings.Contains(l, field+" ") {
 					line = l
 					break
