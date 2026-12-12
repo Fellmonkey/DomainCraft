@@ -202,7 +202,7 @@ public static class ServiceCollectionExtensions
         // partitioned singleton; the middleware stamps the partition key into
         // HttpContext.Items before acquiring, because the partition callback
         // itself is synchronous and cannot read the request body.
-        services.AddSingleton<PartitionedRateLimiter<HttpContext, string>>(_ =>
+        services.AddSingleton<PartitionedRateLimiter<HttpContext>>(_ =>
             PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
             {
                 var partitionKey = httpContext.Items.TryGetValue(AuthRateLimitingMiddleware.PartitionKeyItem, out var value)
@@ -756,9 +756,9 @@ public sealed class AuthRateLimitingMiddleware
     };
 
     private readonly RequestDelegate _next;
-    private readonly PartitionedRateLimiter<HttpContext, string> _limiter;
+    private readonly PartitionedRateLimiter<HttpContext> _limiter;
 
-    public AuthRateLimitingMiddleware(RequestDelegate next, PartitionedRateLimiter<HttpContext, string> limiter)
+    public AuthRateLimitingMiddleware(RequestDelegate next, PartitionedRateLimiter<HttpContext> limiter)
     {
         _next = next;
         _limiter = limiter;
