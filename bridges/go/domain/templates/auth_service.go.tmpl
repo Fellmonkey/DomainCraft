@@ -383,7 +383,8 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, password string)
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 
 // Refresh rotates a refresh token: the presented token is revoked on
-// redeem and a fresh pair is issued. ok=false means invalid/expired/revoked.
+// redeem and a fresh pair is issued. ok=false means invalid/expired/revoked
+// (a revoked-token replay also revokes every token of the user in the store).
 func (s *AuthService) Refresh(ctx context.Context, raw string) (user *{{ $authType }}, accessToken string, newRefresh string, ok bool, err error) {
 	newRefresh, userPK, ok, err := s.Store.RotateRefreshToken(ctx, raw)
 	if err != nil || !ok {

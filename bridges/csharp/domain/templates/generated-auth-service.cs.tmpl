@@ -197,13 +197,20 @@ public abstract partial class AuthServiceBase : IAuthService
 {{- end }}
 
     /// <summary>
-    /// Bootstrap the first admin in one atomic operation: only succeeds while no
+    /// Bootstrap the first admin in one atomic operation (advisory-lock transaction): only succeeds while no
     /// {{ $auth | lowercase }} exists yet (returns null once anyone does), creates
     /// the user with the Admin role (or the first declared role). Safe to expose
     /// publicly — once any account exists it permanently refuses the request.
     /// </summary>
     public async Task<{{ $auth }}?> SetupFirstAdminAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        // Atomic bootstrap: the setup gate opens one transaction and takes
+        // the Postgres advisory lock (pg_advisory_xact_lock) BEFORE the
+        // existence check, so two concurrent setups serialize — the loser
+        // re-checks only after the winner commits and returns null
+        // ("already complete"). Disposing without commit (early return,
+        // hook failure) rolls back and releases the lock.
+        await using var setupTransaction = await Services.GetRequiredService<IAuthSetupGate>().BeginAsync(cancellationToken);
         if (await _repository.AnyAsync(e => true, cancellationToken))
             return null;
 
@@ -231,12 +238,6 @@ public abstract partial class AuthServiceBase : IAuthService
 {{- end }}
         };
 
-{{- if and $.Project.HasOutbox $authEventSourced }}
-        var unitOfWork = Services.GetRequiredService<IUnitOfWork>();
-        await unitOfWork.BeginAsync(cancellationToken);
-        try
-        {
-{{- end }}
         var hookResult = await OnBeforeRegisterAsync(entity, cancellationToken);
         if (hookResult.IsSuccess is false)
         {
@@ -245,15 +246,11 @@ public abstract partial class AuthServiceBase : IAuthService
         await _repository.AddAsync(entity, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
 {{- if and $.Project.HasOutbox $authEventSourced }}
-            await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
-            await unitOfWork.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            throw;
-        }
+        // The outbox row stages on the same scoped context; the gate's
+        // commit SaveChanges flushes it in this same transaction.
+        await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
 {{- end }}
+        await setupTransaction.CommitAsync(cancellationToken);
         return entity;
     }
 {{- if .Project.Auth.Endpoints.HasRefresh }}
@@ -261,7 +258,9 @@ public abstract partial class AuthServiceBase : IAuthService
     // --- refresh tokens (auth.endpoints.refresh) ---
     // Raw tokens (32 random bytes, base64url) reach the client once; only
     // their SHA-256 hash is stored (IRefreshTokenStore). Redeem revokes the
-    // presented token, so every refresh rotates it.
+    // presented token, so every refresh rotates it. Redeeming an already-
+    // revoked token is reuse: the store revokes every outstanding token
+    // of the user and still answers null (401 invalid token).
     public async Task<string> CreateRefreshTokenAsync({{ $auth }} entity, CancellationToken cancellationToken = default)
     {
 {{- if eq $authPkType "Guid" }}

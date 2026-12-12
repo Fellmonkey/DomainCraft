@@ -53,6 +53,10 @@ templates:
     target: "src/Infrastructure/Security/RefreshTokenStore.g.cs"
     when: hasAuthRefresh
   - for: project
+    source: templates/auth-setup-gate.cs.tmpl
+    target: "src/Infrastructure/Security/AuthSetupGate.g.cs"
+    when: hasAuth
+  - for: project
     source: templates/InMemoryCacheService.cs.tmpl
     target: "src/Infrastructure/Caching/InMemoryCacheService.g.cs"
     when: notHasAddon:dapr

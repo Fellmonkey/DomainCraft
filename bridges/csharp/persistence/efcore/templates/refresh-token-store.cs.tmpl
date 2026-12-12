@@ -8,6 +8,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using {{ $proj }}.Application.Security;
 using {{ $proj }}.Infrastructure.Persistence;
 
@@ -24,10 +25,12 @@ public sealed class RefreshTokenStore : IRefreshTokenStore
     private static readonly TimeSpan Lifetime = TimeSpan.FromDays(7);
 
     private readonly DomainDbContext _context;
+    private readonly ILogger<RefreshTokenStore>? _logger;
 
-    public RefreshTokenStore(DomainDbContext context)
+    public RefreshTokenStore(DomainDbContext context, ILogger<RefreshTokenStore>? logger = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
+        _logger = logger;
     }
 
     public async Task<string> CreateAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -47,15 +50,48 @@ public sealed class RefreshTokenStore : IRefreshTokenStore
 
     public async Task<Guid?> RedeemAsync(string rawToken, CancellationToken cancellationToken = default)
     {
-        var token = await FindByRawTokenAsync(rawToken, cancellationToken);
-        if (token == null || token.RevokedAt != null || token.ExpiresAt <= DateTime.UtcNow)
+        if (string.IsNullOrWhiteSpace(rawToken))
         {
             return null;
         }
-        // Rotation: the presented token is single-use.
-        token.RevokedAt = DateTime.UtcNow;
-        await _context.SaveChangesAsync(cancellationToken);
-        return token.UserId;
+        var hash = HashToken(rawToken);
+        var now = DateTime.UtcNow;
+
+        // Atomic rotation: one UPDATE guarded by revoked_at IS NULL and
+        // expires_at > now. Two concurrent redeems of the same token race
+        // on this single statement — exactly one updates the row (the
+        // other gets 0), so a token can never be redeemed twice.
+        var updated = await _context.Set<AuthRefreshToken>()
+            .Where(t => t.TokenHash == hash && t.RevokedAt == null && t.ExpiresAt > now)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), cancellationToken);
+        if (updated == 1)
+        {
+            var userId = await _context.Set<AuthRefreshToken>()
+                .Where(t => t.TokenHash == hash)
+                .Select(t => t.UserId)
+                .FirstOrDefaultAsync(cancellationToken);
+            return userId == Guid.Empty ? null : userId;
+        }
+
+        // Redeem failed. Distinguish a plain invalid/expired token from
+        // REUSE: the hash exists but the token is already revoked — a
+        // rotated-out (or logged-out) token presented again, which per
+        // OAuth BCP means possible theft. Any revoked reuse revokes every
+        // outstanding token of the user; unknown and expired-but-never-
+        // revoked tokens prove nothing and change nothing. The caller
+        // only sees null (invalid token), never the detection itself.
+        var presented = await _context.Set<AuthRefreshToken>()
+            .Where(t => t.TokenHash == hash)
+            .Select(t => new { t.UserId, t.RevokedAt, t.ExpiresAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (presented != null && presented.RevokedAt != null)
+        {
+            _logger?.LogWarning(
+                "Refresh token reuse detected for user {UserId}; revoking all refresh tokens",
+                presented.UserId);
+            await RevokeAllAsync(presented.UserId, cancellationToken);
+        }
+        return null;
     }
 
     public async Task RevokeAsync(string rawToken, CancellationToken cancellationToken = default)
@@ -71,19 +107,12 @@ public sealed class RefreshTokenStore : IRefreshTokenStore
 
     public async Task RevokeAllAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        var tokens = await _context.Set<AuthRefreshToken>()
-            .Where(t => t.UserId == userId && t.RevokedAt == null)
-            .ToListAsync(cancellationToken);
-        if (tokens.Count == 0)
-        {
-            return;
-        }
+        // Single bulk UPDATE: every token minted before this statement
+        // executes is revoked, with no read-modify-write window.
         var now = DateTime.UtcNow;
-        foreach (var token in tokens)
-        {
-            token.RevokedAt = now;
-        }
-        await _context.SaveChangesAsync(cancellationToken);
+        await _context.Set<AuthRefreshToken>()
+            .Where(t => t.UserId == userId && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), cancellationToken);
     }
 
     private async Task<AuthRefreshToken?> FindByRawTokenAsync(string rawToken, CancellationToken cancellationToken)

@@ -180,7 +180,10 @@ func (s *Store) CreateRefreshToken(ctx context.Context, userPK string) (string, 
 // RotateRefreshToken atomically revokes the presented token and mints its
 // replacement in one transaction, returning the new raw token and the
 // owning user's PK string. ok=false when the presented token is unknown,
-// expired or already revoked.
+// expired or already revoked. A presented token that exists but is
+// already revoked is REUSE (a rotated-out or logged-out token replayed —
+// possible theft): every outstanding token of the user is revoked in the
+// same transaction, while the caller still sees ok=false (invalid token).
 func (s *Store) RotateRefreshToken(ctx context.Context, raw string) (string, string, bool, error) {
 	newRaw, err := authn.NewRefreshToken()
 	if err != nil {
@@ -188,6 +191,8 @@ func (s *Store) RotateRefreshToken(ctx context.Context, raw string) (string, str
 	}
 	var userPKOut string
 	var ok bool
+	var reuseDetected bool
+	var reuseUserPKOut string
 	err = s.WithTx(ctx, func(tx DBTX) error {
 		var userPK {{ languageType $pk.DatabaseType false }}
 		err := tx.QueryRow(ctx,
@@ -196,6 +201,35 @@ func (s *Store) RotateRefreshToken(ctx context.Context, raw string) (string, str
 			 RETURNING "user_id"`, authn.HashRefreshToken(raw)).Scan(&userPK)
 		if err != nil {
 			if isNotFoundRefresh(err) {
+				// The atomic update matched nothing: unknown, expired or
+				// already revoked. Only the last is reuse — an expired
+				// but never-revoked token proves nothing about theft.
+				var reuseUserPK {{ languageType $pk.DatabaseType false }}
+				var revokedAt *time.Time
+				var expiresAt time.Time
+				lookupErr := tx.QueryRow(ctx,
+					`SELECT "user_id", "revoked_at", "expires_at" FROM "auth_refresh_tokens" WHERE "token_hash" = $1`,
+					authn.HashRefreshToken(raw)).Scan(&reuseUserPK, &revokedAt, &expiresAt)
+				if lookupErr != nil {
+					if isNotFoundRefresh(lookupErr) {
+						return nil
+					}
+					return lookupErr
+				}
+				if revokedAt == nil {
+					return nil
+				}
+				if _, execErr := tx.Exec(ctx,
+					`UPDATE "auth_refresh_tokens" SET "revoked_at" = now() WHERE "user_id" = $1 AND "revoked_at" IS NULL`,
+					reuseUserPK); execErr != nil {
+					return execErr
+				}
+{{- if or (eq $pk.DatabaseType "int") (eq $pk.DatabaseType "bigint") }}
+				reuseUserPKOut = strconv.FormatInt(reuseUserPK, 10)
+{{- else }}
+				reuseUserPKOut = reuseUserPK
+{{- end }}
+				reuseDetected = true
 				return nil
 			}
 			return err
@@ -215,6 +249,9 @@ func (s *Store) RotateRefreshToken(ctx context.Context, raw string) (string, str
 	})
 	if err != nil {
 		return "", "", false, MapPgError(err)
+	}
+	if reuseDetected && s.Logger != nil {
+		s.Logger.Warn("refresh token reuse detected; all refresh tokens revoked", "user_id", reuseUserPKOut)
 	}
 	if !ok {
 		return "", "", false, nil
