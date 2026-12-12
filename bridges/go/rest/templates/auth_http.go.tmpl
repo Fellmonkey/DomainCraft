@@ -453,7 +453,7 @@ func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request
 		d.handleStoreError(w, r, err)
 		return
 	}
-{{- if .Project.Auth.Endpoints.HasRefresh }}
+{{- if $.Project.Auth.Endpoints.HasRefresh }}
 	refresh, err := d.AuthService.Store.CreateRefreshToken(r.Context(), fmt.Sprintf("%v", user.{{ $authPk }}))
 	if err != nil {
 		d.handleStoreError(w, r, err)
