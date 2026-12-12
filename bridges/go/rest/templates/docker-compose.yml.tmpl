@@ -4,8 +4,11 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
+      # No default credentials: POSTGRES_PASSWORD and JWT_SECRET are required
+      # (fail-closed). Compose refuses to start without them — set them in your
+      # shell or a .env file (never commit real values).
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD env var is required}"
       POSTGRES_DB: {{ $dbName }}
     ports:
       - "5432:5432"
@@ -22,10 +25,12 @@ services:
     ports:
       - "{{ $port }}:{{ $port }}"
     environment:
-      DATABASE_URL: postgres://postgres:postgres@postgres:5432/{{ $dbName }}?sslmode=disable
+      DATABASE_URL: "postgres://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD env var is required}@postgres:5432/{{ $dbName }}?sslmode=disable"
       PORT: "{{ $port }}"
 {{- if .Project.HasAuth }}
-      JWT_SECRET: "YourSuperSecretKeyThatIsAtLeast32CharactersLong!"
+      # Required (fail-closed): compose refuses to start without JWT_SECRET,
+      # and the app additionally rejects known public defaults and <32 chars.
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET env var is required}"
 {{- range .Project.Auth.Providers }}
       OAUTH_{{ .Scheme | upper }}_CLIENT_ID: ""
       OAUTH_{{ .Scheme | upper }}_CLIENT_SECRET: ""

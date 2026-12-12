@@ -5,12 +5,12 @@ services:
     image: postgres:16-alpine
     container_name: {{ .Project.Name | snakecase }}-postgres
     environment:
-      # DEV-ONLY credentials. Override POSTGRES_PASSWORD (and the matching
-      # connection string below) before exposing this compose to any non-local
-      # environment.
+      # No default credentials: POSTGRES_PASSWORD is required (fail-closed).
+      # Compose refuses to start without it — set it in your shell or a .env
+      # file (never commit real values), e.g. POSTGRES_PASSWORD=<strong-random>.
       POSTGRES_DB: {{ .Project.Name }}_db
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD env var is required}"
     ports:
       - "5432:5432"
     volumes:
@@ -31,11 +31,11 @@ services:
       - "{{ .Project.Deploy.Port }}:{{ .Project.Deploy.Port }}"
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__PostgreSQL=Host=postgres;Database={{ .Project.Name }}_db;Username=postgres;Password=postgres
+      - "ConnectionStrings__PostgreSQL=Host=postgres;Database={{ .Project.Name }}_db;Username=postgres;Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD env var is required}"
 {{- if .Project.HasAuth }}
-      # DEV-ONLY JWT secret. The app fails fast at startup unless Jwt__Secret is
-      # at least 32 characters, so this must be overridden for staging/production.
-      - Jwt__Secret=YourSuperSecretKeyThatIsAtLeast32CharactersLong!
+      # No default JWT secret: Jwt__Secret is required (fail-closed) and the app
+      # additionally rejects known public defaults and secrets under 32 chars.
+      - "Jwt__Secret=${Jwt__Secret:?Jwt__Secret env var is required}"
       - Jwt__Issuer={{ .Project.Name }}
       - Jwt__Audience={{ .Project.Name | snakecase }}-api
 {{- end }}

@@ -167,9 +167,9 @@ public static class ServiceCollectionExtensions
 {{- if .Project.HasAuth }}
         // Authentication - JWT
         var jwtSecret = configuration["Jwt:Secret"] ?? throw new InvalidOperationException("JWT secret not configured");
-        if (jwtSecret.Length < 32)
+        if (string.IsNullOrEmpty(jwtSecret) || jwtSecret.Length < 32 || jwtSecret == "YourSuperSecretKeyThatIsAtLeast32CharactersLong!")
         {
-            throw new InvalidOperationException("JWT secret must be at least 32 characters (256-bit) for HS256");
+            throw new InvalidOperationException("JWT secret is missing, shorter than 32 characters (256-bit for HS256), or the known public default shipped in earlier generated docker-compose files; set a unique Jwt__Secret");
         }
         var jwtIssuer = configuration["Jwt:Issuer"] ?? "{{ .Project.Name }}";
         var jwtAudience = configuration["Jwt:Audience"] ?? "{{ .Project.Name }}-api";
@@ -180,6 +180,7 @@ public static class ServiceCollectionExtensions
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuerSigningKey = true,
+                    ValidAlgorithms = ["HS256"],
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
                     ValidateIssuer = true,
                     ValidIssuer = jwtIssuer,
