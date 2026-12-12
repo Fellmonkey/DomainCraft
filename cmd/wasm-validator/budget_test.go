@@ -11,8 +11,8 @@ import (
 // Wall-time comparisons stay in bench.yml.
 func TestExportAllocationBudgets(t *testing.T) {
 	other := strings.Replace(validYAML, "Bench", "Other", 1)
-	// Measured on Go 1.27.4: 240 / 7 / 7915 (local) allocs/op — GenerateYAML
-	// grew with the admin console v3 pages. The budgets leave ~20-30%
+	// Measured on Go 1.27.4: 240 / 7 / 9490 (local) allocs/op — GenerateYAML
+	// grew with the admin console v4 pages. The budgets leave ~20-30%
 	// slack for patch releases but catch a systematic regression.
 	cases := []struct {
 		name   string
@@ -42,7 +42,7 @@ func TestExportAllocationBudgets(t *testing.T) {
 			run: func(int) {
 				_ = GenerateYAML(validYAML, "admin-alpine", "", "")
 			},
-			budget: 9800,
+			budget: 11500,
 		},
 	}
 
