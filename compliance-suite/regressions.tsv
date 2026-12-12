@@ -118,3 +118,6 @@ generated OAuth provider-mock callback tests (bridges/csharp/transport/rest/temp
 generated file ownership tests (bridges/csharp/transport/rest/templates/tests.AuthTests.cs.tmpl)	#review	FilesController let any authenticated user download or delete any user's upload by guessing/leaking its storage key; uploads now carry an owner prefix enforced on download/delete
 internal/renderer/go_defaults_test.go::TestGoRestCreatePresetsDeclaredDefaults	#16	go-rest create rejected fields with declared defaults (status) as REQUIRED instead of applying the default
 internal/bridge/embed_freshness_test.go::TestEnsureBridgeStaleCacheFallsBackToEmbedded	#15	stale bridge cache predating this binary shadowed embedded bridges and generation emitted the raw type name file
+cmd/domaincraft/commands_snapshot_bridge_test.go::TestSnapshotBridgeRefIsStableWithoutAbsolutePath	#28	snapshot.json recorded the bridge as an absolute local path, leaking machine layout into committed generated trees
+internal/contract/gitignore_test.go::TestBridgesGenerateGitignore	#28	generated apps had no .gitignore: snapshot, .env and build output landed in git by default
+internal/renderer/go_bcrypt_test.go::TestGoRestBcryptCostMatchesCSharp	#28	Go bcrypt cost 10 drifted from the C# WorkFactor 12
