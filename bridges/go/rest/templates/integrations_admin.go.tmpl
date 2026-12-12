@@ -148,7 +148,7 @@ func (d *Deps) providerDTO(provider string, row *domain.OAuthProviderConfig) pro
 	dto := providerConfigDTO{
 		Provider:          provider,
 		Enabled:           envID != "" || envSecret != "",
-		Source:            "none",
+		Source:            "not-configured",
 		HasSecret:         envSecret != "",
 		SecretFingerprint: domain.SecretFingerprint(envSecret),
 	}
@@ -353,7 +353,9 @@ type storageConfigDTO struct {
 	Endpoint          string     `json:"endpoint"`
 	Bucket            string     `json:"bucket"`
 	Region            string     `json:"region"`
-	AccessKeyID       string     `json:"accessKeyId"`
+	AccessKeyIdMasked string     `json:"accessKeyIdMasked"`
+	HasAccessKeyId    bool       `json:"hasAccessKeyId"`
+	SecretKeyVersion  int        `json:"secretKeyVersion"`
 	HasSecret         bool       `json:"hasSecret"`
 	SecretFingerprint string     `json:"secretFingerprint"`
 	SecretUpdatedAt   *time.Time `json:"secretUpdatedAt"`
@@ -364,17 +366,18 @@ type storageConfigDTO struct {
 
 func (d *Deps) storageDTO(row *domain.StorageConfig) storageConfigDTO {
 	dto := storageConfigDTO{
-		Source:            "none",
+		Source:            "not-configured",
 		Endpoint:          d.Cfg.S3Endpoint,
 		Bucket:            d.Cfg.S3Bucket,
 		Region:            d.Cfg.S3Region,
-		AccessKeyID:       d.Cfg.S3AccessKeyID,
+		AccessKeyIdMasked: domain.MaskClientID(d.Cfg.S3AccessKeyID),
+		HasAccessKeyId:    d.Cfg.S3AccessKeyID != "",
 		HasSecret:         d.Cfg.S3SecretAccessKey != "",
 		SecretFingerprint: domain.SecretFingerprint(d.Cfg.S3SecretAccessKey),
 		ForcePathStyle:    d.Cfg.S3ForcePathStyle,
 		Enabled:           d.Cfg.S3Endpoint != "" && d.Cfg.S3Bucket != "",
 	}
-	if dto.Endpoint != "" || dto.Bucket != "" || dto.AccessKeyID != "" {
+	if dto.Endpoint != "" || dto.Bucket != "" || dto.HasAccessKeyId {
 		dto.Source = "environment"
 	}
 	if row != nil {
@@ -390,8 +393,10 @@ func (d *Deps) storageDTO(row *domain.StorageConfig) storageConfigDTO {
 			dto.Region = row.Region
 		}
 		if row.AccessKeyID != "" {
-			dto.AccessKeyID = row.AccessKeyID
+			dto.AccessKeyIdMasked = domain.MaskClientID(row.AccessKeyID)
+			dto.HasAccessKeyId = true
 		}
+		dto.SecretKeyVersion = row.SecretKeyVersion
 		dto.ForcePathStyle = row.ForcePathStyle
 		if row.SecretAccessKeyEncrypted != "" {
 			dto.HasSecret = true
@@ -643,7 +648,7 @@ func (d *Deps) testIntegrationStorage(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(testErr, storage.ErrStorageNotConfigured):
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "errorClass": "not_configured", "latencyMs": latencyMs})
 	default:
-		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "errorClass": "connection_failed", "latencyMs": latencyMs})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "errorClass": "connection_failed", "latencyMs": latencyMs})
 	}
 }
 
