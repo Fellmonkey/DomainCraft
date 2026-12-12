@@ -29,9 +29,20 @@ value  := bare | "(" bare ( "," bare )* ")"   # the list form is for `in`
   - a scalar field: `price`
   - a to-one relation hop + a scalar field on the target: `category.name`
   - a JSON field + one or more object keys: `meta.price`, `meta.a.b`
-- `value` is a bare literal. It must not contain `:`, `,`, `|`, `(` or `)`.
-  Free-text with those characters belongs to the separate `search` parameter.
+- `value` is everything after the second `:` of the term (the parser splits
+  on the first two colons only), so it may itself contain `:` — an ISO-8601
+  time `2020-01-01T00:00:00Z` or offset `+02:00`. It must not contain `,`,
+  `|`, `(` or `)` outside the parenthesized `in` list. Free-text with those
+  characters belongs to the separate `search` parameter.
 - `in` takes a parenthesized, comma-separated list: `status:in:(Active,Pending)`.
+- Feature fields (`createdBy`, `updatedBy`, `deletedAt`, `version`) are not
+  filterable. One exception: the audit timestamps `createdAt`/`updatedAt`
+  (auto-injected by the `audit` feature) **are** filterable, with the
+  operator set of an ordinary `datetime` field (`eq`, `ne`, `gt`, `gte`,
+  `lt`, `lte`, `in`) — they are also sortable (see Sort). A date-only or
+  naive datetime value (`createdAt:gte:2020-01-01`,
+  `createdAt:gte:2020-01-01T00:00:00`) reads as midnight UTC; a `Z`-suffixed
+  or offset value keeps its instant.
 
 ### Operators per type
 
@@ -102,6 +113,8 @@ price:gte:100,price:lt:500           # AND (comma)
 status:eq:Active|status:eq:Archived  # OR (pipe)
 category.name:eq:Books               # relation hop
 meta.price:gte:100                   # JSON key path
+createdAt:gte:2020-01-01             # audit timestamp, date-only (midnight UTC)
+createdAt:lt:2020-01-01T00:00:00Z    # audit timestamp, ISO time (colons in value)
 ```
 
 ### Free-text search
@@ -120,9 +133,12 @@ key  := [ "-" | "+" ] field        # "-" = descending, "+"/bare = ascending
 
 - `field` is a scalar field name from `Entity.SortableFields()`, matched
   case-insensitively and canonicalized to the IR field name.
-- The primary key, relations, enums, arrays, JSON blobs, hidden and feature
-  fields are **not** sortable (the PK is the implicit default order, not an
-  explicit key).
+- The primary key, relations, enums, arrays, JSON blobs, hidden fields and
+  the feature fields `createdBy`, `updatedBy`, `deletedAt`, `version` are
+  **not** sortable (the PK is the implicit default order, not an explicit
+  key). The audit timestamps `createdAt`/`updatedAt` (auto-injected by the
+  `audit` feature) **are** sortable — `sort=-createdAt` is the canonical
+  newest-first order for activity feeds and charts.
 - A bridge MUST reject an unknown/unsortable key with the same client error it
   uses for an invalid filter (HTTP 400 for HTTP bridges) — never silently ignore
   it or fall back to an arbitrary order.
@@ -130,6 +146,7 @@ key  := [ "-" | "+" ] field        # "-" = descending, "+"/bare = ascending
 ```
 price            # ascending by price
 -price,name      # price descending, then name ascending
+-createdAt       # newest first (audit timestamp)
 ```
 
 ## Pagination

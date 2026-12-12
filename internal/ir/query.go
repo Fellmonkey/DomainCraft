@@ -119,17 +119,21 @@ func (e Entity) SearchableFields() []Field {
 }
 
 // SortableFields returns the scalar fields a list endpoint may order by.
-// Relations, enums, JSON blobs, arrays, hidden and feature fields and the
-// primary key are excluded (the PK is the default order, not an explicit key).
+// Relations, enums, JSON blobs, arrays, hidden fields, the primary key (the
+// PK is the default order, not an explicit key) and feature fields are
+// excluded — except the audit timestamps createdAt/updatedAt, which are
+// ordinary datetime columns a list endpoint orders by (sort=-createdAt).
 func (e Entity) SortableFields() []Field {
 	return e.queryFields(func(f Field) bool {
-		return f.isFilterableScalar() && !f.IsEnum()
+		return f.isSortableScalar() && !f.IsEnum()
 	})
 }
 
 // FilterableFields returns the scalar fields that may be filtered by value:
-// every scalar type (including enums) except feature fields, the primary key,
-// relations, arrays, JSON blobs and hidden fields.
+// every scalar type (including enums) except feature fields — with one
+// exception: the audit timestamps createdAt/updatedAt, which are ordinary
+// datetime columns on the read side — the primary key, relations, arrays,
+// JSON blobs and hidden fields.
 func (e Entity) FilterableFields() []Field {
 	return e.queryFields(func(f Field) bool { return f.isFilterableScalar() })
 }
@@ -144,12 +148,28 @@ func (e Entity) queryFields(pred func(Field) bool) []Field {
 	return out
 }
 
+// isAuditTimestamp reports whether the field is one of the audit timestamps
+// (createdAt/updatedAt) auto-injected by the audit feature. They are
+// server-managed for writes, but as read-side query columns they behave like
+// any user datetime field: sortable and filterable (spec/query.md).
+func (f Field) isAuditTimestamp() bool {
+	return f.IsFeatureField() && (f.Name == "createdAt" || f.Name == "updatedAt")
+}
+
 // isFilterableScalar reports whether the field is a scalar eligible for value
-// filtering (not a feature field, primary key, relation, array, JSON blob or
-// hidden field). It is the shared predicate behind FilterableFields.
+// filtering (not a feature field — except the audit timestamps createdAt/
+// updatedAt — primary key, relation, array, JSON blob or hidden field). It is
+// the shared predicate behind FilterableFields.
 func (f Field) isFilterableScalar() bool {
-	return !f.IsFeatureField() && !f.IsPrimary && !f.IsRelation &&
+	return (!f.IsFeatureField() || f.isAuditTimestamp()) && !f.IsPrimary && !f.IsRelation &&
 		!f.IsArray() && !f.IsJson() && !f.IsHidden
+}
+
+// isSortableScalar is the filterable-scalar predicate: the audit timestamps
+// are filterable read-side columns, so ordering by them (sort=-createdAt)
+// needs no separate exception. SortableFields additionally drops enums.
+func (f Field) isSortableScalar() bool {
+	return f.isFilterableScalar()
 }
 
 // FilterPathSpec describes one filterable path for bridge schema generation.
