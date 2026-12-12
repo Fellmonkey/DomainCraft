@@ -1,7 +1,10 @@
 {
-  "generated_at": "2026-12-10T13:31:13Z",
+  "generated_at": "2026-12-12T03:31:12Z",
   "source": "https://api.nuget.org/v3-flatcontainer/{id}/index.json",
   "packages": {
+    "AWSSDK.S3": [
+      "4.1.4.3"
+    ],
     "Asp.Versioning.Mvc": [
       "8.1.1",
       "10.2.1"
