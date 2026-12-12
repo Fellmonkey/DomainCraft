@@ -451,6 +451,20 @@ public partial class ApiTests
         var response = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ .Name }}-callback");
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
+
+    [Fact]
+    public async Task Auth_OAuth{{ .Scheme }}Callback_UnverifiedEmail_ReturnsBadRequest()
+    {
+        // An unverified provider email must never sign in or link the
+        // matching local account — the callback rejects it before
+        // LoginOrRegisterExternalAsync runs.
+        TestOAuthHandler.CurrentMode = TestOAuthHandler.Mode.UnverifiedEmail;
+        TestOAuthHandler.TestEmail = $"oauth_{Guid.NewGuid():N}@example.com";
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ .Name }}-callback");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 {{- end }}
 {{- end }}
 {{- if and $hasFiles $registerEnabled $loginEnabled }}

@@ -391,6 +391,7 @@ internal sealed class TestOAuthHandler : AuthenticationHandler<AuthenticationSch
         Success,
         Failure,
         NoEmail,
+        UnverifiedEmail,
     }
 
     public static Mode CurrentMode = Mode.Success;
@@ -415,6 +416,9 @@ internal sealed class TestOAuthHandler : AuthenticationHandler<AuthenticationSch
         if (CurrentMode != Mode.NoEmail)
         {
             claims.Add(new Claim(ClaimTypes.Email, TestEmail ?? "oauth-test@example.com"));
+            // The callback fails closed unless the provider-verified
+            // email claim is present, exactly as with the real handlers.
+            claims.Add(new Claim("email_verified", CurrentMode == Mode.UnverifiedEmail ? "false" : "true"));
         }
 
         claims.Add(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()));
