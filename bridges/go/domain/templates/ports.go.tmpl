@@ -10,7 +10,9 @@ package domain
 
 import (
 	"context"
+{{- if .Project.HasAuth }}
 	"errors"
+{{- end }}
 	"io"
 )
 

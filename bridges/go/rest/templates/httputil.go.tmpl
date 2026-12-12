@@ -7,7 +7,9 @@
 package httpapi
 
 import (
+{{- if .Project.HasAuth }}
 	"context"
+{{- end }}
 	"encoding/json"
 	"errors"
 	"io"
