@@ -13,6 +13,7 @@ registry_packages:
   logging_abstractions: Microsoft.Extensions.Logging.Abstractions
   bcrypt: BCrypt.Net-Next
   dapr: Dapr.AspNetCore
+  aws_s3: AWSSDK.S3
 migrations:
   enabled: true
   commands:
@@ -119,6 +120,34 @@ templates:
     source: templates/dapr-components/storage.yaml.tmpl
     target: "dapr/components/storage.yaml"
     when: hasAddon:dapr
+  - for: project
+    source: templates/integration-config-entities.cs.tmpl
+    target: "src/Infrastructure/Persistence/IntegrationConfigEntities.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/integration-config-store.cs.tmpl
+    target: "src/Infrastructure/Security/IntegrationConfigStore.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/aes-gcm-secret-cipher.cs.tmpl
+    target: "src/Infrastructure/Security/AesGcmIntegrationSecretCipher.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/runtime-config-resolver.cs.tmpl
+    target: "src/Infrastructure/Security/RuntimeConfigResolver.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/integration-startup-guard.cs.tmpl
+    target: "src/Infrastructure/Security/IntegrationConfigStartupGuard.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/S3StorageService.cs.tmpl
+    target: "src/Infrastructure/Storage/S3StorageService.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/RuntimeStorageService.cs.tmpl
+    target: "src/Infrastructure/Storage/RuntimeStorageService.g.cs"
+    when: hasRuntimeConfig
   - for: project
     source: templates/infrastructure.csproj.tmpl
     target: "src/Infrastructure/Infrastructure.csproj"

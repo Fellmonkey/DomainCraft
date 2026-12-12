@@ -19,6 +19,12 @@
   "Storage": {
     "RootPath": "storage"
   },
+{{- if .Project.HasRuntimeConfig }}
+  "RuntimeConfig": {
+    "EncryptionKey": ""
+  },
+{{- /* EncryptionKey is intentionally empty in file: supply the real 32-byte base64 key only via env RuntimeConfig__EncryptionKey (JSON cannot hold comments; see docker-compose and the startup guard message). */}}
+{{- end }}
   "Database": {
     "SchemaMode": "ensureCreated"
   },

@@ -34,6 +34,18 @@ templates:
     target: "src/Application/Security/IRefreshTokenStore.g.cs"
     when: hasAuthRefresh
   - for: project
+    source: templates/IIntegrationConfigStore.cs.tmpl
+    target: "src/Application/Security/IIntegrationConfigStore.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/IIntegrationSecretCipher.cs.tmpl
+    target: "src/Application/Security/IIntegrationSecretCipher.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/IRuntimeConfigResolver.cs.tmpl
+    target: "src/Application/Security/IRuntimeConfigResolver.g.cs"
+    when: hasRuntimeConfig
+  - for: project
     source: templates/service-hooks.cs.tmpl
     target: "src/Application/Services/ServiceHooks.g.cs"
   - for: entity

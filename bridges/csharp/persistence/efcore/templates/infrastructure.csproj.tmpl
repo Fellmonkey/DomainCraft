@@ -26,5 +26,8 @@
 {{- if .Project.HasAuth }}
     <PackageReference Include="BCrypt.Net-Next" Version="{{ index .Packages "bcrypt" }}" />
 {{- end }}
+{{- if .Project.HasRuntimeConfig }}
+    <PackageReference Include="AWSSDK.S3" Version="{{ index .Packages "aws_s3" }}" />
+{{- end }}
   </ItemGroup>
 </Project>
