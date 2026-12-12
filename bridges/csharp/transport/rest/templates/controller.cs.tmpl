@@ -8,10 +8,15 @@
 {{- $entity := .Entity.Name -}}
 {{- $isAuth := false -}}
 {{- if .Project.HasAuth }}{{ $isAuth = eq .Entity.Name .Project.Auth.Entity }}{{ end -}}
+{{- $authEmailProp := "" -}}
+{{- if $isAuth }}{{- range .Entity.Fields }}{{- if and (not .IsRelation) (eq (.Name | lower) "email") }}{{ $authEmailProp = .Name | pascalcase }}{{ end }}{{ end }}{{ end -}}
 {{- $pk := .PrimaryKey -}}
 {{- $pkType := "Guid" -}}
 {{- if $pk }}{{ $pkType = languageType $pk.DatabaseType false }}{{ end -}}
 using System.ComponentModel.DataAnnotations;
+{{- if $isAuth }}
+using System.Text;
+{{- end }}
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
@@ -522,6 +527,10 @@ public class {{ pluralize $entity }}Controller : ControllerBase
 {{- template "mapRequestToEntity" . }}
 {{- end }}
 {{- if $isAuth }}
+        ValidatePassword(request.Password);
+{{- if $authEmailProp }}
+        entity.{{ $authEmailProp }} = NormalizeEmail(entity.{{ $authEmailProp }});
+{{- end }}
         entity.Password = _passwordHasher.HashPassword(request.Password);
 {{- end }}
     }
@@ -534,8 +543,12 @@ public class {{ pluralize $entity }}Controller : ControllerBase
 {{- end }}
 {{- end }}
 {{- if $isAuth }}
+{{- if $authEmailProp }}
+        entity.{{ $authEmailProp }} = NormalizeEmail(entity.{{ $authEmailProp }});
+{{- end }}
         if (!string.IsNullOrEmpty(request.Password))
         {
+            ValidatePassword(request.Password);
             entity.Password = _passwordHasher.HashPassword(request.Password);
         }
 {{- end }}
@@ -563,11 +576,41 @@ public class {{ pluralize $entity }}Controller : ControllerBase
         if (patch.TryGetProperty("{{ .Name | camelcase }}", out var {{ .Name | camelcase }}El))
         {
             entity.{{ .Name | pascalcase }} = {{ .Name | camelcase }}El.Deserialize<{{ languageType .DatabaseType .IsNullable }}>();
+{{- if and $isAuth (eq (.Name | lower) "email") }}
+            entity.{{ .Name | pascalcase }} = NormalizeEmail(entity.{{ .Name | pascalcase }});
+{{- end }}
         }
 {{- end }}
 {{- end }}
 {{- end }}
     }
+
+{{- if $isAuth }}
+    // Canonicalizes the auth entity's email for storage (trim + lowercase,
+    // like the Go bridge's authn.NormalizeEmail) so CRUD cannot create a
+    // case-variant duplicate of an existing account.
+    private static string NormalizeEmail(string? email)
+        => (email ?? "").Trim().ToLowerInvariant();
+
+    // Password policy (parity with the Go bridge's validatePassword): the
+    // length is measured in UTF-8 BYTES (Encoding.UTF8.GetByteCount mirrors
+    // Go's len(string)). At least 8 bytes; at most 72 bytes — bcrypt's input
+    // limit, so longer passwords are rejected explicitly instead of being
+    // silently truncated by the hasher. HookException maps to HTTP 400.
+    private static void ValidatePassword(string? password)
+    {
+        var byteCount = Encoding.UTF8.GetByteCount(password ?? "");
+        if (byteCount < 8)
+        {
+            throw new HookException("password must be at least 8 characters");
+        }
+        if (byteCount > 72)
+        {
+            throw new HookException("password must be at most 72 bytes");
+        }
+    }
+
+{{- end }}
 
     private Guid GetCurrentUserId()
     {

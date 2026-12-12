@@ -29,11 +29,11 @@ using Microsoft.Extensions.DependencyInjection;
 {{- if .Project.HasOutbox }}
 using {{ $proj }}.Application.Events;
 {{- end }}
+using System.Text;
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
 using {{ $proj }}.Application.Email;
 using Microsoft.Extensions.Configuration;
 using System.Security.Cryptography;
-using System.Text;
 {{- end }}
 
 namespace {{ $proj }}.Application.Services;
@@ -60,6 +60,33 @@ public abstract partial class AuthServiceBase : IAuthService
     /// </summary>
     protected IServiceProvider Services => _services;
 
+    // Canonicalizes an email for storage and lookup (trim + lowercase, like
+    // the Go bridge's authn.NormalizeEmail) so case variants cannot become
+    // duplicate accounts under a case-sensitive unique index, and
+    // login/reset/OAuth find the account regardless of the casing typed.
+    private static string NormalizeEmail(string? email)
+        => (email ?? "").Trim().ToLowerInvariant();
+
+    // Password policy (parity with the Go bridge's validatePassword): the
+    // length is measured in UTF-8 BYTES (Encoding.UTF8.GetByteCount mirrors
+    // Go's len(string)), so a multi-byte character counts more than once.
+    // At least 8 bytes; at most 72 bytes — bcrypt's input limit, so longer
+    // passwords are rejected explicitly instead of being silently truncated
+    // by the hasher. Rejection rides HookException, which the pipeline maps
+    // to HTTP 400 {code:"HOOK_REJECTED"}.
+    private static void ValidatePassword(string? password)
+    {
+        var byteCount = Encoding.UTF8.GetByteCount(password ?? "");
+        if (byteCount < 8)
+        {
+            throw new HookException("password must be at least 8 characters");
+        }
+        if (byteCount > 72)
+        {
+            throw new HookException("password must be at most 72 bytes");
+        }
+    }
+
     // Business hook — override in the custom partial
     // (src/Application/Services/AuthService.cs). Return HookResult.Fail("reason")
     // to reject a registration (mapped to HTTP 400).
@@ -68,6 +95,7 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task<{{ $auth }}?> LoginAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var matches = await _repository.FindAsync(e => e.Email == email, cancellationToken);
         var entity = matches.FirstOrDefault();
         if (entity == null)
@@ -92,11 +120,14 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         return await _repository.AnyAsync(e => e.Email == email, cancellationToken);
     }
 
     public async Task<{{ $auth }}> RegisterAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
+        ValidatePassword(password);
         var entity = new {{ $auth }}
         {
 {{- if eq $authPkType "Guid" }}
@@ -156,6 +187,7 @@ public abstract partial class AuthServiceBase : IAuthService
     /// </summary>
     public async Task<{{ $auth }}> LoginOrRegisterExternalAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var existing = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
         if (existing != null)
         {
@@ -189,6 +221,8 @@ public abstract partial class AuthServiceBase : IAuthService
     /// </summary>
     public async Task<{{ $auth }}?> SetupFirstAdminAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
+        ValidatePassword(password);
         if (await _repository.AnyAsync(e => true, cancellationToken))
             return null;
 
@@ -293,6 +327,7 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task RequestEmailVerificationAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var entity = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
         if (entity == null)
         {
@@ -327,6 +362,7 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task RequestPasswordResetAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var entity = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
         if (entity == null)
         {
@@ -343,6 +379,7 @@ public abstract partial class AuthServiceBase : IAuthService
         {
             return false;
         }
+        ValidatePassword(newPassword);
         entity.Password = _passwordHasher.HashPassword(newPassword);
 {{- if $confirmedProp }}
         // Proving mailbox ownership via the emailed token confirms the email too.
