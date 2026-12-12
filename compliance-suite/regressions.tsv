@@ -122,3 +122,6 @@ internal/ir/query_test.go::TestAuditTimestampsAreSortable	#17	sort=-createdAt/-u
 internal/renderer/datetime_filter_test.go::TestCsharpRestDatetimeFilterParsingAndAuditFilterable	#18	C# datetime filters rejected ISO values with colons and 500'd on date-only values (Unspecified kind to Npgsql)
 internal/renderer/compose_secrets_test.go::TestComposeSecretsFailClosed	#26	generated compose shipped known public JWT/postgres secrets that passed startup length checks
 internal/renderer/cors_deny_default_test.go::TestCORSDenyByDefaultWhenOriginsEmpty	#34	empty CORS origins meant silent allow-all in every environment on both bridges
+cmd/domaincraft/commands_snapshot_bridge_test.go::TestSnapshotBridgeRefIsStableWithoutAbsolutePath	#28	snapshot.json recorded the bridge as an absolute local path, leaking machine layout into committed generated trees
+internal/contract/gitignore_test.go::TestBridgesGenerateGitignore	#28	generated apps had no .gitignore: snapshot, .env and build output landed in git by default
+internal/renderer/go_bcrypt_test.go::TestGoRestBcryptCostMatchesCSharp	#28	Go bcrypt cost 10 drifted from the C# WorkFactor 12
