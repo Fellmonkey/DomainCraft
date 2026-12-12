@@ -127,3 +127,4 @@ internal/contract/gitignore_test.go::TestBridgesGenerateGitignore	#28	generated 
 internal/renderer/go_bcrypt_test.go::TestGoRestBcryptCostMatchesCSharp	#28	Go bcrypt cost 10 drifted from the C# WorkFactor 12
 internal/renderer/audit_actor_dto_test.go::TestAuditActorFieldsExcludedFromResponseProjections	#35	createdBy/updatedBy actor ids were serialized into every API response (DTO, Go entity JSON, TS types, C# /me)
 internal/renderer/go_imports_test.go::TestGoRestConditionalImports	#30	generated go-rest apps failed to compile on most minimal domains (unused imports), only kitchen-sink/OAuth shapes built
+internal/renderer/refresh_cookie_test.go::TestRefreshCookiesAndInMemoryAccessToken	#7	refresh tokens travelled in login/refresh response bodies and the TS client persisted both tokens in localStorage; the httpOnly dc_refresh cookie contract keeps the raw refresh token out of JS reach

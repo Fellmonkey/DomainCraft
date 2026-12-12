@@ -156,8 +156,6 @@ function parseRetryAfterSeconds(value: string | null): number | undefined {
   return undefined;
 }
 
-const TOKEN_KEY = "domaincraft_token";
-const REFRESH_TOKEN_KEY = "domaincraft_refresh_token";
 {{- if .Project.HasAuth }}
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 const REFRESH_PATH = {{ jsonValue (printf "api/%s/refresh" (.Project.Auth.Entity | lower)) }};
@@ -184,46 +182,37 @@ export const PAGINATION = {
 
 let apiBase = DEFAULT_BASE;
 let token: string | null = null;
-let refreshTokenValue: string | null = null;
+
+// Pre-cookie generations persisted both tokens in localStorage. Scrub the
+// legacy keys once on load so an upgraded app does not leave a live
+// refresh token behind in web storage (spec/auth.md: the refresh token
+// rides in an httpOnly cookie JS cannot read, and the access token lives
+// only in the module variable above — never in localStorage/sessionStorage).
+if (typeof localStorage !== "undefined") {
+  try {
+    localStorage.removeItem("domaincraft_token");
+    localStorage.removeItem("domaincraft_refresh_token");
+  } catch {
+    // Storage unavailable (privacy mode) — nothing to scrub.
+  }
+}
 
 /** Override the API origin at runtime (e.g. `configureApiBase("http://localhost:9000")`). */
 export function configureApiBase(base: string): void {
   apiBase = base.replace(/\/$/, "");
 }
 
+// The access token lives only in this module variable (spec/auth.md):
+// never localStorage/sessionStorage, so a page reload drops it and the
+// 401 auto-refresh below re-authenticates from the httpOnly refresh
+// cookie instead. There are deliberately no setRefreshToken/getRefreshToken
+// accessors — JS must never hold the refresh token.
 export function setToken(next: string | null): void {
   token = next;
-  if (typeof localStorage !== "undefined") {
-    if (next === null) localStorage.removeItem(TOKEN_KEY);
-    else localStorage.setItem(TOKEN_KEY, next);
-  }
 }
 
 export function getToken(): string | null {
-  if (token !== null) return token;
-  if (typeof localStorage !== "undefined") {
-    token = localStorage.getItem(TOKEN_KEY);
-  }
   return token;
-}
-
-// Refresh tokens are stored separately from the access token: setToken(null)
-// deliberately leaves the refresh token alone (the /me 401 path clears only
-// the access token) — logout clears both via setRefreshToken(null) + setToken(null).
-export function setRefreshToken(next: string | null): void {
-  refreshTokenValue = next;
-  if (typeof localStorage !== "undefined") {
-    if (next === null) localStorage.removeItem(REFRESH_TOKEN_KEY);
-    else localStorage.setItem(REFRESH_TOKEN_KEY, next);
-  }
-}
-
-export function getRefreshToken(): string | null {
-  if (refreshTokenValue !== null) return refreshTokenValue;
-  if (typeof localStorage !== "undefined") {
-    refreshTokenValue = localStorage.getItem(REFRESH_TOKEN_KEY);
-  }
-  return refreshTokenValue;
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -235,7 +224,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
     if (res.ok) return (await readJson(res)) as T;
 
-    // One-shot auto-refresh: a 401 with a stored refresh token exchanges it
+    // One-shot auto-refresh: a 401 exchanges the httpOnly refresh cookie
     // (raw fetch — never through api(), so no recursion) and replays the
     // original request once with the new access token. Auth endpoints
     // themselves are excluded; a failed refresh surfaces the original 401.
@@ -266,34 +255,42 @@ const AUTH_EXCLUDED_SEGMENTS = ["/login", "/register", "/setup", "/refresh", "/l
 
 function isRefreshablePath(path: string): boolean {
   if (REFRESH_PATH === null) return false;
-  if (getRefreshToken() === null) return false;
+  // No client-side "has a refresh token" check: the token is an httpOnly
+  // cookie JS cannot inspect. A missing/dead cookie simply makes the
+  // refresh call answer 401 and the original error surfaces.
   return !AUTH_EXCLUDED_SEGMENTS.some((segment) => path.includes(segment));
 }
 
-// Raw POST /refresh (auth.endpoints.refresh): stores both rotated tokens
-// on success. Network/parse failures are a plain `false` — the caller
-// rethrows the original ApiError.
-async function tryRefreshToken(): Promise<boolean> {
-  if (REFRESH_PATH === null) return false;
-  const current = getRefreshToken();
-  if (current === null) return false;
-  try {
-    const res = await fetch(`${apiBase}/${REFRESH_PATH.replace(/^\//, "")}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken: current }),
-    });
-    if (!res.ok) return false;
-    const data = (await readJson(res)) as { token?: unknown; refreshToken?: unknown } | null;
-    if (data === null || typeof data.token !== "string" || data.token === "") return false;
-    setToken(data.token);
-    if (typeof data.refreshToken === "string" && data.refreshToken !== "") {
-      setRefreshToken(data.refreshToken);
+// Raw POST /refresh (auth.endpoints.refresh): the refresh token rides in
+// the httpOnly dc_refresh cookie (spec/auth.md), so the call needs
+// credentials:"include" cross-origin and carries no token body — the
+// server rotates the cookie itself. Concurrent 401s share one flight:
+// rotation is single-use, so parallel refreshes presenting the same
+// cookie would race each other to a 401. Network/parse failures are a
+// plain `false` — the caller rethrows the original ApiError.
+let refreshInFlight: Promise<boolean> | null = null;
+
+function tryRefreshToken(): Promise<boolean> {
+  if (REFRESH_PATH === null) return Promise.resolve(false);
+  refreshInFlight ??= (async () => {
+    try {
+      const res = await fetch(`${apiBase}/${REFRESH_PATH.replace(/^\//, "")}`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!res.ok) return false;
+      const data = (await readJson(res)) as { token?: unknown } | null;
+      if (data === null || typeof data.token !== "string" || data.token === "") return false;
+      setToken(data.token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
     }
-    return true;
-  } catch {
-    return false;
-  }
+  })();
+  return refreshInFlight;
 }
 
 async function request(url: string, init: RequestInit): Promise<Response> {
