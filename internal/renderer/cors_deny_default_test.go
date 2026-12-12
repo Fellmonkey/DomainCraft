@@ -149,7 +149,7 @@ func assertCSDenyByDefault(t *testing.T, corsRegion string) {
 	devAt := strings.Index(corsRegion, "environment.IsDevelopment()")
 	allowAt := strings.Index(corsRegion, "policy.AllowAnyOrigin()")
 	denyAt := strings.Index(corsRegion, "SetIsOriginAllowed(_ => false)")
-	if devAt >= 0 && allowAt >= 0 && denyAt >= 0 && !(devAt < allowAt && allowAt < denyAt) {
+	if devAt >= 0 && allowAt >= 0 && denyAt >= 0 && (devAt >= allowAt || allowAt >= denyAt) {
 		t.Errorf("C# CORS branches out of order (dev=%d, allow-all=%d, deny-all=%d):\n%s", devAt, allowAt, denyAt, corsRegion)
 	}
 	// Credentials guard: the development allow-all and deny-all branches
