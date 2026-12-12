@@ -1,0 +1,15 @@
+# DomainCraft - scaffolded once (overwrite: false). Regeneration never
+# overwrites this file; edit it freely. Dev secrets stay out of git.
+
+# DomainCraft state (snapshot history of the domain model)
+.domaincraft/
+
+# Local environment files may carry dev secrets (see docker-compose.yml) -
+# never commit them.
+.env
+.env.*
+!.env.example
+
+# Go build artifacts
+/bin/
+*.exe
