@@ -278,6 +278,15 @@ public class {{ $authType }}Controller : ControllerBase
             new Claim(ClaimTypes.NameIdentifier, id),
             new Claim(ClaimTypes.Email, email),
             new Claim(JwtRegisteredClaimNames.Sub, id),
+            // tv: password-hash fingerprint at issuance (IAuthService.TokenVersion).
+            // The JwtBearer OnTokenValidated handler re-checks it against the
+            // live account on every request, so a password change, a role
+            // demotion and account deletion revoke this token immediately
+            // instead of at expiry. Every issuance path (login, refresh,
+            // OAuth callback) funnels through here, so tv is always current —
+            // notably refresh after a reset already had its sessions revoked
+            // (RevokeAllAsync) and mints a fresh pair with the new fingerprint.
+            new Claim("tv", _authService.TokenVersion(entity)),
         };
 {{- if $roleProp }}
         var role = entity.{{ $roleProp }}.ToString();

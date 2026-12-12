@@ -32,6 +32,16 @@ public interface IAuthService
     Task<{{ $auth }}?> GetByIdAsync(object id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The `tv` (token version) claim expected for this account: the first
+    /// 16 hex chars of SHA-256(passwordHash) — the same derivation as the Go
+    /// bridge (authn.Fingerprint). Access tokens carry it at issuance; the
+    /// JwtBearer OnTokenValidated handler re-checks it against the live
+    /// account on every request, so a password change revokes outstanding
+    /// access tokens immediately instead of at token expiry.
+    /// </summary>
+    string TokenVersion({{ $auth }} entity);
+
+    /// <summary>
     /// Bootstrap the first admin: succeeds only while no {{ $auth | lowercase }}
     /// exists yet, otherwise returns null. Creates the user with the Admin role
     /// (or the first declared role) in a single transaction.
