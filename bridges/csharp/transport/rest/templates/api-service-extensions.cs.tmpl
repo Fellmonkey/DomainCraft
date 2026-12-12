@@ -421,7 +421,9 @@ public static class ServiceCollectionExtensions
         });
 
         // CORS — single "CorsPolicy": origins from appsettings `Cors:AllowedOrigins` at
-        // runtime, else from `project.cors` (compile time), else allow-all for dev.
+        // runtime, else from `project.cors` (compile time), else environment-gated:
+        // allow-all in Development only, deny-all everywhere else. Neither
+        // fallback branch allows credentials.
         services.AddCors(options =>
         {
             var configuredOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
@@ -450,10 +452,27 @@ public static class ServiceCollectionExtensions
                     .AllowCredentials());
             }
 {{- else }}
-            else
+            else if (environment.IsDevelopment())
             {
+                // No origins configured: allow-all for local development
+                // only, and never with credentials. Outside Development
+                // this branch is unreachable — see the deny-all fallback.
+                Console.Error.WriteLine("warning: CORS allow-all is active (development only) — no Cors:AllowedOrigins configured; any origin may call this API (without credentials). Set Cors:AllowedOrigins or project.cors.origins before deploying outside development.");
                 options.AddPolicy("CorsPolicy", policy =>
                     policy.AllowAnyOrigin()
+                          .AllowAnyMethod()
+                          .AllowAnyHeader()
+                          .WithExposedHeaders("Retry-After", "X-Token-Expired"));
+            }
+            else
+            {
+                // No origins configured outside Development: deny-all.
+                // Browsers receive no Access-Control-Allow-Origin (on
+                // preflight or the actual request), so cross-origin calls
+                // are blocked instead of silently allowed everywhere.
+                Console.Error.WriteLine("warning: CORS deny-all is active — no Cors:AllowedOrigins configured outside development; no browser origin is allowed. Set Cors:AllowedOrigins or project.cors.origins to allow callers.");
+                options.AddPolicy("CorsPolicy", policy =>
+                    policy.SetIsOriginAllowed(_ => false)
                           .AllowAnyMethod()
                           .AllowAnyHeader()
                           .WithExposedHeaders("Retry-After", "X-Token-Expired"));
