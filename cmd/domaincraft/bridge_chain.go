@@ -32,7 +32,13 @@ func newBridgeResolver(opts *cliOptions, log *logger.Logger) *bridge.Resolver {
 }
 
 // resolveBridgeInteractive resolves the bridge from the --bridge flag, or
-// prompts the user interactively. Returns (path, displayName, error).
+// prompts the user interactively. Returns (path, stableRef, error), where
+// stableRef is the identifier persisted in the snapshot's bridge field (see
+// snapshotBridgeRef): a registry ID for official bridges, owner/repo@ref as
+// entered for community bridges, the entered relative path for local paths.
+// It is never the resolver's machine-local absolute path (a monorepo checkout
+// or the ~/.domaincraft cache dir), which would leak the generating machine's
+// layout into a committable snapshot.json and churn diffs between machines.
 func resolveBridgeInteractive(opts *cliOptions, log *logger.Logger) (string, string, error) {
 	resolver := newBridgeResolver(opts, log)
 
@@ -40,11 +46,16 @@ func resolveBridgeInteractive(opts *cliOptions, log *logger.Logger) (string, str
 		// Monorepo-first, through the same step `extends` uses.
 		if wd, err := os.Getwd(); err == nil {
 			if p := bridge.ResolveOfficialLocal(opts.bridgePath, wd); p != "" {
-				return p, "", nil
+				// ResolveOfficialLocal only matches registry IDs, so the
+				// entered ref already is the stable identifier.
+				return p, opts.bridgePath, nil
 			}
 		}
 		resolved, err := resolver.Resolve(opts.bridgePath)
-		return resolved, "", usageOnInvalidBridgeRef(err)
+		if err != nil {
+			return resolved, "", usageOnInvalidBridgeRef(err)
+		}
+		return resolved, snapshotBridgeRef(opts.bridgePath, resolved), nil
 	}
 
 	if opts.nonInteractive || !isTerminal() {
@@ -61,7 +72,48 @@ func resolveBridgeInteractive(opts *cliOptions, log *logger.Logger) (string, str
 		return "", "", fmt.Errorf("resolve bridge %q: %w", entry.ID, err)
 	}
 
-	return resolved, entry.Name, nil
+	return resolved, entry.ID, nil
+}
+
+// snapshotBridgeRef derives the stable identifier written to the snapshot for
+// a bridge resolved from userRef to the local directory resolvedPath:
+//
+//   - an official bridge (resolved into the monorepo by its registry Path, or
+//     into the registry cache by its ID) is recorded by registry ID, however
+//     the user spelled the ref (ID, monorepo-relative path or absolute path);
+//   - a registry ID the user entered is recorded as entered;
+//   - everything else is recorded exactly as entered: owner/repo@ref for a
+//     community bridge, or a local path (../x, ./x, bridges/...) as typed.
+//     The resolver returns local paths verbatim, so a relative entry stays
+//     relative and gains no machine-specific absolute prefix.
+func snapshotBridgeRef(userRef, resolvedPath string) string {
+	if id := officialBridgeID(resolvedPath); id != "" {
+		return id
+	}
+	if bridge.Default().ByID(userRef) != nil {
+		return userRef
+	}
+	return userRef
+}
+
+// officialBridgeID returns the registry ID when dir is the resolved location
+// of an official bridge: its monorepo directory (bridges/<entry.Path> inside
+// the real monorepo root) or its registry cache directory. The strict
+// MonorepoRelPath check keeps a lookalike local path from claiming an
+// official ID. Registry order is fixed, so the scan is deterministic.
+func officialBridgeID(dir string) string {
+	reg := bridge.Default()
+	for _, entry := range reg.All() {
+		if entry.Path != "" && bridge.MonorepoRelPath(dir, entry.Path) != "" {
+			return entry.ID
+		}
+	}
+	for _, entry := range reg.All() {
+		if bridge.PathKey(bridge.CachePath(entry)) == bridge.PathKey(dir) {
+			return entry.ID
+		}
+	}
+	return ""
 }
 
 // resolveBaseChain resolves an adapter bridge's `extends` chain to local bridge

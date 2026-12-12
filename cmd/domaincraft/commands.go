@@ -318,7 +318,7 @@ func loadAndValidateDomain(opts *cliOptions, cmd *cobra.Command, log *logger.Log
 	}
 	log.Success("Schema valid (%d entities)", len(schema.Entities))
 
-	bridgePath, bridgeName, err := resolveBridgeInteractive(opts, log)
+	bridgePath, bridgeRef, err := resolveBridgeInteractive(opts, log)
 	if err != nil {
 		return nil, "", err
 	}
@@ -330,7 +330,7 @@ func loadAndValidateDomain(opts *cliOptions, cmd *cobra.Command, log *logger.Log
 		return nil, "", err
 	}
 	applyAddons(opts, irProject, log)
-	return irProject, bridgeName, nil
+	return irProject, bridgeRef, nil
 }
 
 // runGenerate is shared by `generate` and `init --bridge` so both paths go
@@ -346,7 +346,7 @@ func runGenerate(opts *cliOptions, cmd *cobra.Command) error {
 		return asUsageError(err)
 	}
 
-	irProject, bridgeName, err := loadAndValidateDomain(opts, cmd, log)
+	irProject, bridgeRef, err := loadAndValidateDomain(opts, cmd, log)
 	if err != nil {
 		return err
 	}
@@ -461,9 +461,14 @@ func runGenerate(opts *cliOptions, cmd *cobra.Command) error {
 		log.Info("Snapshot kept — cleanup pending (re-run with --prune to finish)")
 		return nil
 	}
-	bridgeID := opts.bridgePath
-	if bridgeName != "" {
-		bridgeID = bridgeName
+	// The snapshot records the stable bridge ref from resolution (registry
+	// ID, owner/repo@ref as entered, or the entered local path), never the
+	// resolved machine-local path. The fallback covers a resolve path that
+	// produced no ref: derive the ID from the (possibly --replace-swapped)
+	// entry path instead of persisting that absolute path.
+	bridgeID := bridgeRef
+	if bridgeID == "" {
+		bridgeID = snapshotBridgeRef(opts.bridgePath, opts.bridgePath)
 	}
 	// Record the resolved bridge chain next to domain.yaml (Phase 0.4).
 	// Best-effort: a lock-write failure must never abort generation.

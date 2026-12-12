@@ -108,6 +108,38 @@ func TestLoadRejectsIncompatibleFormatVersion(t *testing.T) {
 	}
 }
 
+// TestLoadLegacySnapshotWithAbsoluteBridgePath guards the bridge-field
+// cleanup: snapshots written before stable bridge refs stored the resolver's
+// machine-local absolute cache path (C:\Users\...\.domaincraft\bridges\...).
+// Those files must keep loading and diffing exactly as before — no consumer
+// of the bridge field may depend on it being an ID.
+func TestLoadLegacySnapshotWithAbsoluteBridgePath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := Path(dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	legacy := "{\"format_version\":1,\"bridge\":\"C:\\\\Users\\\\someone\\\\.domaincraft\\\\bridges\\\\csharp-rest\"," +
+		"\"entities\":{\"Old\":{\"fields\":{\"id\":\"uuid\"}}},\"files\":[]}\n"
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatalf("write snapshot: %v", err)
+	}
+
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() legacy snapshot error = %v", err)
+	}
+	if want := `C:\Users\someone\.domaincraft\bridges\csharp-rest`; loaded.Bridge != want {
+		t.Errorf("Bridge = %q, want legacy value %q preserved on read", loaded.Bridge, want)
+	}
+
+	diff := ComputeDiff(loaded, testProject("User"), dir)
+	if len(diff.Deleted) != 1 || diff.Deleted[0].Name != "Old" {
+		t.Errorf("diff against legacy snapshot = %+v, want deleted Old", diff)
+	}
+}
+
 func TestComputeDiffDeletedEntity(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

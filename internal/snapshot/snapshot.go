@@ -57,7 +57,15 @@ type EntityState struct {
 
 // Snapshot is the persisted history of the domain model for one output dir.
 type Snapshot struct {
-	FormatVersion    int                     `json:"format_version"`
+	FormatVersion int `json:"format_version"`
+	// Bridge is the stable identifier of the bridge that rendered this
+	// snapshot: a registry ID for official bridges, owner/repo@ref as
+	// entered for community bridges, or a local path as entered. New
+	// snapshots never store the resolver's machine-local absolute path
+	// (monorepo checkout or bridge cache), which leaked the generating
+	// machine's layout into a committable file. Snapshots written before
+	// this rule may hold such an absolute path; Load reads them unchanged
+	// and no consumer of this field depends on its shape.
 	Bridge           string                  `json:"bridge"`
 	ProjectNamespace string                  `json:"project_namespace,omitempty"` // pascal-cased project name used as the C#/other root namespace
 	Files            []renderer.RenderedFile `json:"files"`
