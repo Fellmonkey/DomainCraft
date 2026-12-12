@@ -31,6 +31,17 @@ func (f Field) IsFeatureField() bool {
 	return ok
 }
 
+// IsAuditActor reports whether the field is one of the audit_log actor fields
+// (createdBy/updatedBy, per specmeta.FeatureFieldDefs): a pseudonymous user
+// UUID stamped server-side on every mutation. It stays in the stored entity
+// and internal logic, but — like a credential — it must never be serialized
+// into a response representation: the same UUID lighting up in every
+// list/get response correlates one person's actions across all entities.
+func (f Field) IsAuditActor() bool {
+	def, ok := specmeta.FeatureFieldDefs[f.Name]
+	return ok && def.Feature == "audit_log"
+}
+
 // IsConcurrencyToken reports whether the field is the optimistic-lock version
 // token. It is readable and accepted on update (so the client can send the
 // version it last read) but is never copied from the request body into the
@@ -60,13 +71,14 @@ func (e Entity) projectFields(pred func(Field) bool, featureLast bool) []Field {
 }
 
 // ReadFields returns the fields exposed in a read (response) DTO: every field
-// except hidden and sensitive ones. Primary, readonly and feature fields are all
-// readable. Feature (server-managed) fields are ordered last, after the
+// except hidden, sensitive and audit-actor (createdBy/updatedBy) ones.
+// Primary, readonly and feature fields are otherwise readable — createdAt
+// included. Feature (server-managed) fields are ordered last, after the
 // developer-declared fields, so a response DTO reads naturally (identity and
 // data first, timestamps and the version token at the end).
 func (e Entity) ReadFields() []Field {
 	return e.projectFields(func(f Field) bool {
-		return !f.IsHidden && !f.IsSensitive()
+		return !f.IsHidden && !f.IsSensitive() && !f.IsAuditActor()
 	}, true)
 }
 

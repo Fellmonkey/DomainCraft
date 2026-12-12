@@ -838,9 +838,11 @@ function testFeatureMacros() {
   );
   if (orderRes.status === 201) {
     const order = parseBody(orderRes);
-    // createdBy should be the user's id (from JWT).
+    // createdBy/updatedBy are actor identifiers: responses must not
+    // expose them (privacy). The fields still exist on the stored entity.
     check(order, {
-      'audit: createdBy is populated (non-null)': (o) => o.createdBy !== null && o.createdBy !== undefined,
+      'audit: createdBy is not exposed in responses': (o) => o.createdBy === undefined,
+      'audit: updatedBy is not exposed in responses': (o) => o.updatedBy === undefined,
     });
     // updatedBy should not exist or be null on creation.
     // (behavior varies by bridge — just ensure no 500).

@@ -7,7 +7,7 @@
     }
   },
   "ConnectionStrings": {
-    "PostgreSQL": "Host=localhost;Port=5432;Database={{ .Project.Name | snakecase }}_db;Username=postgres;Password=postgres;Include Error Detail=true;"
+    "PostgreSQL": "Host=localhost;Port=5432;Database={{ .Project.Name | snakecase }}_db;Username=postgres;Password=postgres"
   },
 {{- if .Project.HasAuth }}
   "Jwt": {

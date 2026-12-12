@@ -143,3 +143,9 @@ templates:
   - for: project
     source: templates/webapi.csproj.tmpl
     target: "src/WebApi/WebApi.csproj"
+  # Scaffolded once: keeps the snapshot, local env files with dev secrets and
+  # build artifacts out of git. Developer-owned after the first generation.
+  - for: project
+    source: templates/gitignore.tmpl
+    target: ".gitignore"
+    overwrite: false

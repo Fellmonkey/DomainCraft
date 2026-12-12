@@ -24,6 +24,13 @@ output_dir() {
   if [[ -n "$out" ]]; then echo "$out"; else out="$(field "$1" tck_dir)"; [[ -n "$out" ]] || return 1; echo "$out/generated"; fi
 }
 
+# Deterministic test-only secrets (never production values): generated
+# compose files are fail-closed and refuse to interpolate without them.
+# Exported script-wide so backend-down resolves the same interpolation.
+export POSTGRES_PASSWORD="tck-postgres-password"
+export Jwt__Secret="tck-only-jwt-secret-not-for-production-32"
+export JWT_SECRET="$Jwt__Secret"
+
 generate() {
   local target="$1"
   need go
@@ -184,6 +191,9 @@ backend_up() {
   # admin API, which requires a valid key to encrypt them.
   export RUNTIME_CONFIG_ENCRYPTION_KEY="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
   export RuntimeConfig__EncryptionKey="$RUNTIME_CONFIG_ENCRYPTION_KEY"
+  # POSTGRES_PASSWORD/Jwt__Secret are exported script-wide at the top:
+  # generated compose files are fail-closed and refuse to interpolate
+  # without them (backend-down resolves the same interpolation).
   echo "backend-up: $out, waiting for $url" >&2
   (
     cd "$out"

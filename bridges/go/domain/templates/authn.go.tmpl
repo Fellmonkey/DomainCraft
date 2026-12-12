@@ -90,9 +90,16 @@ func Validate(secret, issuer, audience, tokenString string) (*Claims, error) {
 	return claims, nil
 }
 
+// bcryptCost is the bcrypt work factor for every hash this package mints
+// (passwords and the anti-enumeration dummy). 12 matches the C# bridge
+// (BcryptPasswordHasher.WorkFactor) so both stacks store equally hard
+// hashes; the price is roughly 250ms of CPU per hash/compare — paid once
+// per register/login, which is the point of the work factor.
+const bcryptCost = 12
+
 // HashPassword hashes a plaintext password with bcrypt.
 func HashPassword(password string) (string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
 		return "", err
 	}
@@ -113,7 +120,7 @@ var dummyHash string
 
 func init() {
 	// Anti-enumeration: an unknown email still pays a full bcrypt compare.
-	hash, err := bcrypt.GenerateFromPassword([]byte("domaincraft-dummy-password"), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("domaincraft-dummy-password"), bcryptCost)
 	if err == nil {
 		dummyHash = string(hash)
 	}
