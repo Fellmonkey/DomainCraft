@@ -21,6 +21,10 @@ templates:
     target: "internal/store/outbox.go"
     when: hasOutbox
   - for: project
+    source: templates/store_integration.go.tmpl
+    target: "internal/store/integration_config.go"
+    when: hasRuntimeConfig
+  - for: project
     source: templates/seed.go.tmpl
     target: "internal/store/seed.go"
     when: hasSeed
@@ -56,3 +60,7 @@ templates:
     source: templates/storage.go.tmpl
     target: "internal/storage/storage.go"
     when: hasFiles
+  - for: project
+    source: templates/storage_s3.go.tmpl
+    target: "internal/storage/s3.go"
+    when: hasRuntimeConfig

@@ -592,6 +592,55 @@ templates:
 	}
 }
 
+func TestRenderHasRuntimeConfigCondition(t *testing.T) {
+	t.Parallel()
+	newRenderer := func(t *testing.T) *Renderer {
+		t.Helper()
+		tmpDir := t.TempDir()
+		bridgeDir := filepath.Join(tmpDir, "bridge")
+		if err := os.MkdirAll(filepath.Join(bridgeDir, "templates"), 0o755); err != nil {
+			t.Fatalf("mkdir bridge: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(bridgeDir, "bridge.yaml"), []byte(`name: demo
+templates:
+  - for: project
+    source: templates/runtime.txt.tmpl
+    target: "runtime.txt"
+    when: hasRuntimeConfig
+`), 0o644); err != nil {
+			t.Fatalf("write bridge: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(bridgeDir, "templates", "runtime.txt.tmpl"), []byte(`runtime`), 0o644); err != nil {
+			t.Fatalf("write template: %v", err)
+		}
+		r, err := New(bridgeDir, nil)
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		return r
+	}
+
+	// Flag off -> hasRuntimeConfig is false, no file written.
+	r := newRenderer(t)
+	written, _, err := r.Render(&ir.Project{Name: "P"}, filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if len(written) != 0 {
+		t.Fatalf("runtime_config disabled: want 0 files, got %d", len(written))
+	}
+
+	// Flag on -> file is written.
+	r2 := newRenderer(t)
+	written, _, err = r2.Render(&ir.Project{Name: "P", RuntimeConfig: true}, filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if len(written) != 1 {
+		t.Fatalf("runtime_config enabled: want 1 file, got %d", len(written))
+	}
+}
+
 func TestRenderHasSeedCondition(t *testing.T) {
 	t.Parallel()
 	newRenderer := func(t *testing.T) *Renderer {

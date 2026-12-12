@@ -28,6 +28,15 @@ func hasValidationError(errs []ValidationError, substr string) bool {
 	return false
 }
 
+func hasValidationWarning(errs []ValidationError, substr string) bool {
+	for _, e := range errs {
+		if e.Warning && strings.Contains(e.Message, substr) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestValidateSaaSBlocksRejectInvalid(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -115,6 +124,61 @@ func TestValidateAuthLifecycleEndpoints(t *testing.T) {
 			}
 			if !hasValidationError(errs, tt.wantErr) {
 				t.Fatalf("expected error containing %q, got %v", tt.wantErr, errs)
+			}
+		})
+	}
+}
+
+func TestValidateRuntimeConfigRules(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		mutate   func(*parser.ParsedSchema)
+		wantErr  string // non-warning substring; empty = no hard error
+		wantWarn string // warning substring; empty = no such warning
+	}{
+		{"enabled with configured non-jwt auth is an error", func(s *parser.ParsedSchema) {
+			s.Project.RuntimeConfig = true
+			s.Auth.Type = "oauth2"
+		}, "project.runtime_config requires auth.type", ""},
+		{"enabled with auth disabled (parser default none) is valid storage-only", func(s *parser.ParsedSchema) {
+			s.Project.RuntimeConfig = true
+			s.Auth.Type = "none"
+		}, "", ""},
+		{"enabled with jwt but no Admin role warns", func(s *parser.ParsedSchema) {
+			s.Project.RuntimeConfig = true
+			s.Auth.Roles = []string{"User"}
+		}, "", "does not declare \"Admin\""},
+		{"enabled with jwt and Admin is valid without storage", func(s *parser.ParsedSchema) {
+			s.Project.RuntimeConfig = true
+		}, "", ""},
+		{"disabled without Admin does not warn", func(s *parser.ParsedSchema) {
+			s.Auth.Roles = []string{"User"}
+		}, "", ""},
+		{"enabled without any auth block is valid", func(s *parser.ParsedSchema) {
+			s.Project.RuntimeConfig = true
+			s.Auth = nil
+		}, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			schema := saasAuthSchema(t)
+			tt.mutate(schema)
+			errs := New(schema).Validate()
+			if tt.wantErr != "" {
+				if !hasValidationError(errs, tt.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tt.wantErr, errs)
+				}
+			} else if got := nonWarnings(errs); len(got) != 0 {
+				t.Fatalf("expected no hard errors, got %v", got)
+			}
+			if tt.wantWarn != "" {
+				if !hasValidationWarning(errs, tt.wantWarn) {
+					t.Fatalf("expected warning containing %q, got %v", tt.wantWarn, errs)
+				}
+			} else if hasValidationWarning(errs, "runtime_config") {
+				t.Fatalf("unexpected runtime_config warning: %v", errs)
 			}
 		})
 	}

@@ -254,9 +254,30 @@ func (d *Deps) logout{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 {{- $scheme := .Scheme }}
 {{- $pname := .Name }}
 
-func (d *Deps) oauth{{ $scheme }}Config() *oauth2.Config {
-	clientID := d.Cfg.OAuth{{ $scheme }}ClientID
+{{ if $.Project.HasRuntimeConfig }}func (d *Deps) oauth{{ $scheme }}Config(ctx context.Context) *oauth2.Config {
+{{ else }}func (d *Deps) oauth{{ $scheme }}Config() *oauth2.Config {
+{{ end }}	clientID := d.Cfg.OAuth{{ $scheme }}ClientID
 	clientSecret := d.Cfg.OAuth{{ $scheme }}ClientSecret
+{{- if $.Project.HasRuntimeConfig }}
+	// Runtime-managed values win over env: a DB row's non-empty client
+	// id / decrypted secret replace the env ones; an empty client id in
+	// the row keeps the env value. No row = env as before.
+	if row := d.runtimeOAuthProvider(ctx, "{{ $pname }}"); row != nil && row.Enabled {
+		if row.ClientID != "" {
+			clientID = row.ClientID
+		}
+		if row.ClientSecretEncrypted != "" {
+			if dec, err := domain.DecryptSecret(d.Cfg.RuntimeConfigEncryptionKey, "{{ $pname }}", row.ClientSecretEncrypted); err == nil {
+				clientSecret = dec
+			} else {
+				if d.Logger != nil {
+					d.Logger.Warn("stored provider secret cannot be decrypted", "provider", "{{ $pname }}", "error", err)
+				}
+				clientSecret = "not-configured"
+			}
+		}
+	}
+{{- end }}
 	if clientID == "" {
 		// Placeholder guard (mirrors the C# bridge): an unconfigured
 		// provider still builds a valid authorize URL instead of failing
@@ -289,7 +310,17 @@ func (d *Deps) oauth{{ $scheme }}Config() *oauth2.Config {
 }
 
 func (d *Deps) oauth{{ $scheme }}Start(w http.ResponseWriter, r *http.Request) {
+{{- if $.Project.HasRuntimeConfig }}
+	if d.runtimeProviderDisabled(r.Context(), "{{ $pname }}") {
+		writeNotFound(w)
+		return
+	}
+{{- end }}
+{{- if $.Project.HasRuntimeConfig }}
+	conf := d.oauth{{ $scheme }}Config(r.Context())
+{{- else }}
 	conf := d.oauth{{ $scheme }}Config()
+{{- end }}
 	conf.RedirectURL = oauthRedirectURL(r, "/api/{{ $authRoute }}/oauth/{{ $pname }}-callback")
 	state := store.NewUUID()
 	http.SetCookie(w, &http.Cookie{
@@ -305,6 +336,12 @@ func (d *Deps) oauth{{ $scheme }}Start(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request) {
+{{- if $.Project.HasRuntimeConfig }}
+	if d.runtimeProviderDisabled(r.Context(), "{{ $pname }}") {
+		writeNotFound(w)
+		return
+	}
+{{- end }}
 	fail := func(status int, message string) {
 		writeJSON(w, status, map[string]any{"message": message})
 	}
@@ -325,7 +362,11 @@ func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request
 		fail(http.StatusUnauthorized, "External authentication failed")
 		return
 	}
+{{- if $.Project.HasRuntimeConfig }}
+	conf := d.oauth{{ $scheme }}Config(r.Context())
+{{- else }}
 	conf := d.oauth{{ $scheme }}Config()
+{{- end }}
 	conf.RedirectURL = oauthRedirectURL(r, "/api/{{ $authRoute }}/oauth/{{ $pname }}-callback")
 	exchangeCtx := context.WithValue(r.Context(), oauth2.HTTPClient, &http.Client{Timeout: 10 * time.Second})
 	tok, err := conf.Exchange(exchangeCtx, code)

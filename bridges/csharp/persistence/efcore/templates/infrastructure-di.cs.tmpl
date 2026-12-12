@@ -16,7 +16,7 @@ using {{ $proj }}.Infrastructure.Caching;
 using {{ $proj }}.Infrastructure.Email;
 using {{ $proj }}.Infrastructure.Events;
 using {{ $proj }}.Infrastructure.Repositories;
-{{- if .Project.HasAuth }}
+{{- if or .Project.HasAuth .Project.HasRuntimeConfig }}
 using {{ $proj }}.Infrastructure.Security;
 {{- end }}
 using {{ $proj }}.Infrastructure.Storage;
@@ -43,7 +43,26 @@ public static class DependencyInjection
         services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
 {{- end }}
 {{- end }}
+{{- if .Project.HasRuntimeConfig }}
+        // Runtime-managed integration configuration (project.runtime_config):
+        // encrypted provider/storage secrets in DB, resolver applies
+        // database > environment > "not-configured" per field.
+        services.AddScoped<IIntegrationConfigStore, IntegrationConfigStore>();
+        services.AddSingleton<IIntegrationSecretCipher, AesGcmIntegrationSecretCipher>();
+        services.AddScoped<IRuntimeConfigResolver, RuntimeConfigResolver>();
+{{- end }}
+{{- if and .Project.HasRuntimeConfig .Project.HasFiles }}
+        // Runtime storage wrapper (singleton): reads the storage row on
+        // every operation and rebuilds its adapter (fallback local/Dapr
+        // or S3) when the configuration fingerprint changes — no restart.
 {{- if .Project.HasAddon "dapr" }}
+        services.AddSingleton<DaprStorageService>();
+{{- else }}
+        services.AddSingleton<LocalFileStorageService>();
+{{- end }}
+        services.AddSingleton<RuntimeStorageService>();
+        services.AddSingleton<IStorageService>(sp => sp.GetRequiredService<RuntimeStorageService>());
+{{- else if .Project.HasAddon "dapr" }}
         // Dapr addon enabled — publish via the sidecar, send email through its
         // SMTP binding, and store objects through its storage output binding.
         services.AddScoped<IEventPublisher, DaprEventPublisher>();

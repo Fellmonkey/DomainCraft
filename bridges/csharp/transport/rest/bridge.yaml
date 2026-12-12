@@ -43,6 +43,18 @@ templates:
     source: templates/files-controller.cs.tmpl
     target: "src/WebApi/Controllers/FilesController.g.cs"
     when: hasFiles
+  - for: project
+    source: templates/integration-admin-controller.cs.tmpl
+    target: "src/WebApi/Controllers/IntegrationAdminController.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/runtime-google-handler.cs.tmpl
+    target: "src/WebApi/Authentication/RuntimeGoogleHandler.g.cs"
+    when: hasRuntimeConfig
+  - for: project
+    source: templates/runtime-github-handler.cs.tmpl
+    target: "src/WebApi/Authentication/RuntimeGitHubHandler.g.cs"
+    when: hasRuntimeConfig
   # Developer-owned scaffold for custom actions the model does not describe
   # (provider webhooks, uploads, one-off operations): add your own plain
   # controller files next to it — MVC discovers them, this file only shows

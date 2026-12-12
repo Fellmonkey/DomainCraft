@@ -246,6 +246,14 @@ export function runCertification() {
   // group 12 stays last because its login flood burns the 400/60s budget.
   group('15b-saas-actions-webhook-scope', testSaasActionsWebhookScope);
 
+  // 15c. Runtime-managed integration config (project.runtime_config).
+  // Feature-detected: bridges generated without the flag have no
+  // /api/integrations/* routes and the section skips itself. Runs here,
+  // right after 15/15b, while rate-limit budget remains; it restores the
+  // google provider row (DELETE) before returning, so later groups see
+  // the environment fallback again.
+  group('15c-runtime-config', testRuntimeConfig);
+
   // 3. CRUD & Validation
   group('03-crud-and-validation', testCrudAndValidation);
 
@@ -2336,6 +2344,184 @@ function testSaasActionsWebhookScope() {
       });
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// 15c. Runtime-managed integration config (project.runtime_config)
+// ---------------------------------------------------------------------------
+// Certifies the admin surface /api/integrations/*: provider credentials are
+// write-only (secrets never come back, client ids only masked), an empty
+// clientId keeps the stored value, a disabled provider row makes the OAuth
+// start endpoint answer 404, and storage test-connection never echoes the
+// endpoint. Feature-detected: without runtime_config the probe is not 200
+// and the whole section is skipped. Re-run tolerant like the rest of the
+// suite: every step overwrites/deletes the same google row.
+function testRuntimeConfig() {
+  const adminHdr = authHeaders(adminToken);
+  const PROVIDER = 'google';
+  const CLIENT_ID = 'k6-client-123456';
+  const CLIENT_SECRET = 'k6-secret-never-leaks';
+
+  const probe = http.get(`${API_URL}/api/integrations/providers`, bareAuth(adminToken));
+  check(probe, {
+    'runtime-config: probe recorded (non-200 = feature absent, section skipped)': (r) =>
+      r.status === 200 || r.status === 404 || r.status === 401 || r.status === 403,
+  });
+  if (probe.status !== 200) {
+    return;
+  }
+
+  const googleEntry = (res) => {
+    const items = listItems(res);
+    if (!Array.isArray(items)) return null;
+    return items.find((i) => String(i.provider || '').toLowerCase() === PROVIDER) || null;
+  };
+
+  // PUT credentials, then read back through GET: the secret must not appear
+  // in either body (the headline assertion of this section).
+  let res = http.put(
+    `${API_URL}/api/integrations/providers/${PROVIDER}`,
+    JSON.stringify({ enabled: true, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET }),
+    adminHdr
+  );
+  check(res, {
+    'runtime-config: PUT google returns 200': (r) => r.status === 200,
+    'runtime-config: PUT response does not contain the client secret': (r) =>
+      !(r.body || '').includes(CLIENT_SECRET),
+  });
+
+  res = http.get(`${API_URL}/api/integrations/providers`, bareAuth(adminToken));
+  check(res, {
+    'runtime-config: GET providers returns 200 for admin': (r) => r.status === 200,
+    'runtime-config: GET body does not contain the client secret': (r) =>
+      !(r.body || '').includes(CLIENT_SECRET),
+    'runtime-config: google hasSecret=true after PUT': (r) => {
+      const g = googleEntry(r);
+      return !!g && g.hasSecret === true;
+    },
+    'runtime-config: google source is "database" after PUT': (r) => {
+      const g = googleEntry(r);
+      return !!g && g.source === 'database';
+    },
+    'runtime-config: clientIdMasked shows the last-4 tail only': (r) => {
+      const g = googleEntry(r);
+      return !!g && typeof g.clientIdMasked === 'string' &&
+        g.clientIdMasked.includes('3456') && !g.clientIdMasked.includes(CLIENT_ID);
+    },
+  });
+  const maskedBefore = (googleEntry(res) || {}).clientIdMasked || null;
+
+  // Keep-blank: an empty clientId must not clear the stored value.
+  res = http.put(
+    `${API_URL}/api/integrations/providers/${PROVIDER}`,
+    JSON.stringify({ enabled: true, clientId: '' }),
+    adminHdr
+  );
+  check(res, {
+    'runtime-config: PUT with empty clientId returns 200': (r) => r.status === 200,
+    'runtime-config: empty clientId keeps the previous mask': (r) => {
+      const g = parseBody(r);
+      return g.clientIdMasked === maskedBefore && maskedBefore !== null;
+    },
+  });
+
+  // Disabled row: the OAuth start (challenge) endpoint answers 404;
+  // re-enabling brings the redirect back.
+  res = http.put(
+    `${API_URL}/api/integrations/providers/${PROVIDER}`,
+    JSON.stringify({ enabled: false }),
+    adminHdr
+  );
+  check(res, {
+    'runtime-config: PUT enabled=false returns 200': (r) => r.status === 200,
+  });
+
+  res = http.get(`${API_URL}/api/user/oauth/${PROVIDER}`, { redirects: 0 });
+  check(res, {
+    'runtime-config: disabled provider challenge returns 404': (r) => r.status === 404,
+  });
+
+  res = http.put(
+    `${API_URL}/api/integrations/providers/${PROVIDER}`,
+    JSON.stringify({ enabled: true }),
+    adminHdr
+  );
+  check(res, {
+    'runtime-config: PUT enabled=true returns 200': (r) => r.status === 200,
+  });
+
+  res = http.get(`${API_URL}/api/user/oauth/${PROVIDER}`, { redirects: 0 });
+  check(res, {
+    'runtime-config: enabled provider challenge redirects (302, not 404)': (r) =>
+      r.status === 302,
+  });
+
+  // Unknown provider is a validation error, not a silent upsert.
+  res = http.put(
+    `${API_URL}/api/integrations/providers/notaprovider`,
+    JSON.stringify({ enabled: true, clientId: 'whatever-123456' }),
+    adminHdr
+  );
+  check(res, {
+    'runtime-config: PUT unknown provider returns 400': (r) => r.status === 400,
+  });
+
+  // Non-admin roles (bootstrap user token) are refused.
+  if (userToken) {
+    res = http.get(`${API_URL}/api/integrations/providers`, bareAuth(userToken));
+    check(res, {
+      'runtime-config: non-admin GET providers returns 403': (r) => r.status === 403,
+    });
+  }
+
+  // DELETE removes the row: the source falls back to environment /
+  // not-configured and the challenge works again.
+  res = http.del(`${API_URL}/api/integrations/providers/${PROVIDER}`, null, adminHdr);
+  check(res, {
+    'runtime-config: DELETE google returns 204': (r) => r.status === 204,
+  });
+
+  res = http.get(`${API_URL}/api/integrations/providers`, bareAuth(adminToken));
+  check(res, {
+    'runtime-config: after DELETE google source is not "database"': (r) => {
+      const g = googleEntry(r);
+      return !!g && g.source !== 'database';
+    },
+  });
+
+  // Storage DTO: no secret field in the clear, ever.
+  res = http.get(`${API_URL}/api/integrations/storage`, bareAuth(adminToken));
+  check(res, {
+    'runtime-config: GET storage returns 200 for admin': (r) => r.status === 200,
+    'runtime-config: storage DTO has no secretAccessKey key': (r) =>
+      r.status === 200 &&
+      !Object.prototype.hasOwnProperty.call(parseBody(r), 'secretAccessKey'),
+  });
+
+  // Test-connection against an unresolvable https endpoint: a classified
+  // {ok:false, errorClass} answer (200 on csharp-rest, 502 on go-rest),
+  // never a 404/500 wrapper, and the endpoint is never echoed back.
+  res = http.post(
+    `${API_URL}/api/integrations/storage/test-connection`,
+    JSON.stringify({
+      endpoint: 'https://s3.invalid',
+      bucket: 'k6-bucket',
+      region: 'us-east-1',
+      accessKeyId: 'k6-access-key',
+      secretAccessKey: 'k6-storage-secret',
+    }),
+    adminHdr
+  );
+  check(res, {
+    'runtime-config: test-connection to s3.invalid is not 404/500': (r) =>
+      r.status !== 404 && r.status !== 500,
+    'runtime-config: test-connection answers ok=false with an errorClass': (r) => {
+      const b = parseBody(r);
+      return b.ok === false && typeof b.errorClass === 'string' && b.errorClass.length > 0;
+    },
+    'runtime-config: test-connection does not echo the endpoint or secret': (r) =>
+      !(r.body || '').includes('s3.invalid') && !(r.body || '').includes('k6-storage-secret'),
+  });
 }
 
 // Fallback — k6 requires at least this export.

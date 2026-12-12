@@ -38,6 +38,9 @@ services:
 {{- if .Project.HasFiles }}
       STORAGE_ROOT: "storage"
 {{- end }}
+{{- if .Project.HasRuntimeConfig }}
+      RUNTIME_CONFIG_ENCRYPTION_KEY: "${RUNTIME_CONFIG_ENCRYPTION_KEY:-}"
+{{- end }}
     depends_on:
       postgres:
         condition: service_healthy

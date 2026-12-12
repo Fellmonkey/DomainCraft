@@ -1169,6 +1169,73 @@ func TestBuildSaaSBlocksReachIR(t *testing.T) {
 }
 
 
+func TestBuildRuntimeConfigExpandsOAuthProviders(t *testing.T) {
+	t.Parallel()
+	build := func(t *testing.T, runtimeConfig bool, providers []string) *Project {
+		t.Helper()
+		schema := &parser.ParsedSchema{
+			Project:     parser.ProjectConfig{Name: "Test", RuntimeConfig: runtimeConfig},
+			Database:    "postgresql",
+			Auth:        &parser.AuthConfig{Type: "jwt", Entity: "User", Roles: []string{"Admin", "User"}, Providers: providers},
+			EntityOrder: []string{"User"},
+			Entities: map[string]*parser.ParsedEntity{
+				"User": {
+					Name:       "User",
+					NamePlural: "Users",
+					FieldOrder: []string{"id", "email", "password"},
+					Fields: map[string]*parser.ParsedField{
+						"id":       testutil.MustParsedField(t, "id", "uuid [primary]"),
+						"email":    testutil.MustParsedField(t, "email", "string [required]"),
+						"password": testutil.MustParsedField(t, "password", "string [required]"),
+					},
+				},
+			},
+		}
+		project, err := Build(schema)
+		if err != nil {
+			t.Fatalf("Build() error = %v", err)
+		}
+		return project
+	}
+	mkProviders := func(names ...string) []OAuthProvider {
+		schemes := map[string]string{"google": "Google", "github": "GitHub"}
+		out := make([]OAuthProvider, 0, len(names))
+		for _, name := range names {
+			out = append(out, OAuthProvider{Name: name, Scheme: schemes[name]})
+		}
+		return out
+	}
+	tests := []struct {
+		name          string
+		runtimeConfig bool
+		providers     []string
+		want          []OAuthProvider
+	}{
+		{"enabled expands declared-first to full dictionary", true, []string{"github"}, mkProviders("github", "google")},
+		{"enabled deduplicates declared providers", true, []string{"github", "google", "github"}, mkProviders("github", "google")},
+		{"enabled with none declared yields dictionary order", true, nil, mkProviders("google", "github")},
+		{"disabled keeps declared providers only", false, []string{"github"}, mkProviders("github")},
+		{"disabled with none declared stays empty", false, nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			project := build(t, tt.runtimeConfig, tt.providers)
+			if project.RuntimeConfig != tt.runtimeConfig || project.HasRuntimeConfig() != tt.runtimeConfig {
+				t.Fatalf("RuntimeConfig = %v (HasRuntimeConfig %v), want %v", project.RuntimeConfig, project.HasRuntimeConfig(), tt.runtimeConfig)
+			}
+			if len(project.Auth.Providers) != len(tt.want) {
+				t.Fatalf("Auth.Providers = %+v, want %+v", project.Auth.Providers, tt.want)
+			}
+			for i := range tt.want {
+				if project.Auth.Providers[i] != tt.want[i] {
+					t.Errorf("Auth.Providers[%d] = %+v, want %+v (all: %+v)", i, project.Auth.Providers[i], tt.want[i], project.Auth.Providers)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildActionsAndScopeReachIR(t *testing.T) {
 	t.Parallel()
 	mkField := func(name, def string) *parser.ParsedField { return testutil.MustParsedField(t, name, def) }

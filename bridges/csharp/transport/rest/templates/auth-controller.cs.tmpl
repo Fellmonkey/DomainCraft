@@ -47,11 +47,17 @@ public class {{ $authType }}Controller : ControllerBase
 {
     private readonly IAuthService _authService;
     private readonly IConfiguration _configuration;
+{{- if .Project.HasRuntimeConfig }}
+    private readonly IIntegrationConfigStore _integrationConfigStore;
+{{- end }}
 
-    public {{ $authType }}Controller(IAuthService authService, IConfiguration configuration)
+    public {{ $authType }}Controller(IAuthService authService, IConfiguration configuration{{ if .Project.HasRuntimeConfig }}, IIntegrationConfigStore integrationConfigStore{{ end }})
     {
         _authService = authService ?? throw new ArgumentNullException(nameof(authService));
         _configuration = configuration;
+{{- if .Project.HasRuntimeConfig }}
+        _integrationConfigStore = integrationConfigStore ?? throw new ArgumentNullException(nameof(integrationConfigStore));
+{{- end }}
     }
 
 {{- /* The auth endpoint contract (Project.AuthEndpoints) is the single source of
@@ -236,13 +242,34 @@ public class {{ $authType }}Controller : ControllerBase
     /// </summary>
     [HttpGet("oauth/{{ .Name }}")]
     [AllowAnonymous]
-    public IActionResult OAuth{{ .Scheme }}()
+    public {{ if $.Project.HasRuntimeConfig }}async Task<IActionResult>{{ else }}IActionResult{{ end }} OAuth{{ .Scheme }}()
+{{- if $.Project.HasRuntimeConfig }}
+    {
+        // Runtime config: a stored row with Enabled=false disables this
+        // provider instantly (404 before any scheme runs); no row keeps
+        // today's environment behaviour.
+        if (!await IsOAuthProviderEnabledAsync("{{ .Name }}"))
+        {
+            return NotFound();
+        }
+
+        return Challenge(new AuthenticationProperties { RedirectUri = "/api/{{ $authType | lower }}/oauth/{{ .Name }}-callback" }, "{{ .Scheme }}");
+    }
+{{- else }}
         => Challenge(new AuthenticationProperties { RedirectUri = "/api/{{ $authType | lower }}/oauth/{{ .Name }}-callback" }, "{{ .Scheme }}");
+{{- end }}
 
     [HttpGet("oauth/{{ .Name }}-callback")]
     [AllowAnonymous]
     public async Task<IActionResult> OAuth{{ .Scheme }}Callback()
     {
+{{- if $.Project.HasRuntimeConfig }}
+        if (!await IsOAuthProviderEnabledAsync("{{ .Name }}"))
+        {
+            return NotFound();
+        }
+
+{{- end }}
         var result = await HttpContext.AuthenticateAsync("{{ .Scheme }}");
         if (!result.Succeeded)
             return Unauthorized(new { message = "External authentication failed" });
@@ -263,6 +290,20 @@ public class {{ $authType }}Controller : ControllerBase
         return Ok(new { token });
     }
 {{- end }}
+{{- end }}
+{{- if and .Project.HasRuntimeConfig .Project.Auth .Project.Auth.Providers }}
+    // Runtime config (project.runtime_config): a stored provider row with
+    // Enabled=false disables the provider — challenge and callback answer
+    // 404 before the scheme runs, effective immediately on the next
+    // request. No row means the environment behaviour applies unchanged.
+    // Credential rotation itself is handled by the runtime OAuth handlers,
+    // which re-read the database before every challenge/callback.
+    private async Task<bool> IsOAuthProviderEnabledAsync(string provider)
+    {
+        var row = await _integrationConfigStore.GetProviderAsync(provider, HttpContext.RequestAborted);
+        return row?.Enabled ?? true;
+    }
+
 {{- end }}
     private string GenerateJwtToken({{ $proj }}.Domain.Entities.{{ $authType }} entity)
     {

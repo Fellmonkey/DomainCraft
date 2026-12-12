@@ -24,6 +24,10 @@ project:
   multi_tenancy:
     enabled: true
     mode: column
+  # Runtime-managed OAuth/S3 config (admin API /api/integrations/*). The
+  # providers list below already holds the full dictionary (google+github),
+  # so the flag expands no menu and TS type-contracts are unaffected.
+  runtime_config: true
   versioning:
     enabled: true
     default_version: 1.0

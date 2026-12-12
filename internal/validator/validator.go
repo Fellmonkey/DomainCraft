@@ -485,6 +485,17 @@ func (v *Validator) validateAuth() []ValidationError {
 			"auth.endpoints.refresh requires auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
 	}
 
+	// runtime_config expands the OAuth menu to every known provider in the
+	// IR, so the OAuth half is only meaningful alongside jwt auth. The
+	// flag alone is valid (storage-only use): the parser defaults an
+	// absent auth block to type "none", indistinguishable from an explicit
+	// one, so "none" must pass here too — the error fires only for a
+	// configured non-jwt auth type.
+	if v.schema.Project.RuntimeConfig && auth.Type != specmeta.AuthTypeJWT && auth.Type != specmeta.AuthTypeNone {
+		errs = append(errs, invalidf("<schema>", "",
+			"project.runtime_config requires auth.type %q, got %q", specmeta.AuthTypeJWT, auth.Type))
+	}
+
 	if !specmeta.IsAuthEnabled(auth.Type) {
 		return errs
 	}
@@ -534,6 +545,15 @@ func (v *Validator) validateAuth() []ValidationError {
 			errs = append(errs, invalidf("<schema>", "",
 				"auth.roles: %q is not a valid identifier", role))
 		}
+	}
+
+	// Runtime-managed configuration is administered by an Admin at runtime,
+	// so enabling the flag without that role leaves nobody able to manage
+	// it. Warning only: the generated app still runs.
+	if v.schema.Project.RuntimeConfig && auth.Type == specmeta.AuthTypeJWT &&
+		!slices.Contains(auth.Roles, "Admin") {
+		errs = append(errs, warn("<schema>", "",
+			"runtime_config is enabled but auth.roles does not declare \"Admin\"; add an Admin role to manage runtime configuration"))
 	}
 
 	// Validate that auth roles are used in at least one entity's permissions.

@@ -51,6 +51,10 @@ type Project struct {
 	Email *EmailConfig
 	// Events is the project eventing declaration from project.events, or nil.
 	Events *EventsConfig
+	// RuntimeConfig mirrors project.runtime_config: values and secrets are
+	// supplied at runtime, and the OAuth provider menu expands to the full
+	// specmeta dictionary (see convertAuth).
+	RuntimeConfig bool
 }
 
 // Action is one declared custom operation in IR: an entity action scoped
@@ -166,6 +170,9 @@ type EventsConfig struct {
 
 // HasOutbox reports whether the transactional outbox is enabled.
 func (p *Project) HasOutbox() bool { return p.Events != nil && p.Events.Outbox }
+
+// HasRuntimeConfig reports whether runtime-managed configuration is enabled.
+func (p *Project) HasRuntimeConfig() bool { return p != nil && p.RuntimeConfig }
 
 // Job is one background job in IR: either recurring by cron Schedule, or
 // an event handler subscribed via OnEvent (exactly one is set).

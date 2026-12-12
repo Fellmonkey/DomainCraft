@@ -21,6 +21,10 @@ templates:
     source: templates/entity_validate.go.tmpl
     target: "internal/domain/validate_{{ .Name | snakecase }}.go"
   - for: project
+    source: templates/integration_config.go.tmpl
+    target: "internal/domain/integration_config.go"
+    when: hasRuntimeConfig
+  - for: project
     source: templates/mock_data.go.tmpl
     target: "internal/domain/mock_data.go"
     when: hasMockData

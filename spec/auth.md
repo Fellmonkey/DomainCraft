@@ -63,6 +63,24 @@ endpoint contract (`Project.AuthEndpoints()`): routes are
   unrelated requests; the provider itself rejects the placeholder at
   sign-in.
 
+## Runtime-managed providers
+
+`project.runtime_config: true` marks values and secrets as runtime-managed
+instead of declared in `domain.yaml`. The structure (which providers and
+adapters a bridge emits) still comes from `domain.yaml`; the values do not.
+
+- Secrets never enter `domain.yaml` — in this entry they come from the
+  environment (bridge configuration); a database-backed admin store follows
+  in a later entry.
+- With the flag enabled the OAuth menu is the full provider dictionary
+  (`google`, `github`): providers declared in `auth.providers` come first,
+  the rest follow in dictionary order, without duplicates. Enabling a
+  provider in the admin UI therefore needs no regeneration.
+- The flag requires `auth.type: jwt` when an auth block is present, and the
+  validator warns when `auth.roles` declares no `Admin` role to manage the
+  runtime configuration. It does not require storage (`project.infrastructure`
+  / file fields): it can be enabled for OAuth alone.
+
 ## Email verification and password reset (opt-in)
 
 Enabled by `auth.endpoints.verify` / `auth.endpoints.reset` (default
