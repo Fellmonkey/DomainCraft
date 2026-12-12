@@ -29,11 +29,11 @@ using Microsoft.Extensions.DependencyInjection;
 {{- if .Project.HasOutbox }}
 using {{ $proj }}.Application.Events;
 {{- end }}
+using System.Security.Cryptography;
+using System.Text;
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
 using {{ $proj }}.Application.Email;
 using Microsoft.Extensions.Configuration;
-using System.Security.Cryptography;
-using System.Text;
 {{- end }}
 
 namespace {{ $proj }}.Application.Services;
@@ -147,6 +147,21 @@ public abstract partial class AuthServiceBase : IAuthService
     {
         return await _repository.GetByIdAsync(id, cancellationToken);
     }
+
+    /// <summary>
+    /// The `tv` claim for this account: the password-hash fingerprint at
+    /// issuance. Rotating the password rotates the fingerprint, which
+    /// revokes every access token minted before the change (the transport
+    /// layer re-checks it per request; refresh sessions are revoked
+    /// separately on reset). Lowercase hex, first 16 chars of
+    /// SHA-256(passwordHash) — byte-identical to the Go bridge's
+    /// authn.Fingerprint derivation.
+    /// </summary>
+    public string TokenVersion({{ $auth }} entity)
+        => TokenFingerprint(entity.Password);
+
+    private static string TokenFingerprint(string passwordHash)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(passwordHash)))[..16].ToLowerInvariant();
 {{- if and .Project.Auth .Project.Auth.Providers }}
 
     /// <summary>
@@ -360,9 +375,6 @@ public abstract partial class AuthServiceBase : IAuthService
 
     private string AuthSigningKey()
         => Services.GetService<IConfiguration>()?["Jwt:Secret"] ?? "";
-
-    private static string TokenFingerprint(string passwordHash)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(passwordHash)))[..16];
 
     private string CreateAuthToken({{ $auth }} entity, string purpose, TimeSpan lifetime)
     {
