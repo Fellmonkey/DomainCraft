@@ -96,6 +96,27 @@ keeps purposes cryptographically separated.
   otherwise they carry the raw token plus the API instructions (dev/log
   mail providers rely on this).
 
+## Rate limiting
+
+Two policies apply when `project.rate_limit.enabled` (parser default:
+fixed window, 100/60s):
+
+- `api` — the shared policy from `project.rate_limit` (`permit_limit` /
+  `window_seconds`); it covers every route, auth routes included, and the
+  compliance suite pins that its exhaustion rejects login too.
+- `auth` — a dedicated policy on top of `api` for the credential and mail
+  endpoints (`login`, `register`, `setup`, `forgot-password`,
+  `reset-password`, `verify-email`, `resend-verification`): **10 requests
+  per 60 seconds** per composite key of client IP + normalized (trimmed,
+  lowercased) email from the request body when present, client IP alone
+  otherwise. The bound is fixed by the contract, independent of
+  `project.rate_limit`, because credential stuffing per account and
+  forgot-password mail-bombing must stay tight even when the general API
+  limit is raised. Over-limit requests get `429` with `Retry-After`
+  (plus the bridge's standard error body) and are rejected before the
+  handler runs, so an over-limit `forgot-password` / `resend-verification`
+  sends no email.
+
 ## CORS
 
 Origins come from runtime configuration first (`Cors:AllowedOrigins`),

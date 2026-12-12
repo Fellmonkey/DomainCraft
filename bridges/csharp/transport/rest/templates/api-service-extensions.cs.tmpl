@@ -7,6 +7,9 @@
  * </auto-generated>
  */
 using System.Text;
+{{- if and .Project.HasRateLimit .Project.HasAuth }}
+using System.Text.Json;
+{{- end }}
 {{- if .Project.HasAuth }}
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -158,6 +161,27 @@ public static class ServiceCollectionExtensions
                 await ValueTask.CompletedTask;
             };
         });
+{{- if .Project.HasAuth }}
+        // The dedicated "auth" policy (see AuthRateLimitingMiddleware below):
+        // 10 requests / 60s per IP + normalized email. Registered as a
+        // partitioned singleton; the middleware stamps the partition key into
+        // HttpContext.Items before acquiring, because the partition callback
+        // itself is synchronous and cannot read the request body.
+        services.AddSingleton<PartitionedRateLimiter<HttpContext, string>>(_ =>
+            PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+            {
+                var partitionKey = httpContext.Items.TryGetValue(AuthRateLimitingMiddleware.PartitionKeyItem, out var value)
+                    && value is string key && !string.IsNullOrEmpty(key)
+                    ? key
+                    : httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 10,
+                    Window = TimeSpan.FromSeconds(60),
+                    QueueLimit = 0,
+                });
+            }));
+{{- end }}
 {{- end }}
 
         // HttpContextAccessor is registered unconditionally — PermissionService needs it
@@ -434,5 +458,128 @@ public static class ServiceCollectionExtensions
         return builder;
     }
 }
+{{- if and .Project.HasRateLimit .Project.HasAuth }}
+
+{{- $authRoute := .Project.Auth.Entity | lower }}
+/// <summary>
+/// The dedicated "auth" rate-limiting policy, layered on top of the shared
+/// "api" policy (same layering as the Go bridge — the compliance suite pins
+/// that exhaustion of the "api" bucket also rejects login, so auth routes
+/// keep counting into "api" and additionally into this policy): 10 requests
+/// per 60 seconds per composite key of client IP + normalized email read
+/// from the request body when present (login/register/setup/forgot/resend),
+/// client IP alone otherwise (verify/reset carry only a token). The bound
+/// is fixed on purpose — credential stuffing per account and mail-bombing
+/// (forgot-password sends one email per accepted request) must stay tight
+/// even when project.rate_limit is raised for the general API, and the
+/// parser exposes no separate auth knob. This middleware runs after
+/// UseRateLimiter and before any endpoint, so an over-limit forgot/resend
+/// request is rejected before its handler — and its email — runs. Rejection
+/// mirrors the "api" policy's contract: 429 + Retry-After.
+/// </summary>
+public sealed class AuthRateLimitingMiddleware
+{
+    /// <summary>HttpContext.Items key carrying the partition key to the limiter.</summary>
+    public const string PartitionKeyItem = "DomainCraftAuthRateLimitKey";
+
+    private static readonly HashSet<string> AuthOperations = new(StringComparer.Ordinal)
+    {
+        "login", "register", "setup", "forgot-password", "reset-password", "verify-email", "resend-verification",
+    };
+
+    private readonly RequestDelegate _next;
+    private readonly PartitionedRateLimiter<HttpContext, string> _limiter;
+
+    public AuthRateLimitingMiddleware(RequestDelegate next, PartitionedRateLimiter<HttpContext, string> limiter)
+    {
+        _next = next;
+        _limiter = limiter;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        if (!IsAuthRequest(context.Request.Path))
+        {
+            await _next(context);
+            return;
+        }
+
+        var email = await ReadEmailFromBodyAsync(context);
+        var ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        context.Items[PartitionKeyItem] = string.IsNullOrEmpty(email) ? ip : ip + "|" + email;
+
+        using var lease = await _limiter.AcquireAsync(context, 1, context.RequestAborted);
+        if (!lease.IsAcquired)
+        {
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.Response.Headers["Retry-After"] = "60";
+            return;
+        }
+
+        await _next(context);
+    }
+
+    private static bool IsAuthRequest(PathString path)
+    {
+        var value = path.Value;
+        if (string.IsNullOrEmpty(value)
+            || !value.StartsWith("/api/{{ $authRoute }}/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var trimmed = value.TrimEnd('/');
+        var slash = trimmed.LastIndexOf('/');
+        return slash >= 0 && AuthOperations.Contains(trimmed[(slash + 1)..]);
+    }
+
+    private static async Task<string> ReadEmailFromBodyAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (request.ContentLength == 0)
+        {
+            return "";
+        }
+
+        request.EnableBuffering();
+        using var reader = new StreamReader(request.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
+        var body = await reader.ReadToEndAsync(context.RequestAborted);
+        request.Body.Position = 0;
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return "";
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("email", out var emailElement)
+                && emailElement.ValueKind == JsonValueKind.String)
+            {
+                return (emailElement.GetString() ?? "").Trim().ToLowerInvariant();
+            }
+        }
+        catch (JsonException)
+        {
+            // Malformed body: fall back to the IP-only key; model binding
+            // downstream produces the usual 400.
+        }
+
+        return "";
+    }
+}
+
+/// <summary>
+/// Installs <see cref="AuthRateLimitingMiddleware"/> after UseRateLimiter,
+/// so the shared "api" bucket is accounted (and can reject) first — the
+/// same order the Go bridge's global limiter imposes before AuthMiddleware.
+/// </summary>
+public static class AuthRateLimitingExtensions
+{
+    public static IApplicationBuilder UseAuthRateLimiting(this IApplicationBuilder app)
+        => app.UseMiddleware<AuthRateLimitingMiddleware>();
+}
+{{- end }}
 
 

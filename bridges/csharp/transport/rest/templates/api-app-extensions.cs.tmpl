@@ -77,6 +77,11 @@ public static class ApplicationBuilderExtensions
 
 {{- if .Project.HasRateLimit }}
         app.UseRateLimiter();
+{{- if .Project.HasAuth }}
+        // "auth" policy after the shared "api" limiter: 10/60s per IP+email
+        // on the credential/mail endpoints (see AuthRateLimitingMiddleware).
+        app.UseAuthRateLimiting();
+{{- end }}
 {{- end }}
 
         if (app.Environment.IsDevelopment())
