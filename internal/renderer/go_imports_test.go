@@ -118,14 +118,16 @@ auth:
 			yaml: fmt.Sprintf(plainHead, "Refreshapp") + authEnum + `  endpoints:
     refresh: true
 `,
+			// Cookie refresh (stage 3 of the cookie contract) uses fmt/time/url
+			// in the refresh+logout handlers even without OAuth providers.
 			checks: []importCheck{
 				{"internal/httpapi/auth.go", "io", true},
 				{"internal/httpapi/auth.go", "encoding/json", true},
 				{"internal/httpapi/auth.go", "context", false},
 				{"internal/httpapi/auth.go", "crypto/subtle", false},
-				{"internal/httpapi/auth.go", "fmt", false},
-				{"internal/httpapi/auth.go", "net/url", false},
-				{"internal/httpapi/auth.go", "time", false},
+				{"internal/httpapi/auth.go", "fmt", true},
+				{"internal/httpapi/auth.go", "net/url", true},
+				{"internal/httpapi/auth.go", "time", true},
 			},
 		},
 		{
