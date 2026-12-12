@@ -131,3 +131,4 @@ internal/renderer/refresh_cookie_test.go::TestRefreshCookiesAndInMemoryAccessTok
 internal/renderer/csharp_privilege_guard_test.go::TestCsharpRestAuthEntityPrivilegeGuard	#20	C# auth-entity CRUD copied role/emailConfirmed from the request: anonymous Admin creation and member self-promotion
 internal/renderer/csharp_token_revocation_test.go::TestCsharpRestAccessTokenRevocation	#31	C# access tokens were stateless: password change/demotion/deletion took effect only at expiry (Go revalidates per request)
 internal/renderer/auth_refresh_atomic_test.go::TestRefreshRedeemAtomicReuseAndSetupLock	#27	C# refresh redeem was read-modify-write (double redeem), no reuse detection in either bridge, and /setup raced under concurrency
+internal/renderer/csharp_email_password_parity_test.go::TestCsharpRestEmailNormalizationAndPasswordPolicy	#25	C# accepted duplicate accounts differing only in email case and 1-char passwords (Go parity)
