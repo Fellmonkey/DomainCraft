@@ -10,6 +10,13 @@ using System.Text;
 {{- if .Project.HasAuth }}
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+{{- if and .Project.Auth .Project.Auth.Providers }}
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+{{- end }}
 {{- end }}
 using Asp.Versioning;
 using Microsoft.AspNetCore.ResponseCompression;
@@ -208,6 +215,25 @@ public static class ServiceCollectionExtensions
                 // request when they are unset; Google rejects it at sign-in.
                 options.ClientId = string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientId"]) ? "not-configured" : configuration["Authentication:Google:ClientId"]!;
                 options.ClientSecret = string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientSecret"]) ? "not-configured" : configuration["Authentication:Google:ClientSecret"]!;
+                // Google's userinfo payload carries email_verified (JSON
+                // bool), but the Google handler does not map it to a claim
+                // by default — map it so the OAuth callback can fail
+                // closed on an unverified address (Go bridge parity).
+                options.ClaimActions.MapJsonKey("email_verified", "email_verified", ClaimValueTypes.Boolean);
+                // Explicit correlation (state) cookie instead of the
+                // framework defaults (SameSite=None, Secure always):
+                // HttpOnly, Secure on https requests only, SameSite=Lax
+                // (the provider redirect back is a top-level GET), scoped
+                // to the OAuth subtree, 10-minute lifetime — the Go
+                // bridge's oauth_state_<provider> cookie by meaning. The
+                // framework appends the random correlation id to Name.
+                options.CorrelationCookie.Name = "oauth_state_{{ .Name }}";
+                options.CorrelationCookie.Path = "/api/{{ $.Project.Auth.Entity | lower }}/oauth";
+                options.CorrelationCookie.HttpOnly = true;
+                options.CorrelationCookie.SameSite = SameSiteMode.Lax;
+                options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                options.CorrelationCookie.IsEssential = true;
+                options.CorrelationCookie.Expiration = TimeSpan.FromMinutes(10);
             })
             {{- else if eq .Name "github" }}
             .AddGitHub(options =>
@@ -215,6 +241,99 @@ public static class ServiceCollectionExtensions
                 options.ClientId = string.IsNullOrWhiteSpace(configuration["Authentication:GitHub:ClientId"]) ? "not-configured" : configuration["Authentication:GitHub:ClientId"]!;
                 options.ClientSecret = string.IsNullOrWhiteSpace(configuration["Authentication:GitHub:ClientSecret"]) ? "not-configured" : configuration["Authentication:GitHub:ClientSecret"]!;
                 options.Scope.Add("user:email");
+                // Parity with the Go bridge (fetchGitHubEmail): only a
+                // verified address may identify a local account, primary
+                // first. The GitHub handler itself never checks
+                // "verified" — it trusts the public profile email and
+                // otherwise returns the primary address from its own
+                // /user/emails fallback — so re-read the emails endpoint
+                // here, the one place the access token and the handler
+                // Backchannel are both in scope. Divergence: with a
+                // private profile email the handler already fetched the
+                // endpoint once, so this is one extra GET per sign-in.
+                options.Events.OnCreatingTicket = async context =>
+                {
+                    var identity = context.Identity;
+                    if (identity == null)
+                    {
+                        return;
+                    }
+
+                    string? verifiedEmail = null;
+                    string? primaryVerifiedEmail = null;
+                    if (!string.IsNullOrEmpty(context.AccessToken))
+                    {
+                        try
+                        {
+                            using var request = new HttpRequestMessage(HttpMethod.Get, options.UserEmailsEndpoint);
+                            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", context.AccessToken);
+                            using var response = await context.Backchannel.SendAsync(request, context.HttpContext.RequestAborted);
+                            if (response.IsSuccessStatusCode)
+                            {
+                                using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(context.HttpContext.RequestAborted));
+                                if (payload.RootElement.ValueKind == JsonValueKind.Array)
+                                {
+                                    foreach (var entry in payload.RootElement.EnumerateArray())
+                                    {
+                                        var isVerified = entry.TryGetProperty("verified", out var verifiedValue)
+                                            && verifiedValue.ValueKind == JsonValueKind.True;
+                                        var entryEmail = entry.TryGetProperty("email", out var emailValue)
+                                            && emailValue.ValueKind == JsonValueKind.String
+                                            ? emailValue.GetString()
+                                            : null;
+                                        if (!isVerified || string.IsNullOrEmpty(entryEmail))
+                                        {
+                                            continue;
+                                        }
+
+                                        verifiedEmail ??= entryEmail;
+                                        var isPrimary = entry.TryGetProperty("primary", out var primaryValue)
+                                            && primaryValue.ValueKind == JsonValueKind.True;
+                                        if (isPrimary)
+                                        {
+                                            primaryVerifiedEmail ??= entryEmail;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+                        {
+                            // Fail closed below: no verified claim is stamped.
+                        }
+                    }
+
+                    // Replace whatever the handler put on the identity
+                    // (public profile email or its unverified primary
+                    // fallback): only the verified address above may
+                    // identify an account. With none, the callback
+                    // rejects the sign-in before any account is touched.
+                    foreach (var claim in identity.FindAll(ClaimTypes.Email).ToList())
+                    {
+                        identity.RemoveClaim(claim);
+                    }
+                    foreach (var claim in identity.FindAll("email_verified").ToList())
+                    {
+                        identity.RemoveClaim(claim);
+                    }
+
+                    var selectedEmail = primaryVerifiedEmail ?? verifiedEmail;
+                    if (!string.IsNullOrEmpty(selectedEmail))
+                    {
+                        identity.AddClaim(new Claim(ClaimTypes.Email, selectedEmail, ClaimValueTypes.String, options.ClaimsIssuer));
+                        identity.AddClaim(new Claim("email_verified", "true", ClaimValueTypes.Boolean, options.ClaimsIssuer));
+                    }
+                };
+                // Explicit correlation (state) cookie — see the Google
+                // registration above for the rationale and defaults.
+                options.CorrelationCookie.Name = "oauth_state_{{ .Name }}";
+                options.CorrelationCookie.Path = "/api/{{ $.Project.Auth.Entity | lower }}/oauth";
+                options.CorrelationCookie.HttpOnly = true;
+                options.CorrelationCookie.SameSite = SameSiteMode.Lax;
+                options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                options.CorrelationCookie.IsEssential = true;
+                options.CorrelationCookie.Expiration = TimeSpan.FromMinutes(10);
             })
             {{- end }}
             {{- end }}

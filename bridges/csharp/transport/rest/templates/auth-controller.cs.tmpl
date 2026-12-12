@@ -251,6 +251,20 @@ public class {{ $authType }}Controller : ControllerBase
         if (string.IsNullOrEmpty(email))
             return BadRequest(new { message = "External account has no email address" });
 
+        // Only a provider-verified address may sign in or link an
+        // account (parity with the Go bridge): an unverified email
+        // would let anyone register it at the provider and take over
+        // the matching local account. Google maps email_verified from
+        // its userinfo payload; GitHub stamps it in OnCreatingTicket
+        // after selecting a verified address from /user/emails (the
+        // GitHub handler itself never checks "verified"). The claim
+        // value arrives as "True"/"true" depending on the provider
+        // mapping, hence bool.TryParse instead of a string compare.
+        // Absent or non-true fails closed.
+        var emailVerified = result.Principal?.FindFirstValue("email_verified");
+        if (!bool.TryParse(emailVerified, out var verified) || !verified)
+            return BadRequest(new { message = "External account email is not verified" });
+
         var entity = await _authService.LoginOrRegisterExternalAsync(email);
         var token = GenerateJwtToken(entity);
         var frontendUrl = _configuration["Auth:FrontendUrl"];
