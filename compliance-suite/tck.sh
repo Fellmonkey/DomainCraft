@@ -186,22 +186,14 @@ backend_up() {
   generate "$target"
   out="$(output_dir "$target")"
   url="http://127.0.0.1:$(field "$target" port 9000)$(field "$target" health_path /health/ready)"
-<<<<<<< HEAD
-<<<<<<< HEAD
   # Deterministic test-only encryption key (bytes 0..31, never a real
   # secret): the runtime-config suite section puts secrets through the
   # admin API, which requires a valid key to encrypt them.
   export RUNTIME_CONFIG_ENCRYPTION_KEY="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
   export RuntimeConfig__EncryptionKey="$RUNTIME_CONFIG_ENCRYPTION_KEY"
-=======
-  # Deterministic test-only secrets (never production values): generated
-  # compose files are fail-closed and refuse to start without them.
-  export POSTGRES_PASSWORD="tck-postgres-password"
-  export Jwt__Secret="tck-only-jwt-secret-not-for-production-32"
-  export JWT_SECRET="$Jwt__Secret"
->>>>>>> 14dacdd (CI: fix De Morgan lint; export test secrets for fail-closed compose in TCK)
-=======
->>>>>>> ee4e54e (CI: SplitSeq in audit test; script-wide test secrets for compose interpolation)
+  # POSTGRES_PASSWORD/Jwt__Secret are exported script-wide at the top:
+  # generated compose files are fail-closed and refuse to interpolate
+  # without them (backend-down resolves the same interpolation).
   echo "backend-up: $out, waiting for $url" >&2
   (
     cd "$out"
