@@ -15,18 +15,28 @@
 package httpapi
 
 import (
+{{- if .Project.Auth.Providers }}
 	"context"
 	"crypto/subtle"
+{{- end }}
+{{- if or .Project.Auth.Endpoints.HasRefresh .Project.Auth.Providers }}
 	"encoding/json"
+{{- end }}
 	"errors"
+{{- if .Project.Auth.Providers }}
 	"fmt"
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 	"io"
 {{- end }}
 	"net/http"
+{{- if .Project.Auth.Providers }}
 	"net/url"
+{{- end }}
 	"strings"
+{{- if .Project.Auth.Providers }}
 	"time"
+{{- end }}
 {{- if $hasGoogle }}
 	"golang.org/x/oauth2/google"
 {{- end }}
