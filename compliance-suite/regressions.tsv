@@ -118,3 +118,4 @@ generated OAuth provider-mock callback tests (bridges/csharp/transport/rest/temp
 generated file ownership tests (bridges/csharp/transport/rest/templates/tests.AuthTests.cs.tmpl)	#review	FilesController let any authenticated user download or delete any user's upload by guessing/leaking its storage key; uploads now carry an owner prefix enforced on download/delete
 internal/renderer/go_defaults_test.go::TestGoRestCreatePresetsDeclaredDefaults	#16	go-rest create rejected fields with declared defaults (status) as REQUIRED instead of applying the default
 internal/bridge/embed_freshness_test.go::TestEnsureBridgeStaleCacheFallsBackToEmbedded	#15	stale bridge cache predating this binary shadowed embedded bridges and generation emitted the raw type name file
+internal/renderer/cors_deny_default_test.go::TestCORSDenyByDefaultWhenOriginsEmpty	#34	empty CORS origins meant silent allow-all in every environment on both bridges
