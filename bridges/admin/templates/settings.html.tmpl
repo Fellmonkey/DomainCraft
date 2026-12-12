@@ -138,6 +138,24 @@
               </span>
             </div>
             {{- end }}
+            {{- if not .Project.Auth }}
+            {{- if .Project.HasRuntimeConfig }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Runtime-managed config</span>
+              <span class="dc-set-value">
+                <span class="dc-badge b-success" id="dc-set-runtime-config"><span class="dc-badge-dot"></span>On</span>
+                <a href="storage.html#dc-rt-connection" class="z-button z-button-small btn-ghost">Storage connection</a>
+              </span>
+            </div>
+            {{- else }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Runtime-managed config</span>
+              <span class="dc-set-value">
+                <span class="dc-badge b-neutral" id="dc-set-runtime-config"><span class="dc-badge-dot"></span>Off</span>
+              </span>
+            </div>
+            {{- end }}
+            {{- end }}
           </div>
         </section>
 
@@ -288,6 +306,23 @@
                   <span class="dc-fchip">{{ .Name }}</span>
                   {{- end }}
                 </span>
+              </span>
+            </div>
+            {{- end }}
+            {{- if .Project.HasRuntimeConfig }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Runtime-managed config</span>
+              <span class="dc-set-value">
+                <span class="dc-badge b-success" id="dc-set-runtime-config"><span class="dc-badge-dot"></span>On</span>
+                <a href="auth.html#dc-rt-providers" class="z-button z-button-small btn-ghost">Auth providers</a>
+                <a href="storage.html#dc-rt-connection" class="z-button z-button-small btn-ghost">Storage connection</a>
+              </span>
+            </div>
+            {{- else }}
+            <div class="dc-set-row">
+              <span class="dc-set-label">Runtime-managed config</span>
+              <span class="dc-set-value">
+                <span class="dc-badge b-neutral" id="dc-set-runtime-config"><span class="dc-badge-dot"></span>Off</span>
               </span>
             </div>
             {{- end }}

@@ -27,12 +27,43 @@
       .dc-stor-file:hover { border-color: var(--dc-border-strong); }
       .dc-stor-file.active:hover { border-color: var(--dc-primary); }
     }
+    {{- if .Project.HasRuntimeConfig }}
+    .dc-rt-drawer-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(24, 26, 35, 0.45); }
+    .dc-rt-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 91; width: min(480px, 100vw); overflow-y: auto; padding: 20px 24px 32px; background: var(--dc-surface); border-left: 1px solid var(--dc-border-strong); box-shadow: var(--dc-shadow-pop); color: var(--dc-text); }
+    .dc-rt-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+    .dc-rt-head-text { min-width: 0; flex: 1; }
+    .dc-rt-pill { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--dc-border); border-radius: var(--dc-radius-pill); background: var(--dc-surface-2); color: var(--dc-text-2); font-size: 12px; line-height: 18px; white-space: nowrap; }
+    .dc-rt-hint { margin-top: 6px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-rt-field { margin-bottom: 1rem; }
+    .dc-rt-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 12px 0; margin-bottom: 1rem; border-top: 1px solid var(--dc-border); border-bottom: 1px solid var(--dc-border); }
+    .dc-rt-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dc-text-2); cursor: pointer; }
+    .dc-rt-conn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem 2rem; margin-top: 1rem; }
+    .dc-rt-spin { display: inline-block; width: 14px; height: 14px; flex: none; border-radius: 999px; border: 2px solid var(--dc-border-strong); border-top-color: var(--dc-primary); animation: dc-rt-spin 800ms linear infinite; vertical-align: -2px; }
+    @keyframes dc-rt-spin { to { transform: rotate(360deg); } }
+    .dc-rt-modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(24, 26, 35, 0.45); }
+    .dc-rt-modal { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 101; width: min(480px, 92vw); padding: 20px 24px; background: var(--dc-surface); border: 1px solid var(--dc-border-strong); border-radius: var(--dc-radius); box-shadow: var(--dc-shadow-pop); color: var(--dc-text); }
+    .dc-rt-confirm-lines { margin: 0 0 1rem; padding-left: 1.1rem; color: var(--dc-text-2); font-size: 13px; }
+    .dc-rt-confirm-lines li { margin-bottom: 0.375rem; }
+    .dc-rt-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--dc-border); }
+    @media (prefers-reduced-motion: reduce) {
+      .dc-rt-spin { animation: none; }
+      .dc-rt-modal { animation: none; }
+    }
+    {{- end }}
   </style>
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.data('storagePage', () => ({
         counts: {}, errors: {},
         expandedField: '', fileRows: {}, fileLoading: {}, fileErrors: {}, selectedFile: null, actionError: '', actionMessage: '', deleting: false,
+        {{- if .Project.HasRuntimeConfig }}
+        rtStorage: null, rtStorageLoading: true, rtStorageLoaded: false, rtStorageError: '', rtSaveError: '',
+        rtForm: { enabled: false, endpoint: '', region: '', bucket: '', accessKeyId: '', secretAccessKey: '', clearSecret: false, forcePathStyle: false },
+        rtDrawer: false, rtSaving: false,
+        rtTestCard: { state: 'idle', latencyMs: null, errorClass: '' },
+        rtTestDrawer: { state: 'idle', latencyMs: null, errorClass: '' },
+        rtConfirmOpen: false, rtConfirmTitle: '', rtConfirmLines: [], rtConfirmKind: '', rtConfirmLabel: 'Confirm',
+        {{- end }}
         fileDefs: [
           {{- range $ei, $e := .Project.Entities }}
           {{- range $fi, $f := $e.Fields }}
@@ -124,9 +155,182 @@
           } catch(e) { this.actionError = 'Delete object failed: ' + e.message; }
           this.deleting = false;
         },
+        {{- if .Project.HasRuntimeConfig }}
+        storageSourceLabel(s) {
+          const v = s && typeof s === 'object' ? String(s.source || '') : String(s || '');
+          if (v === 'database') return 'Database';
+          if (v === 'environment') return 'Environment';
+          if (v === 'not-configured') return 'Not configured';
+          return v || '-';
+        },
+        secretPill(s) {
+          if (!s || !s.hasSecret) return 'not set';
+          const fp = String(s.secretFingerprint || '');
+          return '••••' + (fp.length > 4 ? fp.slice(-4) : fp);
+        },
+        fmtRtDate(v) {
+          if (!v) return '-';
+          const d = new Date(v);
+          return isNaN(d.getTime()) ? String(v) : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+        },
+        normalizeStorage(d) {
+          if (!d) return null;
+          const pick = (a, b) => (d[a] !== undefined && d[a] !== null ? d[a] : d[b]);
+          return {
+            enabled: !!pick('enabled', 'Enabled'),
+            source: String(pick('source', 'Source') || 'not-configured'),
+            endpoint: String(pick('endpoint', 'Endpoint') || ''),
+            region: String(pick('region', 'Region') || ''),
+            bucket: String(pick('bucket', 'Bucket') || ''),
+            accessKeyIdMasked: String(pick('accessKeyIdMasked', 'AccessKeyIdMasked') || ''),
+            hasSecret: !!pick('hasSecret', 'HasSecret'),
+            secretFingerprint: String(pick('secretFingerprint', 'SecretFingerprint') || ''),
+            secretUpdatedAt: pick('secretUpdatedAt', 'SecretUpdatedAt') || null,
+            forcePathStyle: !!pick('forcePathStyle', 'ForcePathStyle'),
+            updatedAt: pick('updatedAt', 'UpdatedAt') || null,
+            updatedBy: String(pick('updatedBy', 'UpdatedBy') || '')
+          };
+        },
+        async loadStorage() {
+          this.rtStorageLoading = true; this.rtStorageError = '';
+          const base = this.apiBase.replace(/\/+$/, '');
+          try {
+            const r = await Alpine.store('auth').api(base + '/integrations/storage');
+            if (r && r.ok) {
+              const d = await r.json().catch(() => null);
+              this.rtStorage = this.normalizeStorage(d) || this.rtStorage;
+              this.rtStorageLoaded = true;
+            } else { this.rtStorageError = 'Could not load storage connection (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.rtStorageError = 'Could not load storage connection: ' + e.message; }
+          this.rtStorageLoading = false;
+        },
+        openStorageDrawer() {
+          const s = this.rtStorage || {};
+          this.rtForm = {
+            enabled: !!s.enabled,
+            endpoint: s.endpoint || '',
+            region: s.region || '',
+            bucket: s.bucket || '',
+            accessKeyId: '',
+            secretAccessKey: '',
+            clearSecret: false,
+            forcePathStyle: !!s.forcePathStyle
+          };
+          this.rtSaveError = '';
+          this.rtTestDrawer = { state: 'idle', latencyMs: null, errorClass: '' };
+          this.rtDrawer = true;
+        },
+        closeStorageDrawer() {
+          this.rtDrawer = false;
+          this.rtSaveError = '';
+        },
+        saveStorage() {
+          const lines = [];
+          const wasEnabled = !!(this.rtStorage && this.rtStorage.enabled);
+          if (!wasEnabled && this.rtForm.enabled) lines.push('Enabling S3 storage does not migrate already uploaded objects. They stay in the previous storage and do not migrate.');
+          if (this.rtForm.secretAccessKey && this.rtStorage && this.rtStorage.hasSecret) lines.push('Saving a new secret replaces the secret currently stored for this bucket. The previous secret stops working.');
+          if (this.rtForm.clearSecret && this.rtStorage && this.rtStorage.hasSecret) lines.push('Clearing the secret removes the stored secret key. S3 requests will fail until a new secret is saved.');
+          if (lines.length) {
+            this.rtConfirmKind = 'saveStorage';
+            this.rtConfirmTitle = 'Confirm storage changes';
+            this.rtConfirmLines = lines;
+            this.rtConfirmLabel = 'Save changes';
+            this.rtConfirmOpen = true;
+            return;
+          }
+          this.doSaveStorage();
+        },
+        async doSaveStorage() {
+          if (this.rtSaving) return;
+          this.rtSaving = true; this.rtSaveError = '';
+          const body = {
+            enabled: !!this.rtForm.enabled,
+            endpoint: (this.rtForm.endpoint || '').trim(),
+            region: (this.rtForm.region || '').trim(),
+            bucket: (this.rtForm.bucket || '').trim(),
+            accessKeyId: (this.rtForm.accessKeyId || '').trim(),
+            clearSecret: !!this.rtForm.clearSecret,
+            forcePathStyle: !!this.rtForm.forcePathStyle
+          };
+          if (!body.clearSecret && this.rtForm.secretAccessKey) body.secretAccessKey = this.rtForm.secretAccessKey;
+          const base = this.apiBase.replace(/\/+$/, '');
+          try {
+            const r = await Alpine.store('auth').api(base + '/integrations/storage', { method: 'PUT', body: JSON.stringify(body) });
+            if (r && r.ok) {
+              const d = await r.json().catch(() => null);
+              const row = d ? this.normalizeStorage(d) : null;
+              if (row && (row.endpoint || row.bucket || row.enabled || row.source)) {
+                this.rtStorage = row;
+                this.rtStorageLoaded = true;
+                this.closeStorageDrawer();
+              } else {
+                this.closeStorageDrawer();
+                await this.loadStorage();
+              }
+            } else { this.rtSaveError = 'Save storage connection failed (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.rtSaveError = 'Save storage connection failed: ' + e.message; }
+          this.rtSaving = false;
+        },
+        async testConnection(source) {
+          const key = source === 'drawer' ? 'rtTestDrawer' : 'rtTestCard';
+          if (this[key].state === 'testing') return;
+          let body;
+          if (source === 'drawer') {
+            body = {
+              endpoint: (this.rtForm.endpoint || '').trim(),
+              region: (this.rtForm.region || '').trim(),
+              bucket: (this.rtForm.bucket || '').trim(),
+              accessKeyId: (this.rtForm.accessKeyId || '').trim(),
+              forcePathStyle: !!this.rtForm.forcePathStyle
+            };
+            if (this.rtForm.secretAccessKey) body.secretAccessKey = this.rtForm.secretAccessKey;
+          } else {
+            const s = this.rtStorage || {};
+            body = {
+              endpoint: s.endpoint || '',
+              region: s.region || '',
+              bucket: s.bucket || '',
+              accessKeyId: '',
+              forcePathStyle: !!s.forcePathStyle
+            };
+          }
+          this[key] = { state: 'testing', latencyMs: null, errorClass: '' };
+          const base = this.apiBase.replace(/\/+$/, '');
+          try {
+            const r = await Alpine.store('auth').api(base + '/integrations/storage/test-connection', { method: 'POST', body: JSON.stringify(body) });
+            if (r && r.ok) {
+              const d = await r.json().catch(() => null);
+              if (d && d.ok === false) {
+                this[key] = { state: 'error', latencyMs: (d.latencyMs !== undefined ? d.latencyMs : null), errorClass: String(d.errorClass || 'Connection failed') };
+              } else {
+                this[key] = { state: 'ok', latencyMs: d && d.latencyMs !== undefined ? d.latencyMs : null, errorClass: '' };
+              }
+            } else {
+              let ec = 'Connection failed (HTTP ' + (r ? r.status : 'network') + ')';
+              try { const d = await r.json(); if (d && d.errorClass) ec = String(d.errorClass); } catch(e2) {}
+              this[key] = { state: 'error', latencyMs: null, errorClass: ec };
+            }
+          } catch(e) { this[key] = { state: 'error', latencyMs: null, errorClass: 'Connection failed: ' + e.message }; }
+        },
+        confirmRt() {
+          const kind = this.rtConfirmKind;
+          this.cancelRt();
+          if (kind === 'saveStorage') this.doSaveStorage();
+        },
+        cancelRt() {
+          this.rtConfirmOpen = false;
+          this.rtConfirmKind = '';
+          this.rtConfirmTitle = '';
+          this.rtConfirmLines = [];
+          this.rtConfirmLabel = 'Confirm';
+        },
+        {{- end }}
         async init() {
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+          {{- if .Project.HasRuntimeConfig }}
+          await this.loadStorage();
           {{- end }}
           const base = this.apiBase.replace(/\/+$/, '');
           const defs = this.fileDefs;
@@ -161,6 +365,71 @@
         <span class="dc-mono">/api/files/upload</span>
         <span style="color: var(--dc-text-3); font-size: 0.8125rem;">{{ $fileCount }} file {{ if eq $fileCount 1 }}field{{ else }}fields{{ end }}</span>
       </div>
+
+      {{- if .Project.HasRuntimeConfig }}
+      <section class="data-card" id="dc-rt-connection" aria-label="Storage connection" style="margin-bottom: 24px;">
+        <div style="padding: 16px 20px;">
+          <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <span class="dc-section-label">Connection</span>
+            <template x-if="rtStorage && rtStorage.enabled">
+              <span class="dc-badge b-primary"><span class="dc-badge-dot"></span>S3</span>
+            </template>
+            <template x-if="!rtStorage || !rtStorage.enabled">
+              <span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Local disk</span>
+            </template>
+            <template x-if="rtStorage">
+              <span class="dc-badge b-neutral"><span class="dc-badge-dot"></span><span x-text="storageSourceLabel(rtStorage)"></span></span>
+            </template>
+            <span style="flex: 1;"></span>
+            <template x-if="rtTestCard.state === 'ok'">
+              <span class="dc-badge b-success"><span class="dc-badge-dot"></span><span x-text="'Connected' + (rtTestCard.latencyMs != null ? ' · ' + rtTestCard.latencyMs + ' ms' : '')"></span></span>
+            </template>
+            <template x-if="rtTestCard.state === 'error'">
+              <span class="dc-badge b-danger"><span class="dc-badge-dot"></span><span x-text="rtTestCard.errorClass"></span></span>
+            </template>
+            <button type="button" class="z-button z-button-small btn-ghost" @click="testConnection('card')" :disabled="rtTestCard.state === 'testing'">
+              <span class="dc-rt-spin" x-show="rtTestCard.state === 'testing'" aria-hidden="true"></span>
+              <span x-text="rtTestCard.state === 'testing' ? 'Testing...' : 'Test connection'">Test connection</span>
+            </button>
+            <button type="button" class="z-button z-button-small btn-primary" @click="openStorageDrawer()">Edit</button>
+          </div>
+          <template x-if="rtStorageError">
+            <div class="dc-error" role="alert" style="margin: 16px 0 0;"><span x-text="rtStorageError"></span><button type="button" class="z-button z-button-small btn-ghost" @click="loadStorage()">Retry</button></div>
+          </template>
+          <template x-if="rtStorageLoading && !rtStorage">
+            <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 8px;" aria-busy="true" aria-label="Loading storage connection">
+              <div class="dc-skel-row"></div>
+            </div>
+          </template>
+          <div class="dc-rt-conn-grid">
+            <div>
+              <div class="dc-section-label" style="margin-bottom: 0.25rem;">Endpoint</div>
+              <div class="dc-mono" style="overflow-wrap: anywhere;" x-text="(rtStorage && rtStorage.endpoint) || '-'"></div>
+            </div>
+            <div>
+              <div class="dc-section-label" style="margin-bottom: 0.25rem;">Region</div>
+              <div class="dc-mono" x-text="(rtStorage && rtStorage.region) || '-'"></div>
+            </div>
+            <div>
+              <div class="dc-section-label" style="margin-bottom: 0.25rem;">Bucket</div>
+              <div class="dc-mono" style="overflow-wrap: anywhere;" x-text="(rtStorage && rtStorage.bucket) || '-'"></div>
+            </div>
+            <div>
+              <div class="dc-section-label" style="margin-bottom: 0.25rem;">Access key</div>
+              <span class="dc-rt-pill dc-mono" x-text="(rtStorage && rtStorage.accessKeyIdMasked) || 'not set'"></span>
+            </div>
+            <div>
+              <div class="dc-section-label" style="margin-bottom: 0.25rem;">Secret</div>
+              <span class="dc-rt-pill dc-mono" x-text="secretPill(rtStorage)"></span>
+            </div>
+          </div>
+          <template x-if="rtStorage && !rtStorage.enabled">
+            <p class="dc-hint" style="margin: 1rem 0 0;">Local disk storage is active. Enable S3 in Edit to store objects in a bucket. Already uploaded objects do not migrate.</p>
+          </template>
+          <p class="dc-rt-hint" x-show="rtStorage && rtStorage.updatedAt" x-text="(rtStorage && rtStorage.updatedAt ? 'Updated ' + fmtRtDate(rtStorage.updatedAt) : '') + (rtStorage && rtStorage.updatedBy ? ' by ' + rtStorage.updatedBy : '')"></p>
+        </div>
+      </section>
+      {{- end }}
 
       {{- if $hasFiles }}
       <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
@@ -295,6 +564,93 @@
           </div>
         </div>
       </div>
+      {{- if .Project.HasRuntimeConfig }}
+      <template x-if="rtDrawer">
+        <div>
+          <div class="dc-rt-drawer-backdrop" @click="closeStorageDrawer()"></div>
+          <aside class="dc-rt-drawer" role="dialog" aria-modal="true" aria-label="Storage connection" @keydown.escape="closeStorageDrawer()">
+            <div class="dc-rt-head">
+              <div class="dc-rt-head-text">
+                <div style="font-size: 16px; font-weight: 600; letter-spacing: -0.01em;">Connection</div>
+                <div class="dc-mono" x-text="rtStorage ? storageSourceLabel(rtStorage) : 'Not configured'"></div>
+              </div>
+              <button type="button" class="dc-icon-btn" @click="closeStorageDrawer()" title="Close" aria-label="Close storage connection">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+              </button>
+            </div>
+            <template x-if="rtSaveError">
+              <div class="dc-error" role="alert"><span x-text="rtSaveError"></span></div>
+            </template>
+            <div class="dc-rt-switchrow">
+              <span class="dc-label" style="margin: 0;">Enabled</span>
+              <label class="z-toggle-switch-label"><input type="checkbox" class="z-toggle-switch" x-model="rtForm.enabled" /><span x-text="rtForm.enabled ? 'On' : 'Off'"></span></label>
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-label" for="dc-rt-storage-endpoint">Endpoint</label>
+              <input id="dc-rt-storage-endpoint" type="text" class="dc-input dc-mono" x-model="rtForm.endpoint" placeholder="https://s3.example.com" autocomplete="off" />
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-label" for="dc-rt-storage-region">Region</label>
+              <input id="dc-rt-storage-region" type="text" class="dc-input dc-mono" x-model="rtForm.region" placeholder="us-east-1" autocomplete="off" />
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-label" for="dc-rt-storage-bucket">Bucket</label>
+              <input id="dc-rt-storage-bucket" type="text" class="dc-input dc-mono" x-model="rtForm.bucket" placeholder="bucket-name" autocomplete="off" />
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-label" for="dc-rt-storage-access-key">Access key ID</label>
+              <input id="dc-rt-storage-access-key" type="text" class="dc-input dc-mono" x-model="rtForm.accessKeyId" placeholder="Leave blank to keep current" autocomplete="off" />
+              <p class="dc-rt-hint" x-show="rtStorage && rtStorage.accessKeyIdMasked">Current: <span class="dc-rt-pill dc-mono" x-text="rtStorage ? rtStorage.accessKeyIdMasked : ''"></span></p>
+              <p class="dc-rt-hint" x-show="!rtStorage || !rtStorage.accessKeyIdMasked">No access key stored.</p>
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-label" for="dc-rt-storage-secret">Secret access key</label>
+              <input id="dc-rt-storage-secret" type="password" class="dc-input" x-model="rtForm.secretAccessKey" placeholder="Leave blank to keep current" autocomplete="new-password" :disabled="rtForm.clearSecret" />
+              <p class="dc-rt-hint" x-show="rtStorage && rtStorage.hasSecret">Stored secret: <span class="dc-rt-pill dc-mono" x-text="secretPill(rtStorage)"></span></p>
+              <p class="dc-rt-hint" x-show="!rtStorage || !rtStorage.hasSecret">No secret stored.</p>
+              <p class="dc-rt-hint" x-show="rtStorage && rtStorage.hasSecret">
+                <label class="dc-rt-check"><input type="checkbox" x-model="rtForm.clearSecret" /> Clear the stored secret</label>
+              </p>
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-rt-check"><input type="checkbox" x-model="rtForm.forcePathStyle" /> Force path style</label>
+            </div>
+            <template x-if="rtTestDrawer.state === 'ok'">
+              <span class="dc-badge b-success" style="margin-top: 0.5rem;"><span class="dc-badge-dot"></span><span x-text="'Connected' + (rtTestDrawer.latencyMs != null ? ' · ' + rtTestDrawer.latencyMs + ' ms' : '')"></span></span>
+            </template>
+            <template x-if="rtTestDrawer.state === 'error'">
+              <span class="dc-badge b-danger" style="margin-top: 0.5rem;"><span class="dc-badge-dot"></span><span x-text="rtTestDrawer.errorClass"></span></span>
+            </template>
+            <div class="dc-rt-actions">
+              <button type="button" class="z-button z-button-small btn-ghost" @click="testConnection('drawer')" :disabled="rtTestDrawer.state === 'testing'">
+                <span class="dc-rt-spin" x-show="rtTestDrawer.state === 'testing'" aria-hidden="true"></span>
+                <span x-text="rtTestDrawer.state === 'testing' ? 'Testing...' : 'Test connection'">Test connection</span>
+              </button>
+              <button type="button" class="z-button z-button-small btn-primary" @click="saveStorage()" :disabled="rtSaving" x-text="rtSaving ? 'Saving...' : 'Save'">Save</button>
+              <button type="button" class="z-button z-button-small btn-ghost" @click="closeStorageDrawer()">Cancel</button>
+            </div>
+          </aside>
+        </div>
+      </template>
+
+      <template x-if="rtConfirmOpen">
+        <div>
+          <div class="dc-rt-modal-backdrop" @click="cancelRt()"></div>
+          <div class="dc-rt-modal" role="alertdialog" aria-modal="true" :aria-label="rtConfirmTitle">
+            <div style="font-size: 16px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 0.75rem;" x-text="rtConfirmTitle"></div>
+            <ul class="dc-rt-confirm-lines">
+              <template x-for="line in rtConfirmLines" :key="line">
+                <li x-text="line"></li>
+              </template>
+            </ul>
+            <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end;">
+              <button type="button" class="z-button z-button-small btn-ghost" @click="cancelRt()">Cancel</button>
+              <button type="button" class="z-button z-button-small z-button-danger" @click="confirmRt()" x-text="rtConfirmLabel">Confirm</button>
+            </div>
+          </div>
+        </div>
+      </template>
+      {{- end }}
     </main>
   </div>
   {{ template "scripts" }}

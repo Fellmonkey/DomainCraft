@@ -664,6 +664,9 @@ ok(index.includes("ago(item.ts)") && index.includes("dc-cmdk-time"), "index.html
 ok(index.includes("dc-cmdk-chip"), "index.html: entity/recent chip class present");
 ok(index.includes(".dc-cmdk-item:hover"), "index.html: cmdk item hover rule present");
 ok(!/transition:\s*all/.test(index), "index.html: no transition:all in palette upgrade");
+ok((index.match(/<script[^>]*src="https:\/\/cdn\.jsdelivr\.net\/[^"]*"[^>]*integrity="sha384-[A-Za-z0-9+/=]+"[^>]*crossorigin="anonymous"/g) || []).length >= 6, "index.html: every jsDelivr script carries SRI + crossorigin");
+ok(!index.includes('npm/apexcharts"') && index.includes("npm/apexcharts@"), "index.html: apexcharts pinned to an explicit version");
+ok(index.includes('integrity="sha384-') && (index.match(/integrity="sha384-/g) || []).length === (index.match(/https:\/\/cdn\.jsdelivr\.net/g) || []).length, "index.html: all jsDelivr resources (css+js) carry integrity");
 const ordersFlicker = readPage("orders.html");
 ok(ordersFlicker.includes(".dc-fchip { transition: none; }"), "orders.html: filter chips switch without color transition (no flicker)");
 ok(ordersFlicker.includes("visibility"), "orders.html: Updating hint reserves layout space via visibility");
@@ -871,6 +874,57 @@ ok(index.includes(".dc-cmdk-item:hover"), "index.html: cmdk item hover rule pres
 ok(index.includes("focusSearch()"), "index.html: slash shortcut focuses list search");
 ok(index.includes("shortcutsOpen"), "index.html: ? shortcuts modal present");
 ok(!/transition:\s*all/.test(index), "index.html: no transition:all in palette upgrade");
+
+// --- 17. Runtime-managed config (project.runtime_config) ---------------------
+// Kitchen-sink has no runtime_config flag: the generated pages keep the
+// static provider chips and carry none of the runtime sections, drawer or
+// API calls. The flag-on branches are asserted against the templates
+// directly (verify only reads files; generation happens in tck.sh).
+const auth17 = readPage("auth.html");
+const storage17 = readPage("storage.html");
+const settings17 = readPage("settings.html");
+const authTmpl = readFileSync(join(here, "..", "templates", "auth.html.tmpl"), "utf8");
+const storageTmpl = readFileSync(join(here, "..", "templates", "storage.html.tmpl"), "utf8");
+const settingsTmpl = readFileSync(join(here, "..", "templates", "settings.html.tmpl"), "utf8");
+ok(auth17.includes('class="dc-fchip">google<'), "auth.html: flag off keeps static google provider chip");
+ok(auth17.includes('class="dc-fchip">github<'), "auth.html: flag off keeps static github provider chip");
+ok(!auth17.includes("dc-rt-providers"), "auth.html: flag off has no runtime providers section");
+ok(!auth17.includes("/integrations/providers"), "auth.html: flag off makes no integrations providers calls");
+ok(!auth17.includes("rtProviders"), "auth.html: flag off has no provider runtime state");
+ok(!auth17.includes("Leave blank to keep current"), "auth.html: flag off has no provider secret inputs");
+ok(!storage17.includes("dc-rt-connection"), "storage.html: flag off has no runtime connection card");
+ok(!storage17.includes("/integrations/storage"), "storage.html: flag off makes no integrations storage calls");
+ok(!storage17.includes("test-connection"), "storage.html: flag off has no test-connection call");
+ok(!storage17.includes("Test connection"), "storage.html: flag off has no Test connection action");
+ok(settings17.includes('id="dc-set-runtime-config"'), "settings.html: runtime-managed config row present");
+const runtimeCfgIdx = settings17.indexOf('id="dc-set-runtime-config"');
+ok(runtimeCfgIdx > -1 && settings17.slice(runtimeCfgIdx, runtimeCfgIdx + 200).includes(">Off<"), "settings.html: runtime-managed config Off without the flag");
+ok(!settings17.includes('href="auth.html#dc-rt-providers"'), "settings.html: flag off has no providers section link");
+ok(!settings17.includes('href="storage.html#dc-rt-connection"'), "settings.html: flag off has no connection section link");
+ok(!settings17.includes("/integrations/"), "settings.html: no runtime API calls from Settings");
+ok(authTmpl.includes(".Project.HasRuntimeConfig"), "auth.html.tmpl: providers section gated on HasRuntimeConfig");
+ok(authTmpl.includes('id="dc-rt-providers"'), "auth.html.tmpl: providers section anchor present");
+ok(authTmpl.includes("/integrations/providers"), "auth.html.tmpl: providers API endpoint present");
+ok(authTmpl.includes("method: 'PUT'"), "auth.html.tmpl: provider save uses PUT");
+ok(authTmpl.includes("method: 'DELETE'"), "auth.html.tmpl: provider config delete uses DELETE");
+ok(authTmpl.includes("Leave blank to keep current"), "auth.html.tmpl: secret input keeps current when blank");
+ok(authTmpl.includes("clearSecret"), "auth.html.tmpl: clear secret flow present");
+ok(authTmpl.includes("dc-rt-confirm"), "auth.html.tmpl: confirm modal present");
+ok(authTmpl.includes("immediately cuts sign-in through this provider"), "auth.html.tmpl: disable-provider warning present");
+ok(authTmpl.includes("Not configured"), "auth.html.tmpl: not-configured status present");
+ok(authTmpl.includes("RT_PROVIDER_MENU"), "auth.html.tmpl: provider menu emitted from the IR");
+ok(storageTmpl.includes(".Project.HasRuntimeConfig"), "storage.html.tmpl: connection card gated on HasRuntimeConfig");
+ok(storageTmpl.includes('id="dc-rt-connection"'), "storage.html.tmpl: connection card anchor present");
+ok(storageTmpl.includes("/integrations/storage/test-connection"), "storage.html.tmpl: test-connection endpoint present");
+ok(storageTmpl.includes("Test connection"), "storage.html.tmpl: Test connection action present");
+ok(storageTmpl.includes("Local disk"), "storage.html.tmpl: local disk backend badge present");
+ok(storageTmpl.includes("forcePathStyle"), "storage.html.tmpl: forcePathStyle field present");
+ok(storageTmpl.includes("do not migrate"), "storage.html.tmpl: no-migration warning present");
+ok(storageTmpl.includes("Removing the object does not clear the field on the record"), "storage.html.tmpl: object-delete caption preserved");
+ok(settingsTmpl.includes("Runtime-managed config"), "settings.html.tmpl: runtime-managed config row present");
+ok(settingsTmpl.includes('href="auth.html#dc-rt-providers"'), "settings.html.tmpl: providers section link present");
+ok(settingsTmpl.includes('href="storage.html#dc-rt-connection"'), "settings.html.tmpl: connection section link present");
+ok(!settingsTmpl.includes("/integrations/"), "settings.html.tmpl: no runtime API writes from Settings");
 
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
