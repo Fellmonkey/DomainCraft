@@ -586,25 +586,60 @@ func oauthRedirectURL(r *http.Request, path string) string {
 }
 
 func registerAuthRoutes(mux *http.ServeMux, d *Deps) {
+{{- if .Project.HasRateLimit }}
+	// "auth" rate-limit policy (10/60s per IP+email): wrapped around the
+	// credential/mail endpoints below so over-limit requests are rejected
+	// before any handler — and any email — runs. The shared "api" limiter
+	// in Register still applies to these routes as well.
+	authLimiter := NewRateLimiter("fixed", 10, 60, d.Cfg.TrustedProxies)
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasLogin }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/login", authLimiter.AuthMiddleware(http.HandlerFunc(d.login{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/login", d.login{{ $authType }})
 {{- end }}
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasRegister }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/register", authLimiter.AuthMiddleware(http.HandlerFunc(d.register{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/register", d.register{{ $authType }})
 {{- end }}
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasSetup }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/setup", authLimiter.AuthMiddleware(http.HandlerFunc(d.setup{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/setup", d.setup{{ $authType }})
+{{- end }}
 {{- end }}
 {{- if .Project.Auth.Endpoints.HasMe }}
 	mux.Handle("GET /api/{{ $authRoute }}/me", RequireAuth(http.HandlerFunc(d.me{{ $authType }})))
 {{- end }}
 {{- if .Project.Auth.Endpoints.HasVerify }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/verify-email", authLimiter.AuthMiddleware(http.HandlerFunc(d.verifyEmail{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/verify-email", d.verifyEmail{{ $authType }})
+{{- end }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/resend-verification", authLimiter.AuthMiddleware(http.HandlerFunc(d.resendVerification{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/resend-verification", d.resendVerification{{ $authType }})
 {{- end }}
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasReset }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/forgot-password", authLimiter.AuthMiddleware(http.HandlerFunc(d.forgotPassword{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/forgot-password", d.forgotPassword{{ $authType }})
+{{- end }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/reset-password", authLimiter.AuthMiddleware(http.HandlerFunc(d.resetPassword{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/reset-password", d.resetPassword{{ $authType }})
+{{- end }}
 {{- end }}
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/refresh", d.refresh{{ $authType }})
