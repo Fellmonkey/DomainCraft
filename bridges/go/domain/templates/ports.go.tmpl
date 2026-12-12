@@ -139,6 +139,9 @@ type AuthStore interface {
 	ApplyPasswordReset(ctx context.Context, user *{{ $authType }}) error
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 	CreateRefreshToken(ctx context.Context, userPK string) (string, error)
+	// RotateRefreshToken atomically rotates one token; presenting an
+	// already-revoked token revokes every token of its owner (reuse
+	// detection) and still reports ok=false.
 	RotateRefreshToken(ctx context.Context, raw string) (newRaw string, userPK string, ok bool, err error)
 	RevokeRefreshToken(ctx context.Context, raw string) error
 	RevokeAllRefreshTokens(ctx context.Context, userPK string) error
