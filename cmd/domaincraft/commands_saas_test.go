@@ -265,9 +265,17 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		if !strings.Contains(string(typesData), `AuthProviders = ["google", "github"] as const`) {
 			t.Errorf("ts types missing AuthProviders const:\n%s", typesData)
 		}
-		for _, marker := range []string{"VerifyEmailRequest", "ForgotPasswordRequest", "ResetPasswordRequest", "refreshToken", "RefreshRequest"} {
+		for _, marker := range []string{"VerifyEmailRequest", "ForgotPasswordRequest", "ResetPasswordRequest"} {
 			if !strings.Contains(string(typesData), marker) {
-				t.Errorf("ts types missing %q for enabled verify/reset/refresh endpoints", marker)
+				t.Errorf("ts types missing %q for enabled verify/reset endpoints", marker)
+			}
+		}
+		// Cookie refresh contract: even with refresh enabled there is no
+		// refresh-token body field and no RefreshRequest type — the raw
+		// token rides in the httpOnly cookie instead.
+		for _, marker := range []string{"RefreshRequest", "refreshToken:"} {
+			if strings.Contains(string(typesData), marker) {
+				t.Errorf("ts types contain %q; cookie refresh must not expose a token body", marker)
 			}
 		}
 		tsBase := t.TempDir()
@@ -279,8 +287,8 @@ func TestGenerateSaaSBlocksAB(t *testing.T) {
 		if strings.Contains(string(baseTypes), "AuthProviders") {
 			t.Errorf("baseline ts types contain AuthProviders; providers leaked into the no-providers variant")
 		}
-		if strings.Contains(string(baseTypes), "refreshToken") {
-			t.Errorf("baseline ts types contain refreshToken; refresh leaked into the no-refresh variant")
+		if strings.Contains(string(baseTypes), "refreshToken:") || strings.Contains(string(baseTypes), "RefreshRequest") {
+			t.Errorf("baseline ts types contain a refresh-token body; refresh leaked into the no-refresh variant")
 		}
 
 		// Determinism: a second run over the same model is byte-identical.

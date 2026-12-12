@@ -12,7 +12,7 @@ namespace {{ .Project.Name | pascalcase }}.Infrastructure.Persistence;
 /// <summary>
 /// One issued refresh token (auth.endpoints.refresh). Only the SHA-256
 /// hash of the raw token is stored — the raw value exists solely in the
-/// login/refresh response and the client. Redeem stamps RevokedAt
+/// httpOnly dc_refresh cookie (spec/auth.md). Redeem stamps RevokedAt
 /// (rotation), logout stamps it too, and a password reset revokes every
 /// row of the user.
 /// </summary>

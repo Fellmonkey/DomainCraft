@@ -42,6 +42,9 @@ public static class DependencyInjection
         // the scoped DbContext (Infrastructure.Security).
         services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
 {{- end }}
+        // First-admin setup gate: advisory-lock transaction so concurrent
+        // /setup calls cannot both bootstrap an admin.
+        services.AddScoped<IAuthSetupGate, AuthSetupGate>();
 {{- end }}
 {{- if .Project.HasRuntimeConfig }}
         // Runtime-managed integration configuration (project.runtime_config):

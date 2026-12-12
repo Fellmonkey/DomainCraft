@@ -29,11 +29,11 @@ using Microsoft.Extensions.DependencyInjection;
 {{- if .Project.HasOutbox }}
 using {{ $proj }}.Application.Events;
 {{- end }}
+using System.Security.Cryptography;
+using System.Text;
 {{- if or .Project.Auth.Endpoints.HasVerify .Project.Auth.Endpoints.HasReset }}
 using {{ $proj }}.Application.Email;
 using Microsoft.Extensions.Configuration;
-using System.Security.Cryptography;
-using System.Text;
 {{- end }}
 
 namespace {{ $proj }}.Application.Services;
@@ -60,6 +60,33 @@ public abstract partial class AuthServiceBase : IAuthService
     /// </summary>
     protected IServiceProvider Services => _services;
 
+    // Canonicalizes an email for storage and lookup (trim + lowercase, like
+    // the Go bridge's authn.NormalizeEmail) so case variants cannot become
+    // duplicate accounts under a case-sensitive unique index, and
+    // login/reset/OAuth find the account regardless of the casing typed.
+    private static string NormalizeEmail(string? email)
+        => (email ?? "").Trim().ToLowerInvariant();
+
+    // Password policy (parity with the Go bridge's validatePassword): the
+    // length is measured in UTF-8 BYTES (Encoding.UTF8.GetByteCount mirrors
+    // Go's len(string)), so a multi-byte character counts more than once.
+    // At least 8 bytes; at most 72 bytes — bcrypt's input limit, so longer
+    // passwords are rejected explicitly instead of being silently truncated
+    // by the hasher. Rejection rides HookException, which the pipeline maps
+    // to HTTP 400 {code:"HOOK_REJECTED"}.
+    private static void ValidatePassword(string? password)
+    {
+        var byteCount = Encoding.UTF8.GetByteCount(password ?? "");
+        if (byteCount < 8)
+        {
+            throw new HookException("password must be at least 8 characters");
+        }
+        if (byteCount > 72)
+        {
+            throw new HookException("password must be at most 72 bytes");
+        }
+    }
+
     // Business hook — override in the custom partial
     // (src/Application/Services/AuthService.cs). Return HookResult.Fail("reason")
     // to reject a registration (mapped to HTTP 400).
@@ -68,6 +95,7 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task<{{ $auth }}?> LoginAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var matches = await _repository.FindAsync(e => e.Email == email, cancellationToken);
         var entity = matches.FirstOrDefault();
         if (entity == null)
@@ -92,11 +120,28 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         return await _repository.AnyAsync(e => e.Email == email, cancellationToken);
     }
 
+{{- if .Project.Auth.Endpoints.HasVerify }}
+
     public async Task<{{ $auth }}> RegisterAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
+        ValidatePassword(password);
+        return await RegisterCoreAsync(email, password, sendVerificationEmail: true, cancellationToken);
+    }
+
+    private async Task<{{ $auth }}> RegisterCoreAsync(string email, string password, bool sendVerificationEmail, CancellationToken cancellationToken)
+    {
+{{- else }}
+
+    public async Task<{{ $auth }}> RegisterAsync(string email, string password, CancellationToken cancellationToken = default)
+    {
+        email = NormalizeEmail(email);
+        ValidatePassword(password);
+{{- end }}
         var entity = new {{ $auth }}
         {
 {{- if eq $authPkType "Guid" }}
@@ -140,6 +185,17 @@ public abstract partial class AuthServiceBase : IAuthService
             throw;
         }
 {{- end }}
+{{- if .Project.Auth.Endpoints.HasVerify }}
+        // Send the verification mail right away (same helper as resend):
+        // without it a new account could never confirm its email and login
+        // would stay locked while verification is enabled. Best-effort —
+        // SendAuthEmailAsync swallows mail failures, so the registration
+        // above (already committed) still succeeds when mail fails.
+        if (sendVerificationEmail)
+        {
+            await SendVerificationEmailAsync(entity, cancellationToken);
+        }
+{{- end }}
         return entity;
     }
 
@@ -147,15 +203,37 @@ public abstract partial class AuthServiceBase : IAuthService
     {
         return await _repository.GetByIdAsync(id, cancellationToken);
     }
+
+    /// <summary>
+    /// The `tv` claim for this account: the password-hash fingerprint at
+    /// issuance. Rotating the password rotates the fingerprint, which
+    /// revokes every access token minted before the change (the transport
+    /// layer re-checks it per request; refresh sessions are revoked
+    /// separately on reset). Lowercase hex, first 16 chars of
+    /// SHA-256(passwordHash) — byte-identical to the Go bridge's
+    /// authn.Fingerprint derivation.
+    /// </summary>
+    public string TokenVersion({{ $auth }} entity)
+        => TokenFingerprint(entity.Password);
+
+    private static string TokenFingerprint(string passwordHash)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(passwordHash)))[..16].ToLowerInvariant();
 {{- if and .Project.Auth .Project.Auth.Providers }}
 
     /// <summary>
     /// Find-or-create for external (OAuth provider) sign-in. A new account goes
+{{- if .Project.Auth.Endpoints.HasVerify }}
+    /// through RegisterCoreAsync, so the OnBeforeRegister hook still applies; its
+    /// password is a random GUID hash input — unusable for password login. No
+    /// verify mail is sent: the provider already verified mailbox ownership.
+{{- else }}
     /// through RegisterAsync, so the OnBeforeRegister hook still applies; its
     /// password is a random GUID hash input — unusable for password login.
+{{- end }}
     /// </summary>
     public async Task<{{ $auth }}> LoginOrRegisterExternalAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var existing = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
         if (existing != null)
         {
@@ -171,7 +249,13 @@ public abstract partial class AuthServiceBase : IAuthService
             return existing;
         }
 
+{{- if .Project.Auth.Endpoints.HasVerify }}
+
+        var created = await RegisterCoreAsync(email, Guid.NewGuid().ToString("N"), sendVerificationEmail: false, cancellationToken);
+{{- else }}
+
         var created = await RegisterAsync(email, Guid.NewGuid().ToString("N"), cancellationToken);
+{{- end }}
 {{- if $confirmedProp }}
         created.{{ $confirmedProp }} = true;
         _repository.Update(created);
@@ -182,13 +266,22 @@ public abstract partial class AuthServiceBase : IAuthService
 {{- end }}
 
     /// <summary>
-    /// Bootstrap the first admin in one atomic operation: only succeeds while no
+    /// Bootstrap the first admin in one atomic operation (advisory-lock transaction): only succeeds while no
     /// {{ $auth | lowercase }} exists yet (returns null once anyone does), creates
     /// the user with the Admin role (or the first declared role). Safe to expose
     /// publicly — once any account exists it permanently refuses the request.
     /// </summary>
     public async Task<{{ $auth }}?> SetupFirstAdminAsync(string email, string password, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
+        ValidatePassword(password);
+        // Atomic bootstrap: the setup gate opens one transaction and takes
+        // the Postgres advisory lock (pg_advisory_xact_lock) BEFORE the
+        // existence check, so two concurrent setups serialize — the loser
+        // re-checks only after the winner commits and returns null
+        // ("already complete"). Disposing without commit (early return,
+        // hook failure) rolls back and releases the lock.
+        await using var setupTransaction = await Services.GetRequiredService<IAuthSetupGate>().BeginAsync(cancellationToken);
         if (await _repository.AnyAsync(e => true, cancellationToken))
             return null;
 
@@ -216,12 +309,6 @@ public abstract partial class AuthServiceBase : IAuthService
 {{- end }}
         };
 
-{{- if and $.Project.HasOutbox $authEventSourced }}
-        var unitOfWork = Services.GetRequiredService<IUnitOfWork>();
-        await unitOfWork.BeginAsync(cancellationToken);
-        try
-        {
-{{- end }}
         var hookResult = await OnBeforeRegisterAsync(entity, cancellationToken);
         if (hookResult.IsSuccess is false)
         {
@@ -230,15 +317,11 @@ public abstract partial class AuthServiceBase : IAuthService
         await _repository.AddAsync(entity, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
 {{- if and $.Project.HasOutbox $authEventSourced }}
-            await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
-            await unitOfWork.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            throw;
-        }
+        // The outbox row stages on the same scoped context; the gate's
+        // commit SaveChanges flushes it in this same transaction.
+        await WriteAuthOutboxAsync("{{ $auth }}Created", entity, cancellationToken);
 {{- end }}
+        await setupTransaction.CommitAsync(cancellationToken);
         return entity;
     }
 {{- if .Project.Auth.Endpoints.HasRefresh }}
@@ -246,7 +329,9 @@ public abstract partial class AuthServiceBase : IAuthService
     // --- refresh tokens (auth.endpoints.refresh) ---
     // Raw tokens (32 random bytes, base64url) reach the client once; only
     // their SHA-256 hash is stored (IRefreshTokenStore). Redeem revokes the
-    // presented token, so every refresh rotates it.
+    // presented token, so every refresh rotates it. Redeeming an already-
+    // revoked token is reuse: the store revokes every outstanding token
+    // of the user and still answers null (401 invalid token).
     public async Task<string> CreateRefreshTokenAsync({{ $auth }} entity, CancellationToken cancellationToken = default)
     {
 {{- if eq $authPkType "Guid" }}
@@ -293,11 +378,25 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task RequestEmailVerificationAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var entity = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
         if (entity == null)
         {
             return;
         }
+{{- if $confirmedProp }}
+        if (entity.{{ $confirmedProp }})
+        {
+            return;
+        }
+{{- end }}
+        await SendVerificationEmailAsync(entity, cancellationToken);
+    }
+
+    // Shared by resend (RequestEmailVerificationAsync) and registration
+    // (RegisterCoreAsync): mints the token and sends through SendAuthEmailAsync.
+    private async Task SendVerificationEmailAsync({{ $auth }} entity, CancellationToken cancellationToken)
+    {
 {{- if $confirmedProp }}
         if (entity.{{ $confirmedProp }})
         {
@@ -327,6 +426,7 @@ public abstract partial class AuthServiceBase : IAuthService
 
     public async Task RequestPasswordResetAsync(string email, CancellationToken cancellationToken = default)
     {
+        email = NormalizeEmail(email);
         var entity = (await _repository.FindAsync(e => e.Email == email, cancellationToken)).FirstOrDefault();
         if (entity == null)
         {
@@ -343,6 +443,7 @@ public abstract partial class AuthServiceBase : IAuthService
         {
             return false;
         }
+        ValidatePassword(newPassword);
         entity.Password = _passwordHasher.HashPassword(newPassword);
 {{- if $confirmedProp }}
         // Proving mailbox ownership via the emailed token confirms the email too.
@@ -360,9 +461,6 @@ public abstract partial class AuthServiceBase : IAuthService
 
     private string AuthSigningKey()
         => Services.GetService<IConfiguration>()?["Jwt:Secret"] ?? "";
-
-    private static string TokenFingerprint(string passwordHash)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(passwordHash)))[..16];
 
     private string CreateAuthToken({{ $auth }} entity, string purpose, TimeSpan lifetime)
     {

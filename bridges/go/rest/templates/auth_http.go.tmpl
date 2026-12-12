@@ -1,5 +1,9 @@
 {{- $authType := .Project.Auth.Entity -}}
 {{- $authRoute := .Project.Auth.Entity | lower -}}
+{{- $authPk := "ID" -}}
+{{- if .Project.AuthEntity }}
+{{- if .Project.AuthEntity.PrimaryKey }}{{ $authPk = .Project.AuthEntity.PrimaryKey.Name | pascalcase }}{{ end }}
+{{- end -}}
 {{- $hasGoogle := false -}}
 {{- $hasGithub := false -}}
 {{- range .Project.Auth.Providers }}
@@ -15,18 +19,24 @@
 package httpapi
 
 import (
+{{- if .Project.Auth.Providers }}
 	"context"
 	"crypto/subtle"
+{{- end }}
+{{- if or .Project.Auth.Endpoints.HasRefresh .Project.Auth.Providers }}
 	"encoding/json"
-	"errors"
 	"fmt"
+	"time"
+{{- end }}
+	"errors"
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 	"io"
 {{- end }}
 	"net/http"
+{{- if or .Project.Auth.Providers .Project.Auth.Endpoints.HasRefresh }}
 	"net/url"
+{{- end }}
 	"strings"
-	"time"
 {{- if $hasGoogle }}
 	"golang.org/x/oauth2/google"
 {{- end }}
@@ -35,6 +45,9 @@ import (
 {{- end }}
 {{- if .Project.Auth.Providers }}
 	"golang.org/x/oauth2"
+{{- end }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+	"{{ .Project.Name | lower }}/internal/authn"
 {{- end }}
 	"{{ .Project.Name | lower }}/internal/domain"
 	"{{ .Project.Name | lower }}/internal/store"
@@ -68,6 +81,80 @@ func writeAuthValidationError(w http.ResponseWriter, err error) bool {
 	return false
 }
 
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+// refreshCookieName is the httpOnly refresh-token cookie (spec/auth.md):
+// the raw refresh token never appears in a response body a script could
+// read. Path scopes it to the auth routes — the /api/<entity> prefix
+// covers both refresh and its sibling logout (a refresh-only path would
+// starve logout of the cookie, so the server could never revoke the
+// token being logged out). MaxAge mirrors authn.RefreshTokenTTL (7 days).
+const refreshCookieName = "dc_refresh"
+
+func setRefreshCookie(w http.ResponseWriter, r *http.Request, raw string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     refreshCookieName,
+		Value:    raw,
+		Path:     "/api/{{ $authRoute }}",
+		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(authn.RefreshTokenTTL.Seconds()),
+	})
+}
+
+func clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     refreshCookieName,
+		Value:    "",
+		Path:     "/api/{{ $authRoute }}",
+		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
+func refreshCookieValue(r *http.Request) string {
+	c, err := r.Cookie(refreshCookieName)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+func requestIsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if i := strings.Index(proto, ","); i >= 0 {
+		proto = proto[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+// refreshOriginAllowed is the CSRF check for the cookie-authenticated
+// refresh/logout routes: when an Origin (or, failing that, a Referer) is
+// present it must be on the CORS allowlist (an empty allowlist is the dev
+// allow-all, mirroring CORS). A request with neither header is a
+// non-browser client — there is no ambient credential to forge.
+func refreshOriginAllowed(r *http.Request, origins []string) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		referer := r.Header.Get("Referer")
+		if referer == "" {
+			return true
+		}
+		u, err := url.Parse(referer)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return true // Browsers send well-formed Referer values on POSTs.
+		}
+		origin = u.Scheme + "://" + u.Host
+	}
+	allowed, _ := originAllowed(origins, origin)
+	return allowed
+}
+{{- end }}
 func (d *Deps) register{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 	in := &authCredentialsRequest{}
 	if !decodeBody(w, r, in) {
@@ -124,11 +211,10 @@ func (d *Deps) login{{ $authType }}(w http.ResponseWriter, r *http.Request) {
 		d.handleStoreError(w, r, err)
 		return
 	}
-	resp := map[string]any{"token": token}
 {{- if .Project.Auth.Endpoints.HasRefresh }}
-	resp["refreshToken"] = refresh
+	setRefreshCookie(w, r, refresh)
 {{- end }}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, map[string]any{"token": token})
 }
 
 func (d *Deps) me{{ $authType }}(w http.ResponseWriter, r *http.Request) {
@@ -212,41 +298,56 @@ func (d *Deps) resetPassword{{ $authType }}(w http.ResponseWriter, r *http.Reque
 		d.handleStoreError(w, r, err)
 		return
 	}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+	// Every outstanding refresh session was revoked with the password;
+	// drop the browser's (now dead) refresh cookie too.
+	clearRefreshCookie(w, r)
+{{- end }}
 	writeJSON(w, http.StatusOK, map[string]any{"message": "Password reset"})
 }
 {{- end }}
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 
 func (d *Deps) refresh{{ $authType }}(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		RefreshToken string `json:"refreshToken"`
-	}
-	if !decodeBody(w, r, &in) {
+	if !refreshOriginAllowed(r, d.Cfg.CORSAllowedOrigins) {
+		writeOperationError(w, http.StatusForbidden, "FORBIDDEN", "Cross-origin refresh is not allowed")
 		return
 	}
-	_, access, newRefresh, ok, err := d.AuthService.Refresh(r.Context(), in.RefreshToken)
+	// The refresh token rides in the httpOnly dc_refresh cookie
+	// (spec/auth.md) — never in a body. A missing cookie is a plain 401.
+	presented := refreshCookieValue(r)
+	if presented == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid or expired refresh token"})
+		return
+	}
+	_, access, newRefresh, ok, err := d.AuthService.Refresh(r.Context(), presented)
 	if err != nil {
 		d.handleStoreError(w, r, err)
 		return
 	}
 	if !ok {
+		clearRefreshCookie(w, r)
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid or expired refresh token"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": access, "refreshToken": newRefresh})
+	setRefreshCookie(w, r, newRefresh)
+	writeJSON(w, http.StatusOK, map[string]any{"token": access})
 }
 
 func (d *Deps) logout{{ $authType }}(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		RefreshToken string `json:"refreshToken"`
-	}
-	// Logout is fire-and-forget: an unreadable body still answers 204.
-	data, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	_ = json.Unmarshal(data, &in)
-	if err := d.AuthService.Logout(r.Context(), in.RefreshToken); err != nil {
-		d.handleStoreError(w, r, err)
+	if !refreshOriginAllowed(r, d.Cfg.CORSAllowedOrigins) {
+		writeOperationError(w, http.StatusForbidden, "FORBIDDEN", "Cross-origin logout is not allowed")
 		return
 	}
+	// Logout is fire-and-forget: an absent/already-revoked cookie still
+	// answers 204 (idempotent), and the cookie is always cleared.
+	if presented := refreshCookieValue(r); presented != "" {
+		if err := d.AuthService.Logout(r.Context(), presented); err != nil {
+			d.handleStoreError(w, r, err)
+			return
+		}
+	}
+	clearRefreshCookie(w, r)
 	writeJSON(w, http.StatusNoContent, nil)
 }
 {{- end }}
@@ -393,6 +494,14 @@ func (d *Deps) oauth{{ $scheme }}Callback(w http.ResponseWriter, r *http.Request
 		d.handleStoreError(w, r, err)
 		return
 	}
+{{- if $.Project.Auth.Endpoints.HasRefresh }}
+	refresh, err := d.AuthService.Store.CreateRefreshToken(r.Context(), fmt.Sprintf("%v", user.{{ $authPk }}))
+	if err != nil {
+		d.handleStoreError(w, r, err)
+		return
+	}
+	setRefreshCookie(w, r, refresh)
+{{- end }}
 	if d.Cfg.AuthFrontendURL != "" {
 		loc := strings.TrimSuffix(d.Cfg.AuthFrontendURL, "/") + "/auth/callback#token=" + url.QueryEscape(token)
 		http.Redirect(w, r, loc, http.StatusFound)
@@ -477,25 +586,60 @@ func oauthRedirectURL(r *http.Request, path string) string {
 }
 
 func registerAuthRoutes(mux *http.ServeMux, d *Deps) {
+{{- if .Project.HasRateLimit }}
+	// "auth" rate-limit policy (10/60s per IP+email): wrapped around the
+	// credential/mail endpoints below so over-limit requests are rejected
+	// before any handler — and any email — runs. The shared "api" limiter
+	// in Register still applies to these routes as well.
+	authLimiter := NewRateLimiter("fixed", 10, 60, d.Cfg.TrustedProxies)
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasLogin }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/login", authLimiter.AuthMiddleware(http.HandlerFunc(d.login{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/login", d.login{{ $authType }})
 {{- end }}
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasRegister }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/register", authLimiter.AuthMiddleware(http.HandlerFunc(d.register{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/register", d.register{{ $authType }})
 {{- end }}
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasSetup }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/setup", authLimiter.AuthMiddleware(http.HandlerFunc(d.setup{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/setup", d.setup{{ $authType }})
+{{- end }}
 {{- end }}
 {{- if .Project.Auth.Endpoints.HasMe }}
 	mux.Handle("GET /api/{{ $authRoute }}/me", RequireAuth(http.HandlerFunc(d.me{{ $authType }})))
 {{- end }}
 {{- if .Project.Auth.Endpoints.HasVerify }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/verify-email", authLimiter.AuthMiddleware(http.HandlerFunc(d.verifyEmail{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/verify-email", d.verifyEmail{{ $authType }})
+{{- end }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/resend-verification", authLimiter.AuthMiddleware(http.HandlerFunc(d.resendVerification{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/resend-verification", d.resendVerification{{ $authType }})
 {{- end }}
+{{- end }}
 {{- if .Project.Auth.Endpoints.HasReset }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/forgot-password", authLimiter.AuthMiddleware(http.HandlerFunc(d.forgotPassword{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/forgot-password", d.forgotPassword{{ $authType }})
+{{- end }}
+{{- if $.Project.HasRateLimit }}
+	mux.Handle("POST /api/{{ $authRoute }}/reset-password", authLimiter.AuthMiddleware(http.HandlerFunc(d.resetPassword{{ $authType }})))
+{{- else }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/reset-password", d.resetPassword{{ $authType }})
+{{- end }}
 {{- end }}
 {{- if .Project.Auth.Endpoints.HasRefresh }}
 	mux.HandleFunc("POST /api/{{ $authRoute }}/refresh", d.refresh{{ $authType }})

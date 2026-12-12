@@ -41,6 +41,8 @@ import (
 {{- end }}
 {{- if $isAuthEntity }}
 	"{{ .Project.Name | lower }}/internal/authn"
+{{- end }}
+{{- if and $isAuthEntity $hasRoleField $roleField.IsEnum }}
 	"{{ .Project.Name | lower }}/internal/domain"
 {{- end }}
 	"{{ .Project.Name | lower }}/internal/store"

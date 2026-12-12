@@ -8,10 +8,43 @@
 {{- $entity := .Entity.Name -}}
 {{- $isAuth := false -}}
 {{- if .Project.HasAuth }}{{ $isAuth = eq .Entity.Name .Project.Auth.Entity }}{{ end -}}
+{{- $authEmailProp := "" -}}
+{{- if $isAuth }}{{- range .Entity.Fields }}{{- if and (not .IsRelation) (eq (.Name | lower) "email") }}{{ $authEmailProp = .Name | pascalcase }}{{ end }}{{ end }}{{ end -}}
 {{- $pk := .PrimaryKey -}}
 {{- $pkType := "Guid" -}}
 {{- if $pk }}{{ $pkType = languageType $pk.DatabaseType false }}{{ end -}}
+{{- /* Privilege guard fields (auth entity only, mass-assignment closure): the
+       role/emailConfirmed/isActive fields by IR name, plus the model's Admin
+       role spelling. No Admin role in auth.roles means no caller is
+       privileged through CRUD, so the guard applies unconditionally (the
+       first-admin /setup path does not go through this controller). */ -}}
+{{- $authRoleField := "" -}}
+{{- $authEmailConfirmedField := "" -}}
+{{- $authIsActiveField := "" -}}
+{{- $adminRole := "" -}}
+{{- $authRoleSafeDefault := "" -}}
+{{- if $isAuth -}}
+{{- range .Project.Auth.Roles }}{{ if eq (lower .) "admin" }}{{ $adminRole = . }}{{ end }}{{ end -}}
+{{- range .Entity.Fields -}}
+{{- if and (not .IsPrimary) (not .IsRelation) (not .IsMany) (not (.IsFeatureField)) -}}
+{{- if eq (.Name | lower) "role" }}{{ $authRoleField = . }}{{ end -}}
+{{- if eq (.Name | lower) "emailconfirmed" }}{{ $authEmailConfirmedField = . }}{{ end -}}
+{{- if eq (.Name | lower) "isactive" }}{{ $authIsActiveField = . }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- if $authRoleField -}}
+{{- if $authRoleField.IsEnum -}}
+{{- if not $authRoleField.DefaultValue -}}
+{{- $roleEnumValues := .Project.EnumValues $authRoleField.EnumTypeName -}}
+{{- range $roleEnumValues }}{{ if and (eq $authRoleSafeDefault "") (ne (lower .Name) "admin") }}{{ $authRoleSafeDefault = .Name }}{{ end }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 using System.ComponentModel.DataAnnotations;
+{{- if $isAuth }}
+using System.Text;
+{{- end }}
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
@@ -206,6 +239,35 @@ public class {{ pluralize $entity }}Controller : ControllerBase
 
         var entity = new {{ $entity }}();
         MapCreateRequestToEntity(request, entity);
+{{- if or $authRoleField $authEmailConfirmedField }}
+
+        // Privilege guard (mass-assignment closure): only an Admin caller may
+        // set role/emailConfirmed on the auth entity; when the model declares
+        // no Admin role no caller is privileged here, so the guard applies
+        // unconditionally. Everyone else (including anonymous callers of a
+        // public create) gets the model default role and an unconfirmed email.
+{{- if $adminRole }}
+        if (!_permissionService.HasAnyRole(new[] { "{{ $adminRole }}" }))
+{{- end }}
+        {
+{{- if $authRoleField }}
+{{- if $authRoleField.DefaultValue }}
+            entity.{{ $authRoleField.Name | pascalcase }} = {{ template "defaultValueExpression" $authRoleField }};
+{{- else if $authRoleSafeDefault }}
+            entity.{{ $authRoleField.Name | pascalcase }} = {{ $authRoleField.EnumTypeName }}.{{ $authRoleSafeDefault }};
+{{- else }}
+            entity.{{ $authRoleField.Name | pascalcase }} = {{ template "defaultValueExpression" $authRoleField }};
+{{- end }}
+{{- end }}
+{{- if $authEmailConfirmedField }}
+{{- if $authEmailConfirmedField.IsBoolean }}
+            entity.{{ $authEmailConfirmedField.Name | pascalcase }} = false;
+{{- else }}
+            entity.{{ $authEmailConfirmedField.Name | pascalcase }} = {{ template "defaultValueExpression" $authEmailConfirmedField }};
+{{- end }}
+{{- end }}
+        }
+{{- end }}
 
 {{- if $.HasAuditLog }}
         entity.CreatedBy = GetCurrentUserId();
@@ -265,8 +327,33 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return Forbid();
         }
 {{- end }}
+{{- if $isAuth }}
+{{- if or $authRoleField $authEmailConfirmedField $authIsActiveField }}
+        // Privilege guard (mass-assignment closure): snapshot the privileged
+        // auth fields before mapping so a non-Admin caller cannot change them
+        // through the update DTO; they are restored right after the mapping.
+{{- range $.Entity.Fields }}{{ $ln := .Name | lower }}{{ if and (not .IsPrimary) (not .IsRelation) (not .IsMany) (or (eq $ln "role") (eq $ln "emailconfirmed") (eq $ln "isactive")) }}
+        var saved{{ .Name | pascalcase }} = existingEntity.{{ .Name | pascalcase }};
+{{- end }}{{ end }}
+{{- end }}
+{{- end }}
         MapUpdateRequestToEntity(request, existingEntity);
+{{- if $isAuth }}
+{{- if or $authRoleField $authEmailConfirmedField $authIsActiveField }}
 
+        // Privilege guard: restore the snapshotted privileged fields for
+        // non-Admin callers (applied unconditionally when the model declares
+        // no Admin role, so no caller is privileged here).
+{{- if $adminRole }}
+        if (!_permissionService.HasAnyRole(new[] { "{{ $adminRole }}" }))
+{{- end }}
+        {
+{{- range $.Entity.Fields }}{{ $ln := .Name | lower }}{{ if and (not .IsPrimary) (not .IsRelation) (not .IsMany) (or (eq $ln "role") (eq $ln "emailconfirmed") (eq $ln "isactive")) }}
+            existingEntity.{{ .Name | pascalcase }} = saved{{ .Name | pascalcase }};
+{{- end }}{{ end }}
+        }
+{{- end }}
+{{- end }}
 {{- if .Concurrency }}
         // Optimistic-lock precondition: the client must send the version it last read.
         // If it doesn't match what is currently stored, another request already updated
@@ -324,6 +411,16 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             return Forbid();
         }
 {{- end }}
+{{- if $isAuth }}
+{{- if or $authRoleField $authEmailConfirmedField $authIsActiveField }}
+        // Privilege guard (mass-assignment closure): snapshot the privileged
+        // auth fields before applying the patch so a non-Admin caller cannot
+        // change them through the patch body; they are restored right after.
+{{- range $.Entity.Fields }}{{ $ln := .Name | lower }}{{ if and (not .IsPrimary) (not .IsRelation) (not .IsMany) (or (eq $ln "role") (eq $ln "emailconfirmed") (eq $ln "isactive")) }}
+        var saved{{ .Name | pascalcase }} = existingEntity.{{ .Name | pascalcase }};
+{{- end }}{{ end }}
+{{- end }}
+{{- end }}
         try
         {
             ApplyPatch(patch, existingEntity);
@@ -333,6 +430,21 @@ public class {{ pluralize $entity }}Controller : ControllerBase
             _logger.LogWarning(ex, "Invalid patch applied to {{ $entity }} {id}", id);
             return BadRequest(new { code = "INVALID_PATCH", message = "Invalid patch document" });
         }
+{{- if $isAuth }}
+{{- if or $authRoleField $authEmailConfirmedField $authIsActiveField }}
+        // Privilege guard: restore the snapshotted privileged fields for
+        // non-Admin callers (applied unconditionally when the model declares
+        // no Admin role, so no caller is privileged here).
+{{- if $adminRole }}
+        if (!_permissionService.HasAnyRole(new[] { "{{ $adminRole }}" }))
+{{- end }}
+        {
+{{- range $.Entity.Fields }}{{ $ln := .Name | lower }}{{ if and (not .IsPrimary) (not .IsRelation) (not .IsMany) (or (eq $ln "role") (eq $ln "emailconfirmed") (eq $ln "isactive")) }}
+            existingEntity.{{ .Name | pascalcase }} = saved{{ .Name | pascalcase }};
+{{- end }}{{ end }}
+        }
+{{- end }}
+{{- end }}
 {{- if .Concurrency }}
         // Optimistic-lock precondition: a merge patch may carry a version token; if it
         // does not match the stored row, another request already committed — reject 409.
@@ -522,6 +634,10 @@ public class {{ pluralize $entity }}Controller : ControllerBase
 {{- template "mapRequestToEntity" . }}
 {{- end }}
 {{- if $isAuth }}
+        ValidatePassword(request.Password);
+{{- if $authEmailProp }}
+        entity.{{ $authEmailProp }} = NormalizeEmail(entity.{{ $authEmailProp }});
+{{- end }}
         entity.Password = _passwordHasher.HashPassword(request.Password);
 {{- end }}
     }
@@ -534,8 +650,12 @@ public class {{ pluralize $entity }}Controller : ControllerBase
 {{- end }}
 {{- end }}
 {{- if $isAuth }}
+{{- if $authEmailProp }}
+        entity.{{ $authEmailProp }} = NormalizeEmail(entity.{{ $authEmailProp }});
+{{- end }}
         if (!string.IsNullOrEmpty(request.Password))
         {
+            ValidatePassword(request.Password);
             entity.Password = _passwordHasher.HashPassword(request.Password);
         }
 {{- end }}
@@ -563,11 +683,41 @@ public class {{ pluralize $entity }}Controller : ControllerBase
         if (patch.TryGetProperty("{{ .Name | camelcase }}", out var {{ .Name | camelcase }}El))
         {
             entity.{{ .Name | pascalcase }} = {{ .Name | camelcase }}El.Deserialize<{{ languageType .DatabaseType .IsNullable }}>();
+{{- if and $isAuth (eq (.Name | lower) "email") }}
+            entity.{{ .Name | pascalcase }} = NormalizeEmail(entity.{{ .Name | pascalcase }});
+{{- end }}
         }
 {{- end }}
 {{- end }}
 {{- end }}
     }
+
+{{- if $isAuth }}
+    // Canonicalizes the auth entity's email for storage (trim + lowercase,
+    // like the Go bridge's authn.NormalizeEmail) so CRUD cannot create a
+    // case-variant duplicate of an existing account.
+    private static string NormalizeEmail(string? email)
+        => (email ?? "").Trim().ToLowerInvariant();
+
+    // Password policy (parity with the Go bridge's validatePassword): the
+    // length is measured in UTF-8 BYTES (Encoding.UTF8.GetByteCount mirrors
+    // Go's len(string)). At least 8 bytes; at most 72 bytes — bcrypt's input
+    // limit, so longer passwords are rejected explicitly instead of being
+    // silently truncated by the hasher. HookException maps to HTTP 400.
+    private static void ValidatePassword(string? password)
+    {
+        var byteCount = Encoding.UTF8.GetByteCount(password ?? "");
+        if (byteCount < 8)
+        {
+            throw new HookException("password must be at least 8 characters");
+        }
+        if (byteCount > 72)
+        {
+            throw new HookException("password must be at most 72 bytes");
+        }
+    }
+
+{{- end }}
 
     private Guid GetCurrentUserId()
     {

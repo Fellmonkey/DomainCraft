@@ -18,8 +18,10 @@
 package httpapi
 
 import (
+{{- if .Project.HasAuth }}
 	"crypto/sha256"
 	"encoding/hex"
+{{- end }}
 	"io"
 	"net/http"
 	"path"

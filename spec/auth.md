@@ -36,6 +36,55 @@ endpoint contract (`Project.AuthEndpoints()`): routes are
 - `GET /me` (authenticated) returns the current account with the password
   hash scrubbed.
 
+## Refresh sessions (opt-in: `auth.endpoints.refresh`)
+
+Enabled by `auth.endpoints.refresh: true`; adds `POST /refresh` and
+`POST /logout` to the endpoint contract. The refresh token is a
+DB-backed, hashed-at-rest, single-use rotating credential (7-day TTL in
+both bridges). Its transport is a cookie, never a body:
+
+- **Cookie:** name `dc_refresh`; `HttpOnly`; `SameSite=Lax`; `Secure`
+  whenever the request is HTTPS (direct or via `X-Forwarded-Proto:
+  https`); `Path=/api/<lowercase-entity>` — the auth prefix covering both
+  `refresh` and its sibling `logout` (a refresh-only path would starve
+  logout of the cookie, so the server could never revoke on logout);
+  `Max-Age` equal to the refresh TTL (7 days).
+- **Issuance:** `POST /login` and the OAuth callback set the cookie
+  (201-empty `register`/`setup` issue no tokens, hence no cookie — the
+  client logs in afterwards). Responses carry `{token}` only: a
+  `refreshToken` field in any body is a contract violation.
+- **Refresh:** `POST /refresh` reads the token from the cookie only —
+  body and `Authorization` are not accepted as refresh credentials. The
+  presented token is revoked on redeem and the replacement arrives as a
+  fresh cookie with the new `{token}` (rotation). Missing, unknown,
+  expired or revoked cookies answer `401` and clear the cookie.
+  Non-browser clients participate by sending the `Cookie` header
+  themselves (curl `-b`, a cookie jar in an HTTP client) — the cookie is
+  the contract, not the browser.
+- **Logout:** `POST /logout` revokes the cookie's token when present and
+  always expires the cookie; the answer is `204` regardless (idempotent,
+  fire-and-forget).
+- **Password reset** revokes every outstanding refresh session and
+  clears the cookie on the reset response.
+- **CSRF:** `SameSite=Lax` already keeps the cookie off cross-site POSTs;
+  `refresh` and `logout` additionally require the request `Origin`
+  (falling back to `Referer`) to be on the CORS allowlist when one is
+  configured — a mismatch answers `403` before the cookie is read. A
+  request with neither header (non-browser client) is allowed: there is
+  no ambient credential to forge. An empty allowlist is the dev
+  allow-all and accepts any origin, mirroring CORS — note a credentialed
+  cookie flow therefore needs explicit origins (`project.cors.origins`
+  or `Cors:AllowedOrigins` / `CORS_ALLOWED_ORIGINS`); browsers refuse
+  credentialed reads against `*` anyway.
+- **Browser clients** (the generated TypeScript client): the access
+  token lives only in a module variable — never `localStorage` or
+  `sessionStorage` — and the refresh token is unreachable by JS
+  (httpOnly). Auth calls use `credentials: "include"`; a `401` triggers
+  one single-flight cookie refresh and replays the request. A page
+  reload drops the access token and the first `401` re-authenticates
+  from the cookie. There is deliberately no `setRefreshToken` /
+  `getRefreshToken` API.
+
 ## OAuth providers (`auth.providers`)
 
 - Challenge: `GET /api/<entity>/oauth/<provider>` (anonymous) redirects
@@ -56,6 +105,9 @@ endpoint contract (`Project.AuthEndpoints()`): routes are
     `/auth/callback` route, read `token` from `location.hash`, store it,
     and strip the fragment from the address bar.
   - Without it: `200 {token}` JSON (API clients and tests).
+- With refresh enabled, the callback also sets the `dc_refresh` cookie
+  (see "Refresh sessions") in both modes; the fragment/`{token}` access
+  token is unchanged.
 - A callback without a valid provider ticket is `401`; a provider account
   without an email is `400`.
 - Providers may be declared before credentials exist: bridges register a
@@ -113,6 +165,27 @@ keeps purposes cryptographically separated.
   `/auth/reset-password?token=…` when a frontend URL is configured,
   otherwise they carry the raw token plus the API instructions (dev/log
   mail providers rely on this).
+
+## Rate limiting
+
+Two policies apply when `project.rate_limit.enabled` (parser default:
+fixed window, 100/60s):
+
+- `api` — the shared policy from `project.rate_limit` (`permit_limit` /
+  `window_seconds`); it covers every route, auth routes included, and the
+  compliance suite pins that its exhaustion rejects login too.
+- `auth` — a dedicated policy on top of `api` for the credential and mail
+  endpoints (`login`, `register`, `setup`, `forgot-password`,
+  `reset-password`, `verify-email`, `resend-verification`): **10 requests
+  per 60 seconds** per composite key of client IP + normalized (trimmed,
+  lowercased) email from the request body when present, client IP alone
+  otherwise. The bound is fixed by the contract, independent of
+  `project.rate_limit`, because credential stuffing per account and
+  forgot-password mail-bombing must stay tight even when the general API
+  limit is raised. Over-limit requests get `429` with `Retry-After`
+  (plus the bridge's standard error body) and are rejected before the
+  handler runs, so an over-limit `forgot-password` / `resend-verification`
+  sends no email.
 
 ## CORS
 

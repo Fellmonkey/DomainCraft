@@ -7,6 +7,11 @@
 package httpapi
 
 import (
+{{- if and .Project.HasRateLimit .Project.HasAuth }}
+	"bytes"
+	"encoding/json"
+	"io"
+{{- end }}
 	"log/slog"
 	"net"
 	"net/http"
@@ -241,6 +246,43 @@ func (l *RateLimiter) sweep(now time.Time) {
 	}
 }
 
+{{- if .Project.HasAuth }}
+// AuthMiddleware is the dedicated "auth" policy, applied on top of the
+// shared "api" limiter above (same layering as the C# bridge): 10 requests
+// per 60 seconds per composite key of client IP + normalized email taken
+// from the request body when present (login/register/forgot/resend), IP
+// alone otherwise (setup carries an email too; verify/reset carry only a
+// token). The bound is fixed on purpose — credential stuffing and
+// mail-bombing (forgot-password sends one email per accepted request) must
+// stay tight even when project.rate_limit is raised for the general API,
+// and the parser exposes no separate auth knob. Per-key separation keeps
+// the compliance suite's many distinct test accounts on one IP under the
+// limit. AuthMiddleware runs before the handler, so an over-limit
+// forgot/resend request never sends mail.
+func (l *RateLimiter) AuthMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := l.clientIP(r)
+		if r.Body != nil {
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var probe struct {
+				Email string `json:"email"`
+			}
+			if json.Unmarshal(body, &probe) == nil {
+				if email := strings.ToLower(strings.TrimSpace(probe.Email)); email != "" {
+					key += "|" + email
+				}
+			}
+		}
+		if retryAfter, limited := l.allow(key, time.Now()); limited {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeOperationError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many requests")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+{{- end }}
 // Middleware rejects over-limit requests with 429 + Retry-After.
 func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,8 @@
  */
 {{- $proj := .Project.Name | pascalcase }}
 using {{ $proj }}.Application.Email;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace {{ $proj }}.Infrastructure.Email;
@@ -14,19 +16,31 @@ namespace {{ $proj }}.Infrastructure.Email;
 /// Default email implementation for the lightweight monolith: emails are logged
 /// and dropped. No SMTP dependency, works anywhere. Swap to DaprEmailService
 /// (--addons dapr) for real delivery through the Dapr SMTP binding.
+/// Bodies are logged only in Development: verify/reset mails carry tokens, and
+/// log access must never leak them in production — outside Development only
+/// the recipient, subject and body length are logged.
 /// </summary>
 public class InMemoryEmailService : IEmailService
 {
     private readonly ILogger<InMemoryEmailService> _logger;
+    private readonly IWebHostEnvironment _environment;
 
-    public InMemoryEmailService(ILogger<InMemoryEmailService> logger)
+    public InMemoryEmailService(ILogger<InMemoryEmailService> logger, IWebHostEnvironment environment)
     {
         _logger = logger;
+        _environment = environment;
     }
 
     public Task SendAsync(string to, string subject, string body, CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation("Email (in-memory): To={To} Subject={Subject} Body={Body}", to, subject, body);
+        if (_environment.IsDevelopment())
+        {
+            _logger.LogInformation("Email (in-memory): To={To} Subject={Subject} Body={Body}", to, subject, body);
+        }
+        else
+        {
+            _logger.LogInformation("Email (in-memory): To={To} Subject={Subject} BodyLength={BodyLength}", to, subject, body.Length);
+        }
         return Task.CompletedTask;
     }
 }

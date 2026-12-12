@@ -8,9 +8,9 @@ namespace {{ .Project.Name | pascalcase }}.Application.Security;
 
 /// <summary>
 /// Refresh-token storage port (auth.endpoints.refresh). Only token hashes
-/// are ever persisted; the raw token exists solely in the login/refresh
-/// response and in the client. Implementations rotate on redeem: a
-/// presented token is single-use.
+/// are ever persisted; the raw token exists solely in the httpOnly
+/// dc_refresh cookie the auth controller sets (spec/auth.md).
+/// Implementations rotate on redeem: a presented token is single-use.
 /// </summary>
 public interface IRefreshTokenStore
 {
@@ -18,10 +18,14 @@ public interface IRefreshTokenStore
     Task<string> CreateAsync(Guid userId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Redeems a raw refresh token: returns the owning user id when the
-    /// token exists, is not revoked and has not expired, revoking it in
-    /// the same step (rotation happens in the caller, which mints the
-    /// replacement). Returns null otherwise.
+    /// Redeems a raw refresh token atomically: returns the owning user id
+    /// when the token exists, is not revoked and has not expired, revoking
+    /// it in the same single UPDATE (rotation happens in the caller, which
+    /// mints the replacement) — two concurrent redeems of one token cannot
+    /// both succeed. Presenting an already-revoked token is reuse
+    /// (possible theft): every outstanding token of the user is revoked
+    /// and null is returned, indistinguishable from an invalid token.
+    /// Returns null for unknown, expired or revoked tokens.
     /// </summary>
     Task<Guid?> RedeemAsync(string rawToken, CancellationToken cancellationToken = default);
 

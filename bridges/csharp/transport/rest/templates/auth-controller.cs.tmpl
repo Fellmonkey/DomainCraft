@@ -77,7 +77,8 @@ public class {{ $authType }}Controller : ControllerBase
         var token = GenerateJwtToken(entity);
 {{- if $.Project.Auth.Endpoints.HasRefresh }}
         var refreshToken = await _authService.CreateRefreshTokenAsync(entity);
-        return Ok(new { token, refreshToken });
+        SetRefreshCookie(refreshToken);
+        return Ok(new { token });
 {{- else }}
         return Ok(new { token });
 {{- end }}
@@ -200,40 +201,65 @@ public class {{ $authType }}Controller : ControllerBase
         var ok = await _authService.ResetPasswordAsync(request.Token, request.Password);
         if (!ok)
             return BadRequest(new { message = "Invalid or expired reset token" });
+{{- if $.Project.Auth.Endpoints.HasRefresh }}
 
+        // Every outstanding refresh session was revoked with the password;
+        // drop the browser's (now dead) refresh cookie too.
+        ClearRefreshCookie();
+{{- end }}
         return Ok(new { message = "Password reset" });
     }
 {{- else if eq .Operation "refresh" }}
 
     /// <summary>
-    /// Rotates a refresh token: the presented token is revoked on redeem
-    /// and a fresh pair is issued. Invalid, expired or revoked tokens get
-    /// 401 — the client then falls back to a full login.
+    /// Rotates the refresh token carried by the httpOnly dc_refresh cookie
+    /// (spec/auth.md): the presented token is revoked on redeem and the
+    /// replacement is set as a fresh cookie. The body never carries a
+    /// refresh token. A cross-origin call (Origin/Referer outside the CORS
+    /// allowlist) is refused 403 before the cookie is even read. Invalid,
+    /// expired or revoked tokens get 401 — the client then falls back to a
+    /// full login.
     /// </summary>
     [Http{{ title (lower .Method) }}("{{ .Operation }}")]
     [AllowAnonymous]
-    public async Task<IActionResult> Refresh([FromBody] RefreshRequest request)
+    public async Task<IActionResult> Refresh()
     {
-        var entity = await _authService.RefreshAsync(request.RefreshToken);
+        if (!RefreshOriginAllowed())
+            return StatusCode(403, new { message = "Cross-origin refresh is not allowed" });
+
+        var presented = Request.Cookies.TryGetValue(RefreshCookieName, out var cookieToken) ? cookieToken : "";
+        var entity = await _authService.RefreshAsync(presented);
         if (entity == null)
+        {
+            ClearRefreshCookie();
             return Unauthorized(new { message = "Invalid or expired refresh token" });
+        }
 
         var token = GenerateJwtToken(entity);
         var refreshToken = await _authService.CreateRefreshTokenAsync(entity);
-        return Ok(new { token, refreshToken });
+        SetRefreshCookie(refreshToken);
+        return Ok(new { token });
     }
 {{- else if eq .Operation "logout" }}
 
     /// <summary>
-    /// Revokes the presented refresh token. Always 204 — an unknown or
-    /// already-revoked token is indistinguishable from a successful
-    /// logout (idempotent), so clients can fire-and-forget.
+    /// Revokes the refresh token in the httpOnly dc_refresh cookie and
+    /// expires the cookie. Always 204 — an absent, unknown or
+    /// already-revoked token is indistinguishable from a successful logout
+    /// (idempotent), so clients can fire-and-forget. A cross-origin call
+    /// (outside the CORS allowlist) is refused 403, like refresh.
     /// </summary>
     [Http{{ title (lower .Method) }}("{{ .Operation }}")]
     [AllowAnonymous]
-    public async Task<IActionResult> Logout([FromBody] LogoutRequest request)
+    public async Task<IActionResult> Logout()
     {
-        await _authService.RevokeRefreshTokenAsync(request.RefreshToken);
+        if (!RefreshOriginAllowed())
+            return StatusCode(403, new { message = "Cross-origin logout is not allowed" });
+
+        var presented = Request.Cookies.TryGetValue(RefreshCookieName, out var cookieToken) ? cookieToken : "";
+        if (!string.IsNullOrWhiteSpace(presented))
+            await _authService.RevokeRefreshTokenAsync(presented);
+        ClearRefreshCookie();
         return NoContent();
     }
 {{- end }}
@@ -285,8 +311,26 @@ public class {{ $authType }}Controller : ControllerBase
         if (string.IsNullOrEmpty(email))
             return BadRequest(new { message = "External account has no email address" });
 
+        // Only a provider-verified address may sign in or link an
+        // account (parity with the Go bridge): an unverified email
+        // would let anyone register it at the provider and take over
+        // the matching local account. Google maps email_verified from
+        // its userinfo payload; GitHub stamps it in OnCreatingTicket
+        // after selecting a verified address from /user/emails (the
+        // GitHub handler itself never checks "verified"). The claim
+        // value arrives as "True"/"true" depending on the provider
+        // mapping, hence bool.TryParse instead of a string compare.
+        // Absent or non-true fails closed.
+        var emailVerified = result.Principal?.FindFirstValue("email_verified");
+        if (!bool.TryParse(emailVerified, out var verified) || !verified)
+            return BadRequest(new { message = "External account email is not verified" });
+
         var entity = await _authService.LoginOrRegisterExternalAsync(email);
         var token = GenerateJwtToken(entity);
+{{- if $.Project.Auth.Endpoints.HasRefresh }}
+        var refreshToken = await _authService.CreateRefreshTokenAsync(entity);
+        SetRefreshCookie(refreshToken);
+{{- end }}
         var frontendUrl = _configuration["Auth:FrontendUrl"];
         if (!string.IsNullOrWhiteSpace(frontendUrl))
         {
@@ -310,7 +354,85 @@ public class {{ $authType }}Controller : ControllerBase
         var row = await _integrationConfigStore.GetProviderAsync(provider, HttpContext.RequestAborted);
         return row?.Enabled ?? true;
     }
+{{- end }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+    // --- refresh cookie (spec/auth.md) ---
+    // The raw refresh token travels only in this httpOnly cookie, never in
+    // a response body a script could read. Path scopes it to the auth
+    // routes: the /api/<entity> prefix covers both refresh and its sibling
+    // logout (a refresh-only path would starve logout of the cookie, so
+    // the server could never revoke the token being logged out). SameSite=Lax
+    // keeps it off cross-site POSTs; RefreshOriginAllowed adds the explicit
+    // Origin check on the cookie-authenticated routes. Lifetime mirrors
+    // RefreshTokenStore.Lifetime (7 days).
+    private const string RefreshCookieName = "dc_refresh";
+    private static readonly TimeSpan RefreshCookieLifetime = TimeSpan.FromDays(7);
 
+    private void SetRefreshCookie(string refreshToken)
+    {
+        Response.Cookies.Append(RefreshCookieName, refreshToken, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = IsHttpsRequest(),
+            SameSite = SameSiteMode.Lax,
+            Path = "/api/{{ .Project.Auth.Entity | lowercase }}",
+            Expires = DateTimeOffset.UtcNow.Add(RefreshCookieLifetime),
+        });
+    }
+
+    private void ClearRefreshCookie()
+    {
+        Response.Cookies.Append(RefreshCookieName, "", new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = IsHttpsRequest(),
+            SameSite = SameSiteMode.Lax,
+            Path = "/api/{{ .Project.Auth.Entity | lowercase }}",
+            Expires = DateTimeOffset.UtcNow.AddDays(-1),
+        });
+    }
+
+    private bool IsHttpsRequest()
+    {
+        if (Request.IsHttps)
+            return true;
+        var forwarded = Request.Headers["X-Forwarded-Proto"].ToString();
+        var first = forwarded.Split(',')[0].Trim();
+        return string.Equals(first, "https", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool RefreshOriginAllowed()
+    {
+        var origin = Request.Headers.Origin.ToString();
+        if (string.IsNullOrEmpty(origin))
+        {
+            var referer = Request.Headers.Referer.ToString();
+            if (string.IsNullOrEmpty(referer))
+                return true; // Non-browser client: no ambient credential to forge.
+            if (!Uri.TryCreate(referer, UriKind.Absolute, out var refererUri))
+                return true; // Browsers send well-formed Referer values on POSTs.
+            origin = refererUri.GetLeftPart(UriPartial.Authority);
+        }
+
+        var origins = _configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+        if (origins == null || origins.Length == 0)
+        {
+{{- if and .Project.CORS .Project.CORS.Origins }}
+            origins = new[]
+            {
+            {{- range $origin := .Project.CORS.Origins }}
+                "{{ $origin }}",
+            {{- end }}
+            };
+{{- else }}
+            origins = Array.Empty<string>();
+{{- end }}
+        }
+        if (origins.Length == 0)
+            return true; // Dev allow-all mirrors the CORS policy.
+        return Array.Exists(origins, o => string.Equals(o, "*", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(o.TrimEnd('/'), origin.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+    }
 {{- end }}
     private string GenerateJwtToken({{ $proj }}.Domain.Entities.{{ $authType }} entity)
     {
@@ -326,6 +448,15 @@ public class {{ $authType }}Controller : ControllerBase
             new Claim(ClaimTypes.NameIdentifier, id),
             new Claim(ClaimTypes.Email, email),
             new Claim(JwtRegisteredClaimNames.Sub, id),
+            // tv: password-hash fingerprint at issuance (IAuthService.TokenVersion).
+            // The JwtBearer OnTokenValidated handler re-checks it against the
+            // live account on every request, so a password change, a role
+            // demotion and account deletion revoke this token immediately
+            // instead of at expiry. Every issuance path (login, refresh,
+            // OAuth callback) funnels through here, so tv is always current —
+            // notably refresh after a reset already had its sessions revoked
+            // (RevokeAllAsync) and mints a fresh pair with the new fingerprint.
+            new Claim("tv", _authService.TokenVersion(entity)),
         };
 {{- if $roleProp }}
         var role = entity.{{ $roleProp }}.ToString();
@@ -380,15 +511,5 @@ public class ResetPasswordRequest
     public string Password { get; set; } = "";
 }
 {{- end }}
-{{- if .Project.Auth.Endpoints.HasRefresh }}
-
-public class RefreshRequest
-{
-    public string RefreshToken { get; set; } = "";
-}
-
-public class LogoutRequest
-{
-    public string RefreshToken { get; set; } = "";
-}
-{{- end }}
+{{- /* Refresh/logout carry no DTOs (spec/auth.md): the refresh token rides
+       in the httpOnly dc_refresh cookie, so there is no request body. */ -}}

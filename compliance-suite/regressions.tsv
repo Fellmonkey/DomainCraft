@@ -100,7 +100,7 @@ cmd/wasm-validator/api_test.go::TestWasmApiContracts	#review	WASM export refacto
 cmd/wasm-validator/api_test.go::TestResultCacheAlternatingInputs	#review	interleaved cached goValidate/goParseDomain calls returned a stale schema
 internal/specmeta/specmeta_test.go::TestSplitRespectingQuotesFastPathMatchesSlow	#review	modifier splitter fast path changed quote or bracket handling
 internal/renderer/memory_test.go::TestRenderMemoryMatchesDisk	#review	in-memory renderer produced files different from the CLI renderer
-internal/renderer/memory_test.go::TestRenderMemoryRejectsEscapingTarget	#review	a template target could escape the generated project root in browser generation; the containment later relied on Abs/getcwd again, which always errors in browser WASM (Studio generate failed every target) — lexical containment keeps the rejection without a host cwd
+internal/renderer/memory_test.go::TestRenderMemoryRejectsEscapingTarget	#review	a template target could escape the generated project root in browser generation; the containment later relied on Abs/getcwd again, which always errors in browser WASM (Studio generate failed every target) вЂ” lexical containment keeps the rejection without a host cwd
 cmd/wasm-validator/api_test.go::TestGenerateYAML	#review	goGenerate had no native contract test for generated files
 cmd/wasm-validator/api_test.go::TestGenerateYAMLRejectsInvalidModel	#review	goGenerate rendered files for a schema rejected by goValidate
 internal/bridgecontract/version_test.go::TestParseContractVersion	#review	contract gate extraction changed absent, zero or negative contract_version handling
@@ -126,3 +126,12 @@ cmd/domaincraft/commands_snapshot_bridge_test.go::TestSnapshotBridgeRefIsStableW
 internal/contract/gitignore_test.go::TestBridgesGenerateGitignore	#28	generated apps had no .gitignore: snapshot, .env and build output landed in git by default
 internal/renderer/go_bcrypt_test.go::TestGoRestBcryptCostMatchesCSharp	#28	Go bcrypt cost 10 drifted from the C# WorkFactor 12
 internal/renderer/audit_actor_dto_test.go::TestAuditActorFieldsExcludedFromResponseProjections	#35	createdBy/updatedBy actor ids were serialized into every API response (DTO, Go entity JSON, TS types, C# /me)
+internal/renderer/go_imports_test.go::TestGoRestConditionalImports	#30	generated go-rest apps failed to compile on most minimal domains (unused imports), only kitchen-sink/OAuth shapes built
+internal/renderer/refresh_cookie_test.go::TestRefreshCookiesAndInMemoryAccessToken	#32	refresh tokens travelled in login/refresh response bodies and the TS client persisted both tokens in localStorage; the httpOnly dc_refresh cookie contract keeps the raw refresh token out of JS reach
+internal/renderer/csharp_privilege_guard_test.go::TestCsharpRestAuthEntityPrivilegeGuard	#20	C# auth-entity CRUD copied role/emailConfirmed from the request: anonymous Admin creation and member self-promotion
+internal/renderer/csharp_token_revocation_test.go::TestCsharpRestAccessTokenRevocation	#31	C# access tokens were stateless: password change/demotion/deletion took effect only at expiry (Go revalidates per request)
+internal/renderer/auth_refresh_atomic_test.go::TestRefreshRedeemAtomicReuseAndSetupLock	#27	C# refresh redeem was read-modify-write (double redeem), no reuse detection in either bridge, and /setup raced under concurrency
+internal/renderer/csharp_email_password_parity_test.go::TestCsharpRestEmailNormalizationAndPasswordPolicy	#25	C# accepted duplicate accounts differing only in email case and 1-char passwords (Go parity)
+internal/renderer/csharp_oauth_test.go::TestCsharpRestOAuthRequiresVerifiedEmail	#33	C# OAuth callback trusted unverified provider emails and auto-confirmed accounts (Go checks email_verified)
+internal/renderer/register_verify_email_test.go::TestRegisterSendsVerifyEmailAndOutboxOnInsertAuth	#22	register never sent the verify email (Go users could never verify, login stuck at 401)
+internal/renderer/auth_rate_limit_test.go::TestAuthRateLimitingPolicyEmittedInBothStacks	#29	auth endpoints shared the generic bucket: credential stuffing unthrottled per account, forgot-password mailed per request
