@@ -119,3 +119,4 @@ generated file ownership tests (bridges/csharp/transport/rest/templates/tests.Au
 internal/renderer/go_defaults_test.go::TestGoRestCreatePresetsDeclaredDefaults	#16	go-rest create rejected fields with declared defaults (status) as REQUIRED instead of applying the default
 internal/bridge/embed_freshness_test.go::TestEnsureBridgeStaleCacheFallsBackToEmbedded	#15	stale bridge cache predating this binary shadowed embedded bridges and generation emitted the raw type name file
 internal/renderer/go_imports_test.go::TestGoRestConditionalImports	#30	generated go-rest apps failed to compile on most minimal domains (unused imports), only kitchen-sink/OAuth shapes built
+internal/renderer/refresh_cookie_test.go::TestRefreshCookiesAndInMemoryAccessToken	#7	refresh tokens travelled in login/refresh response bodies and the TS client persisted both tokens in localStorage; the httpOnly dc_refresh cookie contract keeps the raw refresh token out of JS reach

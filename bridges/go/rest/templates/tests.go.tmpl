@@ -43,6 +43,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+{{- if $hasRefreshEp }}
+	"strings"
+{{- end }}
 	"testing"
 	"time"
 
@@ -135,6 +138,64 @@ func (e *testEnv) do(t *testing.T, method, path string, body any, token string) 
 	return resp.StatusCode, out
 }
 
+{{- if $hasRefreshEp }}
+
+// doWithCookie sends one request carrying an explicit dc_refresh cookie
+// value ("" sends none) and returns the status, the decoded body and the
+// raw Set-Cookie header for dc_refresh ("" when the response set none) —
+// the cookie-only refresh contract (spec/auth.md), driven the way a
+// browser cookie jar would.
+func (e *testEnv) doWithCookie(t *testing.T, method, path string, body any, cookieValue string) (int, map[string]any, string) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, e.url+path, reader)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookieValue != "" {
+		req.Header.Set("Cookie", "dc_refresh="+cookieValue)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	out := map[string]any{}
+	_ = json.Unmarshal(raw, &out)
+	setCookie := ""
+	for _, h := range resp.Header.Values("Set-Cookie") {
+		if strings.HasPrefix(h, "dc_refresh=") {
+			setCookie = h
+			break
+		}
+	}
+	return resp.StatusCode, out, setCookie
+}
+
+// refreshCookieValue extracts the token value from a dc_refresh Set-Cookie
+// header (the part before the first ';').
+func refreshCookieValue(setCookie string) string {
+	if setCookie == "" {
+		return ""
+	}
+	rest := strings.TrimPrefix(setCookie, "dc_refresh=")
+	if i := strings.Index(rest, ";"); i >= 0 {
+		rest = rest[:i]
+	}
+	return rest
+}
+{{- end }}
 {{- if $hasLogin }}
 func (e *testEnv) login(t *testing.T, email string) string {
 	t.Helper()
@@ -230,34 +291,57 @@ func TestRefreshTokenRotationAndLogout(t *testing.T) {
 	email := uniqueEmail("refresh")
 	_ = env.registerAndLogin(t, email)
 
-	status, loginBody := env.do(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/login", map[string]any{"email": email, "password": testPassword}, "")
+	status, loginBody, setCookie := env.doWithCookie(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/login", map[string]any{"email": email, "password": testPassword}, "")
 	if status != http.StatusOK {
 		t.Fatalf("login: status %d body %v", status, loginBody)
 	}
-	refresh1, _ := loginBody["refreshToken"].(string)
+	if _, leaked := loginBody["refreshToken"]; leaked {
+		t.Fatalf("login returned a refreshToken in the body (cookie contract): %v", loginBody)
+	}
+	refresh1 := refreshCookieValue(setCookie)
 	if refresh1 == "" {
-		t.Fatalf("login did not return a refreshToken: %v", loginBody)
+		t.Fatalf("login did not set the dc_refresh cookie: %q", setCookie)
+	}
+	if !strings.Contains(setCookie, "HttpOnly") {
+		t.Fatalf("refresh cookie is not HttpOnly: %q", setCookie)
+	}
+	if !strings.Contains(setCookie, "Path=/api/{{ .Project.Auth.Entity | lower }}") {
+		t.Fatalf("refresh cookie Path does not cover the auth routes: %q", setCookie)
 	}
 
-	status, rotated := env.do(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/refresh", map[string]any{"refreshToken": refresh1}, "")
+	status, rotated, setCookie2 := env.doWithCookie(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/refresh", nil, refresh1)
 	if status != http.StatusOK {
 		t.Fatalf("refresh: status %d body %v", status, rotated)
 	}
-	refresh2, _ := rotated["refreshToken"].(string)
+	if _, leaked := rotated["refreshToken"]; leaked {
+		t.Fatalf("refresh returned a refreshToken in the body (cookie contract): %v", rotated)
+	}
+	if token, _ := rotated["token"].(string); token == "" {
+		t.Fatalf("refresh did not return an access token: %v", rotated)
+	}
+	refresh2 := refreshCookieValue(setCookie2)
 	if refresh2 == "" || refresh2 == refresh1 {
-		t.Fatalf("refresh did not rotate: %v", rotated)
+		t.Fatalf("refresh did not rotate the cookie: %q", setCookie2)
 	}
 
-	status, _ = env.do(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/refresh", map[string]any{"refreshToken": refresh1}, "")
+	status, _, _ = env.doWithCookie(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/refresh", nil, refresh1)
 	if status != http.StatusUnauthorized {
 		t.Fatalf("reused refresh token: status %d, want 401", status)
 	}
 
-	status, _ = env.do(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/logout", map[string]any{"refreshToken": refresh2}, "")
+	status, _, _ = env.doWithCookie(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/refresh", nil, "")
+	if status != http.StatusUnauthorized {
+		t.Fatalf("refresh without cookie: status %d, want 401", status)
+	}
+
+	status, _, setCookie3 := env.doWithCookie(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/logout", nil, refresh2)
 	if status != http.StatusNoContent {
 		t.Fatalf("logout: status %d, want 204", status)
 	}
-	status, _ = env.do(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/refresh", map[string]any{"refreshToken": refresh2}, "")
+	if setCookie3 == "" || refreshCookieValue(setCookie3) != "" {
+		t.Fatalf("logout did not clear the refresh cookie: %q", setCookie3)
+	}
+	status, _, _ = env.doWithCookie(t, "POST", "/api/{{ .Project.Auth.Entity | lower }}/refresh", nil, refresh2)
 	if status != http.StatusUnauthorized {
 		t.Fatalf("refresh after logout: status %d, want 401", status)
 	}

@@ -8,9 +8,9 @@ namespace {{ .Project.Name | pascalcase }}.Application.Security;
 
 /// <summary>
 /// Refresh-token storage port (auth.endpoints.refresh). Only token hashes
-/// are ever persisted; the raw token exists solely in the login/refresh
-/// response and in the client. Implementations rotate on redeem: a
-/// presented token is single-use.
+/// are ever persisted; the raw token exists solely in the httpOnly
+/// dc_refresh cookie the auth controller sets (spec/auth.md).
+/// Implementations rotate on redeem: a presented token is single-use.
 /// </summary>
 public interface IRefreshTokenStore
 {

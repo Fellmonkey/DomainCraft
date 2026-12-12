@@ -65,11 +65,10 @@ export interface LoginRequest {
 }
 
 {{ end }}
+// No refreshToken field (spec/auth.md): with refresh enabled the raw
+// refresh token rides in an httpOnly cookie and never in a body.
 export interface AuthResponse {
   token: string;
-{{- if .Project.Auth.Endpoints.HasRefresh }}
-  refreshToken?: string;
-{{- end }}
 }
 {{ end }}
 {{ if .Project.Auth.Providers }}
@@ -101,13 +100,6 @@ export interface ResetPasswordRequest {
   password: string;
 }
 {{ end }}
-{{ if .Project.Auth.Endpoints.HasRefresh }}
-export interface RefreshRequest {
-  refreshToken: string;
-}
-
-export interface LogoutRequest {
-  refreshToken: string;
-}
-{{ end }}
+{{- /* No RefreshRequest/LogoutRequest body types (spec/auth.md): refresh
+       and logout are cookie-authenticated POSTs with no token body. */ -}}
 {{ end }}
