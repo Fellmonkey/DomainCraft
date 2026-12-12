@@ -165,8 +165,8 @@ for (const href of ["auth.html", "database.html", "storage.html", "jobs.html"]) 
   ok(index.includes(`href="${href}"`), `index.html links to ${href}`);
 }
 const authPage = readPage("auth.html");
-ok(authPage.includes(">google<"), "auth.html: google provider badge rendered");
-ok(authPage.includes(">github<"), "auth.html: github provider badge rendered");
+ok(authPage.includes(">google<") || authPage.includes("dc-rt-providers"), "auth.html: google provider rendered (static chip or runtime table)");
+ok(authPage.includes(">github<") || authPage.includes("dc-rt-providers"), "auth.html: github provider rendered (static chip or runtime table)");
 ok(authPage.includes("item.role"), "auth.html: role column bound to item.role");
 ok(authPage.includes("'/users'"), "auth.html: users list fetched from the users endpoint");
 ok(!authPage.includes("form.password"), "auth.html: no form.password binding");
@@ -876,31 +876,30 @@ ok(index.includes("shortcutsOpen"), "index.html: ? shortcuts modal present");
 ok(!/transition:\s*all/.test(index), "index.html: no transition:all in palette upgrade");
 
 // --- 17. Runtime-managed config (project.runtime_config) ---------------------
-// Kitchen-sink has no runtime_config flag: the generated pages keep the
-// static provider chips and carry none of the runtime sections, drawer or
-// API calls. The flag-on branches are asserted against the templates
-// directly (verify only reads files; generation happens in tck.sh).
+// Kitchen-sink carries runtime_config (stage 5 of the runtime-config
+// stack), so the generated pages render the flag-on branches: runtime
+// providers table (real API), not the static chips. The flag-off
+// branches are asserted against the templates directly (verify only
+// reads files; generation happens in tck.sh).
 const auth17 = readPage("auth.html");
 const storage17 = readPage("storage.html");
 const settings17 = readPage("settings.html");
 const authTmpl = readFileSync(join(here, "..", "templates", "auth.html.tmpl"), "utf8");
 const storageTmpl = readFileSync(join(here, "..", "templates", "storage.html.tmpl"), "utf8");
 const settingsTmpl = readFileSync(join(here, "..", "templates", "settings.html.tmpl"), "utf8");
-ok(auth17.includes('class="dc-fchip">google<'), "auth.html: flag off keeps static google provider chip");
-ok(auth17.includes('class="dc-fchip">github<'), "auth.html: flag off keeps static github provider chip");
-ok(!auth17.includes("dc-rt-providers"), "auth.html: flag off has no runtime providers section");
-ok(!auth17.includes("/integrations/providers"), "auth.html: flag off makes no integrations providers calls");
-ok(!auth17.includes("rtProviders"), "auth.html: flag off has no provider runtime state");
-ok(!auth17.includes("Leave blank to keep current"), "auth.html: flag off has no provider secret inputs");
-ok(!storage17.includes("dc-rt-connection"), "storage.html: flag off has no runtime connection card");
-ok(!storage17.includes("/integrations/storage"), "storage.html: flag off makes no integrations storage calls");
-ok(!storage17.includes("test-connection"), "storage.html: flag off has no test-connection call");
-ok(!storage17.includes("Test connection"), "storage.html: flag off has no Test connection action");
+ok(auth17.includes("dc-rt-providers"), "auth.html: flag on renders runtime providers section");
+ok(auth17.includes("/integrations/providers"), "auth.html: flag on calls integrations providers API");
+ok(auth17.includes("rtProviders"), "auth.html: flag on has provider runtime state");
+ok(auth17.includes("Leave blank to keep current"), "auth.html: flag on has provider secret inputs");
+ok(storage17.includes("dc-rt-connection"), "storage.html: flag on has runtime connection card");
+ok(storage17.includes("/integrations/storage"), "storage.html: flag on calls integrations storage API");
+ok(storage17.includes("test-connection"), "storage.html: flag on has test-connection call");
+ok(storage17.includes("Test connection"), "storage.html: flag on has Test connection action");
 ok(settings17.includes('id="dc-set-runtime-config"'), "settings.html: runtime-managed config row present");
 const runtimeCfgIdx = settings17.indexOf('id="dc-set-runtime-config"');
-ok(runtimeCfgIdx > -1 && settings17.slice(runtimeCfgIdx, runtimeCfgIdx + 200).includes(">Off<"), "settings.html: runtime-managed config Off without the flag");
-ok(!settings17.includes('href="auth.html#dc-rt-providers"'), "settings.html: flag off has no providers section link");
-ok(!settings17.includes('href="storage.html#dc-rt-connection"'), "settings.html: flag off has no connection section link");
+ok(runtimeCfgIdx > -1 && settings17.slice(runtimeCfgIdx, runtimeCfgIdx + 200).includes(">On<"), "settings.html: runtime-managed config On with the flag");
+ok(settings17.includes('href="auth.html#dc-rt-providers"'), "settings.html: flag on links to providers section");
+ok(settings17.includes('href="storage.html#dc-rt-connection"'), "settings.html: flag on links to connection section");
 ok(!settings17.includes("/integrations/"), "settings.html: no runtime API calls from Settings");
 ok(authTmpl.includes(".Project.HasRuntimeConfig"), "auth.html.tmpl: providers section gated on HasRuntimeConfig");
 ok(authTmpl.includes('id="dc-rt-providers"'), "auth.html.tmpl: providers section anchor present");
