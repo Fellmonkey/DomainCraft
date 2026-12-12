@@ -16,6 +16,8 @@
 {{- if .Project.Auth.Endpoints.HasReset }}{{- $hasReset = true }}{{- end }}
 {{- if .Project.Auth.Providers }}{{- $hasProviders = true }}{{- end }}
 {{- end }}
+{{- $hasRuntimeConfig := false }}
+{{- if .Project.HasRuntimeConfig }}{{- $hasRuntimeConfig = true }}{{- end }}
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -126,6 +128,11 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
             builder.UseSetting("Auth:FrontendUrl", "https://frontend.example.test");
 {{- end }}
 {{- end }}
+{{- if $hasRuntimeConfig }}
+            // Test-only AES-256 key (base64 of bytes 0..31) so runtime-config
+            // tests can encrypt a real secret. Never for production.
+            builder.UseSetting("RuntimeConfig:EncryptionKey", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
+{{- end }}
             builder.ConfigureAppConfiguration((context, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -137,6 +144,9 @@ public partial class ApiTests : IClassFixture<WebApplicationFactory<Program>>, I
 {{- if $hasProviders }}
                     ["Auth:FrontendUrl"] = "https://frontend.example.test",
 {{- end }}
+{{- end }}
+{{- if $hasRuntimeConfig }}
+                    ["RuntimeConfig:EncryptionKey"] = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
 {{- end }}
                     ["ConnectionStrings:PostgreSQL"] = _connectionString,
                     ["TestDb:ConnectionString"] = _connectionString,

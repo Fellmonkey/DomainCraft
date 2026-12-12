@@ -179,6 +179,11 @@ backend_up() {
   generate "$target"
   out="$(output_dir "$target")"
   url="http://127.0.0.1:$(field "$target" port 9000)$(field "$target" health_path /health/ready)"
+  # Deterministic test-only encryption key (bytes 0..31, never a real
+  # secret): the runtime-config suite section puts secrets through the
+  # admin API, which requires a valid key to encrypt them.
+  export RUNTIME_CONFIG_ENCRYPTION_KEY="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+  export RuntimeConfig__EncryptionKey="$RUNTIME_CONFIG_ENCRYPTION_KEY"
   echo "backend-up: $out, waiting for $url" >&2
   (
     cd "$out"

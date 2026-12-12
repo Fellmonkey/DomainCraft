@@ -40,6 +40,13 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- $hasRuntimeConfig := false }}
+{{- if .Project.HasRuntimeConfig }}{{- $hasRuntimeConfig = true }}{{- end }}
+{{- $runtimeProvider := "" }}
+{{- if .Project.HasAuth }}
+{{- range .Project.Auth.Providers }}{{ if not $runtimeProvider }}{{ $runtimeProvider = .Name }}{{ end }}{{ end }}
+{{- end }}
+{{- if not $runtimeProvider }}{{- $runtimeProvider = "google" }}{{- end }}
 using System;
 using System.Linq;
 using System.Net;
@@ -54,10 +61,10 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 {{- end }}
-{{- if or $hasProviders $hasFiles }}
+{{- if or $hasProviders $hasFiles $hasRuntimeConfig }}
 using Microsoft.Extensions.DependencyInjection;
 {{- end }}
-{{- if $hasFiles }}
+{{- if or $hasFiles $hasRuntimeConfig }}
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 {{- end }}
@@ -541,6 +548,119 @@ public partial class ApiTests
         Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
     }
 {{- end }}
+{{- end }}
+{{- if and $hasRuntimeConfig $hasAdminRole $registerEnabled $loginEnabled $hasProviders $roleProp }}
+    // ===== Runtime-managed config (project.runtime_config) =====
+    // Admin-gated /api/integrations/* surface: secrets are write-only, the
+    // client id comes back masked, a disabled provider row makes the OAuth
+    // start endpoint answer 404. No live OAuth: the challenge is a direct
+    // GET on the start endpoint with auto-redirect off (the test scheme
+    // double answers the enabled challenge without leaving the host).
+
+    private async Task<string> RegisterRuntimeAdminTokenAsync(string email)
+    {
+        var register = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/register", new { email, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.Created, register.StatusCode);
+{{ if $hasVerify }}        await VerifyCapturedEmailAsync(email);
+{{ end }}        // Promote directly in the database: register only ever creates
+        // the default role, by design.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<{{ $proj }}.Infrastructure.Persistence.DomainDbContext>();
+            var user = await db.Set<{{ .Project.Auth.Entity }}>().FirstAsync(u => u.Email == email);
+            user.{{ $roleProp }} = {{ if $roleIsEnum }}{{ $proj }}.Domain.Shared.{{ $roleEnumType }}.Admin{{ else }}"Admin"{{ end }};
+            await db.SaveChangesAsync();
+        }
+
+        var login = await _client.PostAsJsonAsync("/api/{{ $authRoute }}/login", new { email, password = "Password123!" });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var content = await login.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions);
+        var token = content.GetProperty("token").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(token));
+        return token!;
+    }
+
+    private static HttpRequestMessage NewRuntimeBearerRequest(HttpMethod method, string url, string token, HttpContent? content = null)
+    {
+        var request = new HttpRequestMessage(method, url);
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        if (content != null)
+        {
+            request.Content = content;
+        }
+        return request;
+    }
+
+    [Fact]
+    public async Task RuntimeConfig_ProviderPut_MaskedAndSecretNeverReturned()
+    {
+        var adminToken = await RegisterRuntimeAdminTokenAsync($"rtadmin_{Guid.NewGuid():N}@example.com");
+        const string clientId = "test-client-123456";
+        const string clientSecret = "test-secret-never-leaks";
+
+        var put = await _client.SendAsync(NewRuntimeBearerRequest(HttpMethod.Put, "/api/integrations/providers/{{ $runtimeProvider }}",
+            adminToken, JsonContent.Create(new { enabled = true, clientId, clientSecret })));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        var putBody = await put.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(clientSecret, putBody);
+        var putJson = JsonDocument.Parse(putBody).RootElement;
+        Assert.True(putJson.GetProperty("hasSecret").GetBoolean());
+        Assert.Equal("database", putJson.GetProperty("source").GetString());
+        var masked = putJson.GetProperty("clientIdMasked").GetString() ?? "";
+        Assert.Contains("3456", masked);
+        Assert.DoesNotContain(clientId, masked);
+
+        var list = await _client.SendAsync(NewRuntimeBearerRequest(HttpMethod.Get, "/api/integrations/providers", adminToken));
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var listBody = await list.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(clientSecret, listBody);
+        var found = false;
+        string? listMasked = null;
+        foreach (var item in JsonDocument.Parse(listBody).RootElement.EnumerateArray())
+        {
+            if (string.Equals(item.GetProperty("provider").GetString(), "{{ $runtimeProvider }}", StringComparison.OrdinalIgnoreCase))
+            {
+                found = true;
+                Assert.True(item.GetProperty("hasSecret").GetBoolean());
+                Assert.Equal("database", item.GetProperty("source").GetString());
+                listMasked = item.GetProperty("clientIdMasked").GetString();
+            }
+        }
+        Assert.True(found);
+        Assert.Equal(masked, listMasked);
+
+        var delete = await _client.SendAsync(NewRuntimeBearerRequest(HttpMethod.Delete, "/api/integrations/providers/{{ $runtimeProvider }}", adminToken));
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+    }
+
+    [Fact]
+    public async Task RuntimeConfig_DisabledProvider_OAuthStartReturnsNotFound()
+    {
+        var adminToken = await RegisterRuntimeAdminTokenAsync($"rtadmin_{Guid.NewGuid():N}@example.com");
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        try
+        {
+            var disable = await _client.SendAsync(NewRuntimeBearerRequest(HttpMethod.Put, "/api/integrations/providers/{{ $runtimeProvider }}",
+                adminToken, JsonContent.Create(new { enabled = false })));
+            Assert.Equal(HttpStatusCode.OK, disable.StatusCode);
+
+            var disabledChallenge = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ $runtimeProvider }}");
+            Assert.Equal(HttpStatusCode.NotFound, disabledChallenge.StatusCode);
+
+            var enable = await _client.SendAsync(NewRuntimeBearerRequest(HttpMethod.Put, "/api/integrations/providers/{{ $runtimeProvider }}",
+                adminToken, JsonContent.Create(new { enabled = true })));
+            Assert.Equal(HttpStatusCode.OK, enable.StatusCode);
+
+            var enabledChallenge = await client.GetAsync("/api/{{ $authRoute }}/oauth/{{ $runtimeProvider }}");
+            Assert.NotEqual(HttpStatusCode.NotFound, enabledChallenge.StatusCode);
+        }
+        finally
+        {
+            // Best-effort restore: the shared class database must not keep a
+            // disabled row for the OAuth callback facts sharing this class.
+            await _client.SendAsync(NewRuntimeBearerRequest(HttpMethod.Delete, "/api/integrations/providers/{{ $runtimeProvider }}", adminToken));
+        }
+    }
 {{- end }}
 {{- end }}
 }
