@@ -926,6 +926,44 @@ ok(settingsTmpl.includes('href="auth.html#dc-rt-providers"'), "settings.html.tmp
 ok(settingsTmpl.includes('href="storage.html#dc-rt-connection"'), "settings.html.tmpl: connection section link present");
 ok(!settingsTmpl.includes("/integrations/"), "settings.html.tmpl: no runtime API writes from Settings");
 
+// --- 18. Cookie refresh contract (auth.endpoints.refresh) ------------------
+// Kitchen-sink declares no refresh endpoint (see section 15), so the
+// generated pages carry the store refresh logic inert: no refresh URLs are
+// emitted and no fetch is credentialed. The flag-on branches are asserted
+// against the templates directly, as in section 17. Server contract:
+// spec/auth.md (refresh token only in the dc_refresh httpOnly cookie; the
+// access token lives in memory and never in web storage).
+const login18 = readPage("login.html");
+ok(!login18.includes("localStorage.setItem('jwt_token'"), "login.html: access token not stored in localStorage");
+ok(!index.includes("localStorage.setItem('jwt_token'"), "index.html: access token not stored in localStorage");
+ok(!index.includes("localStorage.getItem('jwt_token'"), "index.html: access token not read from localStorage");
+ok(index.includes("localStorage.removeItem('jwt_token')"), "index.html: legacy jwt_token scrubbed on init");
+ok(index.includes("async refreshAccess()"), "index.html: silent refresh method present in the auth store");
+ok(index.includes("_refreshPromise"), "index.html: single-flight refresh promise present");
+ok(!index.includes("window.__DC_REFRESH_URL__ ="), "index.html: no refresh endpoint emitted without refresh in the model");
+const loginFetchSlice = login18.slice(login18.indexOf("/user/login"), login18.indexOf("/user/login") + 400);
+ok(loginFetchSlice.length > 0 && !loginFetchSlice.includes("credentials: 'include'"), "login.html: login fetch not credentialed without refresh in the model");
+ok(login18.includes("$store.auth.ensureToken()"), "login.html: boot ensures a token via silent refresh");
+const helpersTmpl = readFileSync(join(here, "..", "templates", "helpers.html.tmpl"), "utf8");
+const loginTmpl = readFileSync(join(here, "..", "templates", "login.html.tmpl"), "utf8");
+ok(!helpersTmpl.includes("localStorage.setItem('jwt_token'"), "helpers.html.tmpl: no localStorage write for the access token");
+ok(!helpersTmpl.includes("localStorage.getItem('jwt_token'"), "helpers.html.tmpl: no localStorage read for the access token");
+ok(helpersTmpl.includes(".Project.Auth.Endpoints.HasRefresh"), "helpers.html.tmpl: refresh endpoints gated on HasRefresh");
+ok(helpersTmpl.includes("'/{{ .Project.Auth.Entity | lowercase }}/refresh'"), "helpers.html.tmpl: refresh path built from the auth entity");
+ok(helpersTmpl.includes("'/{{ .Project.Auth.Entity | lowercase }}/logout'"), "helpers.html.tmpl: logout path built from the auth entity");
+ok(helpersTmpl.includes("async ensureToken()"), "helpers.html.tmpl: ensureToken boot method present");
+ok(helpersTmpl.includes("window.__DC_REFRESH_URL__"), "helpers.html.tmpl: auth store reads the refresh URL");
+const logoutSlice = helpersTmpl.slice(helpersTmpl.indexOf("async logout()"), helpersTmpl.indexOf("async logout()") + 700);
+ok(logoutSlice.includes("method: 'POST'"), "helpers.html.tmpl: logout posts to the server");
+ok(logoutSlice.includes("credentials: 'include'"), "helpers.html.tmpl: logout fetch is credentialed (cookie revoke)");
+ok(logoutSlice.indexOf("window.location.href = 'login.html'") > logoutSlice.indexOf("fetch(this.logoutUrl"), "helpers.html.tmpl: logout redirects only after the server call");
+const apiSlice18 = helpersTmpl.slice(helpersTmpl.indexOf("async api("), helpersTmpl.indexOf("async api(") + 1600);
+ok(apiSlice18.includes("response.status === 401"), "helpers.html.tmpl: api reacts to a 401");
+ok(apiSlice18.includes("await this.refreshAccess()"), "helpers.html.tmpl: api attempts one silent refresh and replays the request");
+ok(loginTmpl.includes(".Project.Auth.Endpoints.HasRefresh"), "login.html.tmpl: credentialed login gated on HasRefresh");
+ok(loginTmpl.includes("credentials: 'include'"), "login.html.tmpl: login fetch credentialed when refresh is on");
+ok(loginTmpl.includes("$store.auth.ensureToken()"), "login.html.tmpl: login page boots from the refresh cookie");
+
 console.log(`\n${"=".repeat(60)}`);
 console.log(`Checks: ${checks}  Failed: 0`);
 console.log("✓ CERTIFIED — admin-alpine bridge honors the static contract");

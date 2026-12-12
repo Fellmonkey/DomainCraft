@@ -4,8 +4,9 @@
   {{ template "head" (printf "Login - %s Admin" (.Project.Name | pascalcase)) }}
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  {{ template "authEndpoints" . }}
   <div x-data="{ email: '', password: '', submitting: false, error: '' }"
-    x-init="if ($store.auth.token) location.href = 'index.html'"
+    x-init="(async () => { if (await $store.auth.ensureToken()) location.href = 'index.html'; })()"
     style="min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: var(--dc-canvas); padding: 24px 16px;">
     <div class="login-card">
       <div class="dc-auth-head">
@@ -18,7 +19,7 @@
         submitting = true; error = '';
         (async () => {
           try {
-            const r = await fetch((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api') + '/{{ .Project.Auth.Entity | lowercase }}/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({email, password}) });
+            const r = await fetch((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api') + '/{{ .Project.Auth.Entity | lowercase }}/login', { method: 'POST',{{ if .Project.Auth.Endpoints.HasRefresh }} credentials: 'include',{{ end }} headers: {'Content-Type':'application/json'}, body: JSON.stringify({email, password}) });
             if (r.ok) { const d = await r.json(); $store.auth.login(d.token || d.accessToken); }
             else { const e = await r.json().catch(()=>({})); error = e.message || 'Login failed'; }
           } catch(e) { error = e.message || 'Connection failed'; }

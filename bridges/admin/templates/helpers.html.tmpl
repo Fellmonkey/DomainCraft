@@ -921,34 +921,80 @@
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.15.12/dist/cdn.min.js" integrity="sha384-pb6hrQvo4s23cEUFtj0CZkzGE3jyK3pj26RIupXXxhSrrcUA/Cn0lZgcCrGH0t6L" crossorigin="anonymous"></script>
 <script>
   document.addEventListener('alpine:init', () => {
+    try { localStorage.removeItem('jwt_token'); } catch (e) {}
     Alpine.store('auth', {
-      token: localStorage.getItem('jwt_token') || null,
+      _token: null,
+      _pendingToken: {},
+      _refreshPromise: null,
+      refreshUrl: window.__DC_REFRESH_URL__ || null,
+      logoutUrl: window.__DC_LOGOUT_URL__ || null,
+
+      // The access token lives in memory only. While the silent refresh is
+      // in flight, token reads as a pending marker so page guards let the
+      // page through; api() awaits the refresh before sending.
+      get token() {
+        return this._token || (this._refreshPromise ? this._pendingToken : null);
+      },
 
       get isLoggedIn() {
         return !!this.token;
       },
 
       login(token) {
-        this.token = token;
-        localStorage.setItem('jwt_token', token);
+        this._token = token;
+        this._refreshPromise = null;
         window.location.href = 'index.html';
       },
 
-      logout() {
-        this.token = null;
-        localStorage.removeItem('jwt_token');
+      async logout() {
+        this._token = null;
+        this._refreshPromise = null;
+        try { localStorage.removeItem('jwt_token'); } catch (e) {}
+        if (this.logoutUrl) {
+          try { await fetch(this.logoutUrl, { method: 'POST', credentials: 'include' }); } catch (e) {}
+        }
         window.location.href = 'login.html';
       },
 
+      async refreshAccess() {
+        if (!this.refreshUrl) return false;
+        if (this._refreshPromise) return this._refreshPromise;
+        const refreshPromise = (async () => {
+          try {
+            const r = await fetch(this.refreshUrl, { method: 'POST', credentials: 'include' });
+            if (!r.ok) return false;
+            const d = await r.json().catch(() => ({}));
+            const token = d.token || d.accessToken;
+            if (!token) return false;
+            this._token = token;
+            return true;
+          } catch (e) { return false; }
+        })();
+        this._refreshPromise = refreshPromise;
+        try { return await refreshPromise; }
+        finally { if (this._refreshPromise === refreshPromise) this._refreshPromise = null; }
+      },
+
+      async ensureToken() {
+        if (this._token) return true;
+        return this.refreshAccess();
+      },
+
       async api(url, options = {}) {
-        if (!this.token) { this.logout(); return null; }
-        options.headers = { ...options.headers, 'Authorization': `Bearer ${this.token}` };
-        // FormData bodies need their own multipart Content-Type (with the
-        // boundary): setting application/json here would break the upload.
-        if (!(options.body instanceof FormData)) {
-          options.headers['Content-Type'] = 'application/json';
+        if (!this._token && !(await this.ensureToken())) { this.logout(); return null; }
+        const send = () => {
+          const opts = { ...options, headers: { ...options.headers, 'Authorization': `Bearer ${this._token}` } };
+          // FormData bodies need their own multipart Content-Type (with the
+          // boundary): setting application/json here would break the upload.
+          if (!(opts.body instanceof FormData)) {
+            opts.headers['Content-Type'] = 'application/json';
+          }
+          return fetch(url, opts);
+        };
+        let response = await send();
+        if (response.status === 401 && await this.refreshAccess()) {
+          response = await send();
         }
-        const response = await fetch(url, options);
         if (response.status === 401) { this.logout(); return null; }
         return response;
       },
@@ -957,6 +1003,10 @@
         return this.api(url, { method: 'POST', body: formData });
       }
     });
+
+    // Silent boot refresh: a valid refresh cookie restores the access token
+    // before page guards settle the session. No-op without a refresh endpoint.
+    Alpine.store('auth').ensureToken();
 
     Alpine.store('theme', {
       mode: localStorage.getItem('__Z_THEME__')
@@ -1390,8 +1440,24 @@
 </header>
 {{ end }}
 
+{{/* ==================== Auth endpoints (cookie refresh) ==================== */}}
+{{ define "authEndpoints" }}
+{{- if .Project.HasAuth }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+<script>
+  {
+    const apiBase = (window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api').replace(/\/+$/, '');
+    window.__DC_REFRESH_URL__ = apiBase + '/{{ .Project.Auth.Entity | lowercase }}/refresh';
+    window.__DC_LOGOUT_URL__ = apiBase + '/{{ .Project.Auth.Entity | lowercase }}/logout';
+  }
+</script>
+{{- end }}
+{{- end }}
+{{ end }}
+
 {{/* ==================== Sidebar ==================== */}}
 {{ define "sidebar" }}
+{{ template "authEndpoints" . }}
 <aside class="sidebar dc-sidebar" :class="$store.nav.open ? 'open' : ''">
   <div class="dc-brand">
     <a href="index.html" class="dc-brand-link" title="{{ .Project.Name | pascalcase }}">
