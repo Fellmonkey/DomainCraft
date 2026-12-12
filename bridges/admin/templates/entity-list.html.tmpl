@@ -1,13 +1,143 @@
+{{- $root := . -}}
+{{- $defaultPageSize := 20 -}}
+{{- if .Project.Pagination -}}
+{{- if .Project.Pagination.DefaultPageSize -}}
+{{- $defaultPageSize = .Project.Pagination.DefaultPageSize -}}
+{{- end -}}
+{{- end -}}
 <!doctype html>
 <html lang="en">
 <head>
   {{ template "head" (printf "%s - %s Admin" .Entity.NamePlural (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-ent-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+    .dc-ent-sort-chev { flex: none; transform-origin: 50% 50%; transition: transform 180ms var(--dc-ease), opacity 180ms var(--dc-ease), color 180ms var(--dc-ease); }
+    .dc-ent2-cell { cursor: text; }
+    .dc-ent2-cell-input { box-sizing: border-box; width: 100%; min-width: 120px; height: 32px; padding: 0 8px; border: 1px solid var(--dc-primary); border-radius: var(--dc-radius); background: var(--dc-surface); color: var(--dc-text); font: inherit; font-size: 13px; transition: border-color 180ms var(--dc-ease); }
+    .dc-ent2-cell-input:focus { outline: none; border-color: var(--dc-primary); box-shadow: 0 0 0 3px rgba(96, 106, 179, 0.16); }
+    .dc-ent2-cell-check { width: 16px; height: 16px; min-width: 0; padding: 0; accent-color: var(--dc-primary); cursor: pointer; }
+    .dc-ent2-drawer-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(24, 26, 35, 0.45); animation: dc-ent2-fade 200ms var(--dc-ease); }
+    .dc-ent2-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 91; width: min(640px, 92vw); height: 100dvh; overflow-y: auto; box-sizing: border-box; padding: 20px 24px 32px; background: var(--dc-surface); border-left: 1px solid var(--dc-border-strong); box-shadow: var(--dc-shadow-pop); color: var(--dc-text); animation: dc-ent2-drawer-in 200ms var(--dc-ease); }
+    .dc-ent2-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .dc-ent2-drawer-title { margin: 0; font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; color: var(--dc-text); }
+    @keyframes dc-ent2-drawer-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+    @keyframes dc-ent2-fade { from { opacity: 0; } to { opacity: 1; } }
+    @media (hover: hover) and (pointer: fine) {
+      .dc-ent-sort:hover { color: var(--dc-text); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .dc-ent2-drawer { animation: none; }
+      .dc-ent2-drawer-backdrop { animation: dc-ent2-fade 120ms ease-out; }
+    }
+    /* Chips switch instantly: the helpers 180ms color transition makes the
+       active highlight cross-fade (flash) on every filter switch. */
+    .dc-fchip { transition: none; }
+  </style>
   <script>
     document.addEventListener('alpine:init', () => {
       Alpine.data('entityList', () => ({
-        items: [], loading: true, showModal: false, editingItem: null, form: {}, saving: false,
-        alert: { show: false, message: '', type: 'success' }, relatedData: {},
-        scrollPos: 0, scrollMax: 0, selectedIds: [], viewItem: null,
+        items: [], loading: true, loadError: '', showModal: false, editingItem: null, form: {}, saving: false,
+        editingCell: null, editingValue: null, cellSaving: false,
+        alert: { show: false, message: '', type: 'success' }, relatedData: {}, fileNames: {}, filePreviews: {}, jsonErrors: {},
+        fkQuery: {}, fkOptions: {}, fkOpen: {}, presetFilters: [], duplicatingId: null,
+        selectedIds: [], viewItem: null, viewTab: 'details', viewFiles: {}, viewRelations: {},
+        search: '', page: 1, pageSize: {{ $defaultPageSize }}, pageInput: 1, totalCount: 0,
+        hasLoaded: false, focusedId: '', relCache: {}, relLabelsLoaded: false,
+        sortField: '', sortDir: '',
+        SORTABLE_FIELDS: [
+          {{- $firstSort := true -}}
+          {{- range .Entity.SortableFields -}}
+          {{- if not $firstSort }}, {{ end -}}
+          {{- $firstSort = false -}}
+          '{{ .Name }}'
+          {{- end }}
+        ],
+        EDITABLE: {
+          {{- $firstEdit := true -}}
+          {{- range .Entity.Fields -}}
+          {{- $kind := "" -}}
+          {{- if .IsBoolean }}{{ $kind = "checkbox" }}{{ else if .IsDate }}{{ $kind = "date" }}{{ else if .IsDateTime }}{{ $kind = "datetime-local" }}{{ else if .IsNumeric }}{{ $kind = "number" }}{{ else if or .IsString .IsTextOnly }}{{ $kind = "text" }}{{ end -}}
+          {{- if and $kind (not .IsPrimary) (not .IsReadonly) (not .IsHidden) (not (.IsFeatureField)) (not .IsRelation) (not .IsArray) (not .IsEnum) (not .IsJson) (ne .DatabaseType "file") -}}
+          {{- if not $firstEdit }}, {{ end -}}
+          {{- $firstEdit = false -}}
+          '{{ .Name }}': { kind: '{{ $kind }}' }
+          {{- end -}}
+          {{- end }}
+        },
+        RELATIONS: {
+          {{- $firstRel := true -}}
+          {{- range $r := .Entity.RelationsOut -}}
+          {{- if and $r.TargetEntity (not $r.IsMany) -}}
+          {{- $hasName := false -}}{{- $hasTitle := false -}}{{- $hasEmail := false -}}{{- $hasSlug := false -}}
+          {{- range $tf := $r.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasName = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitle = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmail = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlug = true }}{{ end -}}
+          {{- end -}}
+          {{- $labelField := "" -}}
+          {{- if $hasName }}{{ $labelField = "name" }}{{ else if $hasTitle }}{{ $labelField = "title" }}{{ else if $hasEmail }}{{ $labelField = "email" }}{{ else if $hasSlug }}{{ $labelField = "slug" }}{{ end -}}
+          {{- if not $firstRel }},{{ end -}}
+          {{- $firstRel = false }}
+          '{{ $r.FieldName }}': { target: '{{ $r.TargetEntity.NamePlural | lowercase }}', labelField: {{ if $labelField }}'{{ $labelField }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+        },
+        INCOMING: [
+          {{- $firstInc := true -}}
+          {{- range $ir := .Entity.RelationsIn -}}
+          {{- if and $ir.IsMany $ir.TargetEntity -}}
+          {{- $hasName := false -}}{{- $hasTitle := false -}}{{- $hasEmail := false -}}{{- $hasSlug := false -}}
+          {{- range $tf := $ir.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasName = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitle = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmail = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlug = true }}{{ end -}}
+          {{- end -}}
+          {{- $incLabelField := "" -}}
+          {{- if $hasName }}{{ $incLabelField = "name" }}{{ else if $hasTitle }}{{ $incLabelField = "title" }}{{ else if $hasEmail }}{{ $incLabelField = "email" }}{{ else if $hasSlug }}{{ $incLabelField = "slug" }}{{ end -}}
+          {{- if not $firstInc }},{{ end -}}
+          {{- $firstInc = false }}
+          { key: '{{ $ir.TargetEntity.NamePlural | lowercase }}:{{ $ir.FieldName }}', source: '{{ $ir.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $ir.TargetEntity.Name }}', field: '{{ $ir.FieldName }}', labelField: {{ if $incLabelField }}'{{ $incLabelField }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+          {{- range $or := .Entity.RelationsOut -}}
+          {{- if and $or.IsMany $or.PairFieldName $or.TargetEntity -}}
+          {{- $hasName := false -}}{{- $hasTitle := false -}}{{- $hasEmail := false -}}{{- $hasSlug := false -}}
+          {{- range $tf := $or.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasName = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitle = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmail = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlug = true }}{{ end -}}
+          {{- end -}}
+          {{- $pairLabelField := "" -}}
+          {{- if $hasName }}{{ $pairLabelField = "name" }}{{ else if $hasTitle }}{{ $pairLabelField = "title" }}{{ else if $hasEmail }}{{ $pairLabelField = "email" }}{{ else if $hasSlug }}{{ $pairLabelField = "slug" }}{{ end -}}
+          {{- if not $firstInc }},{{ end -}}
+          {{- $firstInc = false }}
+          { key: '{{ $or.TargetEntity.NamePlural | lowercase }}:{{ $or.PairFieldName }}', source: '{{ $or.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $or.TargetEntity.Name }}', field: '{{ $or.PairFieldName }}', labelField: {{ if $pairLabelField }}'{{ $pairLabelField }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+        ],
+        FILE_FIELDS: [
+          {{- $firstFile := true -}}
+          {{- range .Entity.Fields -}}
+          {{- if eq (inputType .DatabaseType) "file" -}}
+          {{- if not $firstFile }}, {{ end -}}
+          {{- $firstFile = false -}}
+          { field: '{{ .Name }}', label: '{{ humanize .Name | title }}' }
+          {{- end -}}
+          {{- end }}
+        ],
+        filters: {
+          {{- $firstFilter := true -}}
+          {{- range $f := .Entity.Fields -}}
+          {{- if and (not ($f.IsFeatureField)) (not $f.IsHidden) (not $f.IsArray) $f.IsEnum (not $f.IsRelation) -}}
+          {{- if not $firstFilter }}, {{ end -}}
+          {{- $firstFilter = false -}}
+          '{{ $f.Name }}': ''
+          {{- end -}}
+          {{- end -}}
+        },
 
         isSelected(item) { return this.selectedIds.includes(item.id || item.Id); },
 
@@ -22,53 +152,369 @@
 
         allSelected() { return this.items.length > 0 && this.selectedIds.length === this.items.length; },
 
+        selectedCount() { return this.selectedIds.length; },
+
+        clearSelection() { this.selectedIds = []; },
+
+        toggleSort(field) {
+          if (this.sortField !== field) { this.sortField = field; this.sortDir = 'desc'; }
+          else if (this.sortDir === 'desc') { this.sortDir = 'asc'; }
+          else { this.sortField = ''; this.sortDir = ''; }
+          this.page = 1;
+          this.load();
+        },
+
+        isEditable(field) { return !!((this.EDITABLE || {})[field]); },
+
+        isEditing(item, field) {
+          if (!this.editingCell || !item) return false;
+          return String(this.editingCell.id) === String(item.id ?? item.Id ?? '') && this.editingCell.field === field;
+        },
+
+        cellKind(field) {
+          const meta = (this.EDITABLE || {})[field];
+          return meta ? meta.kind : '';
+        },
+
+        startCellEdit(item, field, ev) {
+          if (!this.isEditable(field) || this.cellSaving || this.isEditing(item, field)) return;
+          const kind = this.cellKind(field);
+          let value = item[field];
+          if (kind === 'checkbox') value = !!value;
+          else if (kind === 'date' && value != null && value !== '') value = String(value).slice(0, 10);
+          else if (kind === 'datetime-local' && value != null && value !== '') value = String(value).slice(0, 16);
+          else if (value == null) value = '';
+          this.editingCell = { id: item.id ?? item.Id, field: field };
+          this.editingValue = value;
+          const cell = ev && ev.currentTarget ? ev.currentTarget : null;
+          this.$nextTick(() => {
+            const input = cell ? cell.querySelector('input') : document.querySelector('[data-dc-ent2-input]');
+            if (input) { input.focus(); if (input.select) input.select(); }
+          });
+        },
+
+        cancelCellEdit() {
+          this.editingCell = null;
+          this.editingValue = null;
+        },
+
+        async saveCellEdit(item, field) {
+          if (!this.editingCell || !this.isEditing(item, field) || this.cellSaving) return;
+          const kind = this.cellKind(field);
+          let value = this.editingValue;
+          if (kind === 'checkbox') value = !!value;
+          else if (kind === 'number') {
+            if (value === '' || value == null) value = null;
+            else {
+              value = Number(value);
+              if (isNaN(value)) {
+                this.alert = { show: true, message: 'Invalid number for ' + field, type: 'error' };
+                this.cancelCellEdit();
+                return;
+              }
+            }
+          } else if (kind === 'datetime-local') {
+            if (value) {
+              const parsed = new Date(value);
+              value = isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+            } else value = null;
+          } else if (kind === 'date') {
+            value = value ? String(value) : null;
+          } else {
+            value = value === '' || value == null ? null : String(value);
+          }
+          const originalValue = item[field];
+          if (value === originalValue) { this.cancelCellEdit(); return; }
+          const id = item.id ?? item.Id;
+          this.cellSaving = true;
+          this.editingCell = null;
+          item[field] = value;
+          try {
+            const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+            const r = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ [field]: value }) });
+            if (r && r.ok) {
+              const saved = await r.json().catch(() => null);
+              if (saved && typeof saved === 'object' && field in saved) item[field] = saved[field];
+            } else {
+              item[field] = originalValue;
+              const e = r ? await r.json().catch(() => ({})) : {};
+              this.alert = { show: true, message: e.message || 'Save failed', type: 'error' };
+              setTimeout(() => this.alert.show = false, 3000);
+            }
+          } catch(e) {
+            item[field] = originalValue;
+            this.alert = { show: true, message: e.message, type: 'error' };
+            setTimeout(() => this.alert.show = false, 3000);
+          }
+          this.editingValue = null;
+          this.cellSaving = false;
+        },
+
+        badgeClass(v) {
+          const s = String(v == null ? '' : v).toLowerCase();
+          if (['active', 'published', 'delivered', 'completed', 'succeeded', 'success', 'healthy', 'paid'].includes(s)) return 'b-success';
+          if (['pending', 'draft', 'trialing', 'in_progress', 'processing', 'shipped', 'review'].includes(s)) return 'b-warning';
+          if (['cancelled', 'canceled', 'failed', 'past_due', 'overdue', 'rejected'].includes(s)) return 'b-danger';
+          return 'b-neutral';
+        },
+
+        shortId(id) {
+          const s = String(id == null ? '' : id);
+          return s.length > 8 ? s.slice(0, 8) + '…' : s;
+        },
+
+        rowLabel(row, labelField) {
+          if (!row) return '';
+          const candidates = [labelField, 'name', 'title', 'email', 'slug'].filter(Boolean);
+          for (const c of candidates) {
+            const v = row[c] ?? row[c.charAt(0).toUpperCase() + c.slice(1)];
+            if (v != null && v !== '') return String(v);
+          }
+          return this.shortId(row.id ?? row.Id ?? '');
+        },
+
+        fkLabel(item, field) {
+          if (!item || item[field] == null || item[field] === '') return '';
+          const named = item[field + 'Name'];
+          if (named) return String(named);
+          const meta = (this.RELATIONS || {})[field];
+          const id = String(item[field]);
+          const cachedRow = meta ? (this.relCache[meta.target] || {})[id] : '';
+          if (cachedRow) return this.rowLabel(cachedRow && typeof cachedRow === 'object' ? cachedRow : { name: cachedRow }, meta ? meta.labelField : null);
+          return this.shortId(id);
+        },
+
+        async fkSearch(field) {
+          const meta = (this.RELATIONS || {})[field];
+          if (!meta) return;
+          const q = String(this.fkQuery[field] || '').trim();
+          const params = new URLSearchParams();
+          params.set('pageSize', '20');
+          if (q) params.set('search', q);
+          try {
+            const r = await Alpine.store('auth').api((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api') + '/' + meta.target + '?' + params.toString());
+            if (r && r.ok) {
+              const d = await r.json();
+              const rows = Array.isArray(d) ? d : (d.items || []);
+              this.fkOptions[field] = rows.map(row => ({ id: row.id ?? row.Id, label: this.rowLabel(row, meta.labelField) })).filter(o => o.id != null);
+              this.fkOpen[field] = true;
+            }
+          } catch(e) { this.fkOptions[field] = []; }
+        },
+
+        fkPick(field, id, label) {
+          this.form[field] = id;
+          this.fkQuery[field] = label;
+          this.fkOpen[field] = false;
+        },
+
+        fkClear(field) {
+          this.form[field] = '';
+          this.fkQuery[field] = '';
+          this.fkOptions[field] = [];
+          this.fkOpen[field] = false;
+        },
+
+        formatJson(field) {
+          try {
+            const raw = String(this.form[field] || '').trim();
+            this.form[field] = raw ? JSON.stringify(JSON.parse(raw), null, 2) : '';
+            this.jsonErrors[field] = '';
+          } catch(e) { this.jsonErrors[field] = e.message; }
+        },
+
+        fkHref(field, id) {
+          const meta = (this.RELATIONS || {})[field];
+          if (!meta || id == null || id === '') return '#';
+          return meta.target + '.html?focus=' + encodeURIComponent(String(id));
+        },
+
+        async loadRelationLabels() {
+          if (this.relLabelsLoaded) return;
+          this.relLabelsLoaded = true;
+          const metas = Object.values(this.RELATIONS || {});
+          if (!metas.length) return;
+          const byTarget = {};
+          for (const m of metas) { if (m.target && !byTarget[m.target]) byTarget[m.target] = m; }
+          const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+          await Promise.all(Object.entries(byTarget).map(async ([target, meta]) => {
+            const map = {};
+            try {
+              const r = await Alpine.store('auth').api(base + '/' + target + '?page=1&pageSize=100');
+              if (r && r.ok) {
+                const d = await r.json();
+                const rows = Array.isArray(d) ? d : (d.items || []);
+                for (const row of rows) {
+                  const rid = row.id ?? row.Id;
+                  if (rid == null) continue;
+                  map[String(rid)] = row;
+                }
+              }
+            } catch(e) { }
+            this.relCache[target] = map;
+          }));
+        },
+
+        async handleFocus() {
+          const fid = new URLSearchParams(window.location.search).get('focus');
+          if (!fid) return;
+          let item = this.items.find(i => String(i.id ?? i.Id ?? '') === String(fid));
+          if (!item) {
+            try {
+              const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+              const r = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}/' + encodeURIComponent(fid));
+              if (r && r.ok) item = await r.json();
+            } catch(e) { }
+          }
+          if (!item) return;
+          this.focusedId = String(fid);
+          this.openView(item);
+          setTimeout(() => { if (this.focusedId === String(fid)) this.focusedId = ''; }, 2000);
+        },
+
+        fmtDate(v) {
+          if (!v) return '-';
+          const d = new Date(v);
+          return isNaN(d.getTime()) ? String(v) : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(d);
+        },
+
+        fmtDateTime(v) {
+          if (!v) return '-';
+          const d = new Date(v);
+          return isNaN(d.getTime()) ? String(v) : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+        },
+
+        totalPages() { return Math.max(1, Math.ceil((this.totalCount || 0) / (this.pageSize || 20))); },
+
+        hasFilters() { return Object.values(this.filters || {}).some(v => !!v) || (this.presetFilters || []).length > 0; },
+
+        splitFilterTerms(raw) {
+          const terms = [];
+          let depth = 0, cur = '';
+          for (const ch of String(raw || '')) {
+            if (ch === '(') depth++;
+            if (ch === ')') depth = Math.max(0, depth - 1);
+            if (ch === ',' && depth === 0) { if (cur.trim()) terms.push(cur.trim()); cur = ''; }
+            else cur += ch;
+          }
+          if (cur.trim()) terms.push(cur.trim());
+          return terms;
+        },
+
+        applyUrlPresets() {
+          const params = new URLSearchParams(window.location.search);
+          const presetSearch = params.get('search');
+          if (presetSearch) this.search = presetSearch;
+          const presetSort = params.get('sort');
+          if (presetSort) {
+            const sortDesc = presetSort.charAt(0) === '-';
+            const sortFieldName = sortDesc ? presetSort.slice(1) : presetSort;
+            if ((this.SORTABLE_FIELDS || []).includes(sortFieldName)) {
+              this.sortField = sortFieldName;
+              this.sortDir = sortDesc ? 'desc' : 'asc';
+            }
+          }
+          this.presetFilters = [];
+          for (const raw of params.getAll('filter')) {
+            for (const term of this.splitFilterTerms(raw)) {
+              const parts = term.split(':');
+              if (parts.length >= 3) {
+                const field = parts[0], op = parts[1], value = parts.slice(2).join(':');
+                const chipField = Object.keys(this.filters || {}).find(k => k.toLowerCase() === field.toLowerCase());
+                if (op === 'eq' && chipField && term.indexOf('|') === -1) {
+                  this.filters[chipField] = value.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();
+                  continue;
+                }
+              }
+              this.presetFilters.push(term);
+            }
+          }
+          this.page = 1;
+        },
+
+        setFilter(field, value) {
+          this.filters[field] = value;
+          this.page = 1;
+          this.load();
+        },
+
+        clearFilters() {
+          this.search = '';
+          this.presetFilters = [];
+          for (const k of Object.keys(this.filters || {})) this.filters[k] = '';
+          this.page = 1;
+          this.load();
+        },
+
+        buildFilter() {
+          const parts = [];
+          for (const [k, v] of Object.entries(this.filters || {})) { if (v) parts.push(k + ':eq:' + v); }
+          for (const term of (this.presetFilters || [])) { if (term) parts.push(term); }
+          return parts.join(',');
+        },
+
+        goToPage() {
+          let p = parseInt(this.pageInput, 10);
+          if (isNaN(p)) { this.pageInput = this.page; return; }
+          p = Math.min(Math.max(1, p), this.totalPages());
+          if (p !== this.page) { this.page = p; this.load(); } else { this.pageInput = this.page; }
+        },
+
         async init() {
           {{- if .Project.HasAuth }}
           if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
           {{- end }}
-          await this.loadRelated(); await this.load();
-        },
-
-        updateScroll() {
-          const el = this.$refs.tableWrap;
-          if (!el) return;
-          this.scrollPos = el.scrollLeft;
-          this.scrollMax = el.scrollWidth - el.clientWidth;
-        },
-
-        scrollLeft() {
-          const el = this.$refs.tableWrap;
-          if (el) { el.scrollBy({ left: -300, behavior: 'smooth' }); setTimeout(() => this.updateScroll(), 350); }
-        },
-
-        scrollRight() {
-          const el = this.$refs.tableWrap;
-          if (el) { el.scrollBy({ left: 300, behavior: 'smooth' }); setTimeout(() => this.updateScroll(), 350); }
+          this.applyUrlPresets();
+          await Promise.all([this.loadRelated(), this.loadRelationLabels()]);
+          await this.load();
+          await this.handleFocus();
         },
 
         async loadRelated() {
           const deps = [{{ range $i, $r := .Entity.RelationsOut }}{{ if $i }},{{ end }}{ e: '{{ $r.TargetEntity.Name | lowercase }}', url: '/{{ $r.TargetEntity.NamePlural | lowercase }}' }{{ end }}];
           for (const d of deps) {
             try { const r = await Alpine.store('auth').api(window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api' + d.url);
-              if (r && r.ok) { const data = await r.json(); this.relatedData[d.e] = (Array.isArray(data) ? data : data.items || []).map(i => ({ id: i.id || i.Id, name: i.name || i.Name || i.title || i.Title || i.id || i.Id })); }
+              if (r && r.ok) { const data = await r.json(); this.relatedData[d.e] = (Array.isArray(data) ? data : data.items || []).map(i => ({ id: i.id || i.Id, name: i.name || i.Name || i.title || i.Title || i.email || i.Email || i.slug || i.Slug || i.id || i.Id })); }
             } catch(e) { this.relatedData[d.e] = []; }
           }
         },
 
         async load() {
-          this.loading = true;
-          try { const r = await Alpine.store('auth').api(window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api/{{ .Entity.NamePlural | lowercase }}');
-            if (r && r.ok) { const d = await r.json(); this.items = Array.isArray(d) ? d : d.items || []; }
-          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; }
+          this.loading = true; this.loadError = '';
+          try {
+            const params = new URLSearchParams();
+            params.set('page', String(this.page));
+            params.set('pageSize', String(this.pageSize));
+            if (this.search && this.search.trim()) params.set('search', this.search.trim());
+            const f = this.buildFilter();
+            if (f) params.set('filter', f);
+            if (this.sortField) params.set('sort', (this.sortDir === 'desc' ? '-' : '') + this.sortField);
+            const r = await Alpine.store('auth').api((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api') + '/{{ .Entity.NamePlural | lowercase }}?' + params.toString());
+            if (r && r.ok) {
+              const d = await r.json();
+              if (Array.isArray(d)) {
+                this.totalCount = d.length;
+                const start = (this.page - 1) * this.pageSize;
+                this.items = d.slice(start, start + this.pageSize);
+              } else {
+                this.items = d.items || [];
+                this.totalCount = typeof d.totalCount === 'number' ? d.totalCount : (typeof d.total === 'number' ? d.total : this.items.length);
+                if (typeof d.page === 'number') this.page = d.page;
+                if (typeof d.pageSize === 'number' && d.pageSize > 0) this.pageSize = d.pageSize;
+              }
+              this.pageInput = this.page;
+              this.hasLoaded = true;
+            }
+            else { this.loadError = 'Could not load rows (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.loadError = 'Could not load rows: ' + e.message; }
           this.loading = false;
-          this.$nextTick(() => this.updateScroll());
         },
 
         openCreate() {
-          this.editingItem = null; this.form = {};
+          this.editingItem = null; this.form = {}; this.fkQuery = {}; this.fkOptions = {}; this.fkOpen = {}; this.jsonErrors = {}; this.filePreviews = {};
           {{- range .Entity.Fields }}
           {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
-          {{- if .IsRelation }}this.form.{{ .Name }} = '';
+          {{- if .IsRelation }}this.form.{{ .Name }} = ''; this.fkQuery['{{ .Name }}'] = ''; this.fkOptions['{{ .Name }}'] = []; this.fkOpen['{{ .Name }}'] = false;
           {{- else if .IsBoolean }}this.form.{{ .Name }} = false;
           {{- else if .IsArray }}this.form.{{ .Name }} = '';
           {{- else if .IsJson }}this.form.{{ .Name }} = '';
@@ -80,13 +526,17 @@
         },
 
         openEdit(item) {
-          this.editingItem = item; this.form = {};
+          this.editingItem = item; this.form = {}; this.fkQuery = {}; this.fkOptions = {}; this.fkOpen = {}; this.jsonErrors = {}; this.filePreviews = {};
           {{- range .Entity.Fields }}
           {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
           {{- if .IsArray }}this.form.{{ .Name }} = Array.isArray(item.{{ .Name }}) ? item.{{ .Name }}.join(', ') : (item.{{ .Name }} || '');
           {{- else if .IsJson }}this.form.{{ .Name }} = item.{{ .Name }} ? JSON.stringify(item.{{ .Name }}, null, 2) : '';
           {{- else }}this.form.{{ .Name }} = item.{{ .Name }} ?? '';
           {{- end }}{{- end }}{{- end }}
+          {{- range .Entity.Fields }}
+          {{- if and .IsRelation (not .IsMany) }}
+          this.fkQuery['{{ .Name }}'] = ((this.relatedData['{{ .RelationTarget | lowercase }}'] || []).find(o => String(o.id) === String(item.{{ .Name }} ?? '')) || {}).name || '';
+          {{- end }}{{- end }}
           this.showModal = true;
           this.$nextTick(() => zUIkit.modal(document.getElementById('modal')).show());
         },
@@ -98,37 +548,124 @@
         },
 
         closeView() {
-          this.viewItem = null;
-          const el = document.getElementById('viewModal');
-          if (el) { const m = zUIkit.modal(el); if (m) m.hide(); }
+          this.viewItem = null; this.focusedId = ''; this.viewTab = 'details'; this.viewFiles = {}; this.viewRelations = {};
         },
 
         openView(item) {
           this.viewItem = item;
-          this.$nextTick(() => zUIkit.modal(document.getElementById('viewModal')).show());
+          this.viewTab = 'details'; this.viewFiles = {}; this.viewRelations = {};
+          this.loadViewFiles(item);
+        },
+
+        async loadViewFiles(item) {
+          if (!item) return;
+          const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+          for (const ff of (this.FILE_FIELDS || [])) {
+            const key = item[ff.field];
+            if (!key) continue;
+            try {
+              const r = await Alpine.store('auth').api(base.replace(/\/+$/, '') + '/files/download?key=' + encodeURIComponent(key));
+              if (r && r.ok) {
+                const b = await r.blob();
+                const ct = ((r.headers && r.headers.get('content-type')) || b.type || '').split(';')[0].trim();
+                const kind = ct.startsWith('image/') ? 'image' : ct.startsWith('video/') ? 'video' : ct.startsWith('audio/') ? 'audio' : 'file';
+                this.viewFiles[ff.field] = { url: URL.createObjectURL(b), contentType: ct, kind: kind, key: String(key), fileName: String(key).split('/').pop() || String(key) };
+              }
+            } catch(e) { }
+          }
+        },
+
+        async loadViewRelations(item) {
+          this.viewRelations = {};
+          const id = item ? (item.id ?? item.Id) : null;
+          if (id == null) return;
+          const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+          for (const inc of (this.INCOMING || [])) {
+            try {
+              const url = base.replace(/\/+$/, '') + '/' + inc.source + '?filter=' + encodeURIComponent(inc.field + ':eq:' + id) + '&pageSize=5';
+              const r = await Alpine.store('auth').api(url);
+              if (r && r.ok) {
+                const d = await r.json();
+                const rows = Array.isArray(d) ? d : (d.items || []);
+                this.viewRelations[inc.key] = rows.map(row => ({ id: row.id ?? row.Id, label: this.rowLabel(row, inc.labelField) })).filter(x => x.id != null);
+              } else { this.viewRelations[inc.key] = []; }
+            } catch(e) { this.viewRelations[inc.key] = []; }
+          }
+        },
+
+        async uploadFile(field, event) {
+          const file = event.target.files && event.target.files[0];
+          if (!file) return;
+          this.fileNames[field] = file.name;
+          if (file.type && file.type.startsWith('image/')) this.filePreviews[field] = URL.createObjectURL(file);
+          const formData = new FormData();
+          formData.append('file', file);
+          try {
+            const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+            const r = await Alpine.store('auth').upload(base + '/files/upload', formData);
+            if (r && r.ok) {
+              const d = await r.json();
+              this.form[field] = d.key;
+              this.alert = { show: true, message: 'Uploaded: ' + (d.fileName || file.name), type: 'success' };
+            } else {
+              const e = r ? await r.json().catch(() => ({})) : {};
+              this.alert = { show: true, message: e.message || 'Upload failed', type: 'error' };
+              event.target.value = '';
+              delete this.fileNames[field];
+            }
+          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; delete this.fileNames[field]; }
+        },
+
+        async duplicate(item) {
+          const id = item ? (item.id ?? item.Id) : null;
+          if (id == null) return;
+          this.duplicatingId = id;
+          try {
+            const base = window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api';
+            const r = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}/' + encodeURIComponent(id));
+            if (!r || !r.ok) { const e = r ? await r.json().catch(() => ({})) : {}; this.alert = { show: true, message: e.message || 'Duplicate failed', type: 'error' }; this.duplicatingId = null; return; }
+            const row = await r.json();
+            const payload = { ...row };
+            delete payload.id; delete payload.Id;
+            delete payload.createdAt; delete payload.updatedAt; delete payload.version;
+            delete payload.CreatedAt; delete payload.UpdatedAt; delete payload.Version;
+            const pr = await Alpine.store('auth').api(base + '/{{ .Entity.NamePlural | lowercase }}', { method: 'POST', body: JSON.stringify(payload) });
+            if (pr && pr.ok) {
+              const created = await pr.json().catch(() => null);
+              this.alert = { show: true, message: 'Duplicated', type: 'success' };
+              await this.load();
+              setTimeout(() => this.alert.show = false, 3000);
+              this.openEdit(created && typeof created === 'object' ? created : payload);
+            } else { const e = pr ? await pr.json().catch(() => ({})) : {}; this.alert = { show: true, message: e.message || 'Duplicate failed', type: 'error' }; }
+          } catch(e) { this.alert = { show: true, message: e.message, type: 'error' }; }
+          this.duplicatingId = null;
         },
 
         viewDefs() {
+          const self = this;
           const esc = (v) => { v = (v == null ? '' : String(v)); return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+          const fd = (v) => v ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v)) : '-';
           return [
             {{- range .Entity.Fields }}
             {{- if and (not (.IsFeatureField)) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
             {{- if .IsRelation }}
-            { label: '{{ humanize .NavigationName }}', html: (it) => it.{{ .Name }}Name || it.{{ .Name }} ? esc(it.{{ .Name }}Name || it.{{ .Name }}) : '&mdash;' },
+            { label: '{{ humanize .NavigationName | title }}', html: (it) => { const id = it.{{ .Name }}; if (!id) return ''; return '<a class="dc-badge b-neutral" style="text-decoration: none;" href="' + esc(self.fkHref('{{ .Name }}', id)) + '"><span class="dc-badge-dot"></span>' + esc(self.fkLabel(it, '{{ .Name }}')) + '</a>'; } },
             {{- else if .IsBoolean }}
-            { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} ? '<span class="z-label z-label-success">Yes</span>' : '<span class="z-label">No</span>' },
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-badge b-success"><span class="dc-badge-dot"></span>Yes</span>' : '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>No</span>' },
             {{- else if .IsArray }}
-            { label: '{{ humanize .Name }}', html: (it) => Array.isArray(it.{{ .Name }}) && it.{{ .Name }}.length ? it.{{ .Name }}.map(v => '<span class="z-label" style="margin: 2px;">' + esc(v) + '</span>').join('') : '&mdash;' },
+            { label: '{{ humanize .Name | title }}', html: (it) => Array.isArray(it.{{ .Name }}) && it.{{ .Name }}.length ? it.{{ .Name }}.map(v => '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>' + esc(v) + '</span>').join(' ') : '-' },
             {{- else if .IsJson }}
-            { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} ? '<pre style="margin:0; white-space:pre-wrap; word-break:break-word; background:var(--z-bg-muted); padding:0.5rem; border-radius:0.375rem; font-size:0.8rem;">' + esc(JSON.stringify(it.{{ .Name }}, null, 2)) + '</pre>' : '&mdash;' },
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<pre style="margin:0; white-space:pre-wrap; word-break:break-word; background:var(--dc-surface-2); padding:0.5rem; border-radius:var(--dc-radius); font-size:0.8rem;">' + esc(JSON.stringify(it.{{ .Name }}, null, 2)) + '</pre>' : '-' },
+            {{- else if eq (inputType .DatabaseType) "file" }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-mono">' + esc(it.{{ .Name }}) + '</span>' : '-' },
             {{- else }}
-            { label: '{{ humanize .Name }}', html: (it) => it.{{ .Name }} != null && it.{{ .Name }} !== '' ? esc(it.{{ .Name }}) : '&mdash;' },
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} != null && it.{{ .Name }} !== '' ? esc(it.{{ .Name }}) : '-' },
             {{- end }}
             {{- end }}
             {{- end }}
             {{- if .Entity.HasAudit }}
-            { label: 'Created', html: (it) => it.createdAt ? esc(new Date(it.createdAt).toLocaleString()) : '&mdash;' },
-            { label: 'Updated', html: (it) => it.updatedAt ? esc(new Date(it.updatedAt).toLocaleString()) : '&mdash;' },
+            { label: 'Created', html: (it) => it.createdAt ? esc(fd(it.createdAt)) : '-' },
+            { label: 'Updated', html: (it) => it.updatedAt ? esc(fd(it.updatedAt)) : '-' },
             {{- end }}
           ];
         },
@@ -140,19 +677,19 @@
             {{- range .Entity.Fields }}
             {{- if and (not (.IsFeatureField)) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
             {{- if .IsRelation }}
-            { label: '{{ humanize .NavigationName }}', val: (it) => it.{{ .Name }}Name || it.{{ .Name }} || '' },
+            { label: '{{ humanize .NavigationName | title }}', val: (it) => it.{{ .Name }} ? this.fkLabel(it, '{{ .Name }}') : '' },
             {{- else if .IsArray }}
-            { label: '{{ humanize .Name }}', val: (it) => Array.isArray(it.{{ .Name }}) ? it.{{ .Name }}.join('; ') : (it.{{ .Name }} ?? '') },
+            { label: '{{ humanize .Name | title }}', val: (it) => Array.isArray(it.{{ .Name }}) ? it.{{ .Name }}.join('; ') : (it.{{ .Name }} ?? '') },
             {{- else if .IsJson }}
-            { label: '{{ humanize .Name }}', val: (it) => it.{{ .Name }} ? JSON.stringify(it.{{ .Name }}) : '' },
+            { label: '{{ humanize .Name | title }}', val: (it) => it.{{ .Name }} ? JSON.stringify(it.{{ .Name }}) : '' },
             {{- else }}
-            { label: '{{ humanize .Name }}', val: (it) => it.{{ .Name }} ?? '' },
+            { label: '{{ humanize .Name | title }}', val: (it) => it.{{ .Name }} ?? '' },
             {{- end }}
             {{- end }}
             {{- end }}
             {{- if .Entity.HasAudit }}
-            { label: 'Created', val: (it) => it.createdAt ? new Date(it.createdAt).toLocaleString() : '' },
-            { label: 'Updated', val: (it) => it.updatedAt ? new Date(it.updatedAt).toLocaleString() : '' },
+            { label: 'Created', val: (it) => it.createdAt ? this.fmtDateTime(it.createdAt) : '' },
+            { label: 'Updated', val: (it) => it.updatedAt ? this.fmtDateTime(it.updatedAt) : '' },
             {{- end }}
           ];
           const csv = '\uFEFF' + cols.map(c => esc(c.label)).join(',') + '\n' + this.items.map(it => cols.map(c => esc(c.val(it))).join(',')).join('\n');
@@ -183,7 +720,7 @@
           {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
           {{- if .IsBoolean }}p['{{ .Name }}'] = !!this.form.{{ .Name }};
           {{- else if .IsArray }}p['{{ .Name }}'] = String(this.form.{{ .Name }} || '').split(',').map(s => s.trim()).filter(Boolean).map({{ if or (eq (.ArrayElementType) "int") (eq (.ArrayElementType) "bigint") (eq (.ArrayElementType) "float") (eq (.ArrayElementType) "decimal") }}Number{{ else if eq (.ArrayElementType) "boolean" }}v => v === 'true'{{ else }}s => s{{ end }});
-          {{- else if .IsJson }}try { p['{{ .Name }}'] = this.form.{{ .Name }} ? JSON.parse(this.form.{{ .Name }}) : null; } catch(e) { this.alert = { show: true, message: 'Invalid JSON for {{ humanize .Name }}', type: 'error' }; this.saving = false; return; }
+          {{- else if .IsJson }}try { p['{{ .Name }}'] = this.form.{{ .Name }} ? JSON.parse(this.form.{{ .Name }}) : null; } catch(e) { this.alert = { show: true, message: 'Invalid JSON for {{ humanize .Name | title }}', type: 'error' }; this.saving = false; return; }
           {{- else }}p['{{ .Name }}'] = this.form.{{ .Name }} || null;
           {{- end }}{{- end }}{{- end }}
           try {
@@ -205,164 +742,178 @@
       }));
     });
   </script>
-  <style>
-    .table-scroll-wrap {
-      position: relative;
-    }
-    .table-scroll-inner {
-      overflow-x: auto;
-      scroll-behavior: smooth;
-      scrollbar-width: thin;
-    }
-    .table-scroll-inner::-webkit-scrollbar { height: 6px; }
-    .table-scroll-inner::-webkit-scrollbar-track { background: var(--z-bg-muted); border-radius: 3px; }
-    .table-scroll-inner::-webkit-scrollbar-thumb { background: var(--z-border); border-radius: 3px; }
-    .scroll-arrows {
-      display: flex;
-      align-items: center;
-      gap: 0.375rem;
-      padding: 0.5rem 0;
-    }
-    .scroll-arrow {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 2rem;
-      height: 2rem;
-      border: 1px solid var(--z-border);
-      border-radius: 0.375rem;
-      background: var(--z-bg);
-      color: var(--z-muted-f);
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .scroll-arrow:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--z-bg-f) 8%, transparent);
-      color: var(--z-bg-f);
-      border-color: var(--z-primary);
-    }
-    .scroll-arrow:disabled {
-      opacity: 0.35;
-      cursor: not-allowed;
-    }
-    .scroll-info {
-      font-size: 0.75rem;
-      color: var(--z-muted-f);
-      min-width: 5rem;
-      text-align: center;
-    }
-    .table-toolbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 0.75rem;
-      padding: 0.75rem 1rem;
-      border-bottom: 1px solid var(--z-border);
-    }
-    .select-all {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      cursor: pointer;
-      font-size: 0.8125rem;
-      color: var(--z-muted-f);
-      white-space: nowrap;
-    }
-  </style>
 </head>
 <body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
-  <div x-data style="display: flex; min-height: 100vh;">
+  <div x-data style="display: flex; min-height: 100dvh;">
     {{ template "sidebar" (dict "Project" .Project "Active" .Entity.Name) }}
 
     <main class="main-content" x-data="entityList" x-init="init()">
-      <div class="page-header">
+      <header class="dc-cover dc-cover-row">
         <div>
-          <h1 class="page-title">{{ .Entity.NamePlural }}</h1>
-          <p class="page-subtitle">Manage {{ .Entity.Name | lowercase }}</p>
+          <h1 class="dc-cover-title">{{ humanize .Entity.NamePlural | title }}</h1>
+          <p class="dc-cover-id dc-mono">/api/{{ lower .Entity.NamePlural }}</p>
         </div>
         <button @click="openCreate()" class="z-button btn-primary">Create {{ .Entity.Name }}</button>
-      </div>
+      </header>
 
       {{ template "alert" . }}
 
-      <template x-if="loading">
-        <div class="data-card" style="padding: 3rem; text-align: center;">
-          <span style="color: var(--z-muted-f);">Loading...</span>
+      <template x-if="loading && !hasLoaded">
+        <div class="data-card" style="padding: 1rem; display: flex; flex-direction: column; gap: 8px;" aria-busy="true" aria-label="Loading rows">
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
         </div>
       </template>
 
-      <template x-if="!loading">
+      <template x-if="!loading && loadError && !hasLoaded">
+        <div class="dc-error" role="alert">
+          <span x-text="loadError"></span>
+          <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
+        </div>
+      </template>
+
+      <template x-if="hasLoaded">
         <div class="data-card">
-          <div class="table-toolbar">
-            <label class="select-all">
-              <input type="checkbox" :checked="allSelected()" @change="toggleAll()">
-              <span x-text="selectedIds.length ? selectedIds.length + ' selected' : 'Select all'"></span>
-            </label>
-            <div style="display: flex; gap: 0.5rem;">
-              <button @click="exportCsv()" class="z-button z-button-small btn-ghost" :disabled="!items.length" style="display: inline-flex; align-items: center; gap: 0.375rem;">
+          <template x-if="loadError">
+            <div class="dc-error" role="alert" style="margin: 12px 16px 0;">
+              <span x-text="loadError"></span>
+              <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
+            </div>
+          </template>
+          <div class="dc-toolbar">
+            <div x-show="selectedCount() === 0" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <label class="dc-search" style="width: 260px;">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+                <input type="search" placeholder="Search" aria-label="Search rows" x-model="search" @input.debounce.400ms="page = 1; load()">
+              </label>
+              <span x-cloak aria-live="polite" :style="loading && hasLoaded ? { visibility: 'visible' } : { visibility: 'hidden' }" style="color: var(--dc-text-3); font-size: 0.8125rem; white-space: nowrap;">Updating…</span>
+              {{- range $f := .Entity.Fields }}
+              {{- if and (not ($f.IsFeatureField)) (not $f.IsHidden) (not $f.IsArray) $f.IsEnum (not $f.IsRelation) }}
+              <span class="dc-section-label">{{ humanize $f.Name | title }}</span>
+              <button type="button" class="dc-fchip" :class="(filters['{{ $f.Name }}'] || '') === '' && 'active'" @click="setFilter('{{ $f.Name }}', '')">All</button>
+              {{- range $root.Project.EnumValues $f.EnumTypeName }}
+              <button type="button" class="dc-fchip" :class="filters['{{ $f.Name }}'] === '{{ .WireValue }}' && 'active'" @click="setFilter('{{ $f.Name }}', '{{ .WireValue }}')">{{ humanize .Name | lowercase | title }}</button>
+              {{- end }}
+              {{- end }}
+              {{- end }}
+              <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: 0.8125rem; color: var(--dc-text-2); white-space: nowrap;">
+                <input type="checkbox" :checked="allSelected()" @change="toggleAll()">
+                <span x-text="selectedIds.length ? selectedIds.length + ' selected' : 'Select page'"></span>
+              </label>
+            </div>
+            <div x-show="selectedCount() > 0" x-cloak style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span style="font-weight: 600; font-size: 0.875rem; white-space: nowrap;" x-text="selectedCount() + ' selected'">0 selected</span>
+              <button type="button" @click="bulkDelete()" class="z-button z-button-small z-button-danger" style="display: inline-flex; align-items: center; gap: 0.5rem;">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                Delete <span x-text="selectedCount()"></span> rows
+              </button>
+              <button type="button" @click="clearSelection()" class="z-button z-button-small btn-ghost">Clear selection</button>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <span style="color: var(--dc-text-3); font-size: 0.8125rem; white-space: nowrap;" x-text="totalCount + ' rows'"></span>
+              <button @click="exportCsv()" class="z-button z-button-small btn-ghost" :disabled="!items.length" style="display: inline-flex; align-items: center; gap: 0.5rem;">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 Export CSV
               </button>
-              <button @click="bulkDelete()" class="z-button z-button-small z-button-danger" :disabled="!selectedIds.length" style="display: inline-flex; align-items: center; gap: 0.375rem;">
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                Delete <span x-text="selectedIds.length"></span>
-              </button>
             </div>
           </div>
-          <div class="table-scroll-wrap">
-            <div class="scroll-arrows" style="padding: 0.5rem 1rem 0;">
-              <button class="scroll-arrow" @click="scrollLeft()" :disabled="scrollPos <= 0">
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
-              </button>
-              <span class="scroll-info" x-text="scrollMax > 0 ? Math.round((scrollPos / scrollMax) * 100) + '% scroll' : 'all visible'"></span>
-              <button class="scroll-arrow" @click="scrollRight()" :disabled="scrollPos >= scrollMax">
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-              </button>
+
+          <template x-if="items.length === 0">
+            <div class="dc-empty">
+              <div class="dc-empty-icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path><path d="M3 15h18"></path></svg>
+              </div>
+              <p class="dc-empty-title" x-text="search || hasFilters() ? 'No matching rows' : 'No rows yet'">No rows yet</p>
+              <p style="margin: 0 0 1rem;" x-text="search || hasFilters() ? 'Try a different search or clear the filters.' : 'Create the first {{ .Entity.Name | lowercase }} to see it here.'">Create the first {{ .Entity.Name | lowercase }} to see it here.</p>
+              <button type="button" class="z-button btn-primary" @click="openCreate()" x-show="!search && !hasFilters()">Create {{ .Entity.Name }}</button>
+              <button type="button" class="z-button btn-ghost" @click="clearFilters()" x-show="search || hasFilters()">Clear search and filters</button>
             </div>
-            <div x-ref="tableWrap" class="table-scroll-inner" @scroll="updateScroll()">
-              <table class="z-table z-table-hover z-table-divider" style="min-width: 100%;">
+          </template>
+
+          <template x-if="items.length > 0">
+            <div style="overflow-x: auto; width: 100%; transition: opacity 150ms ease-out;" :style="loading && hasLoaded ? { opacity: 0.55 } : { opacity: 1 }">
+              <table class="dc-table" style="width: 100%;">
                 <thead>
                   <tr>
-                    <th class="z-table-shrink"><input type="checkbox" :checked="allSelected()" @change="toggleAll()" style="cursor: pointer;"></th>
+                    <th><input type="checkbox" :checked="allSelected()" @change="toggleAll()" style="cursor: pointer;" aria-label="Select all rows on this page"></th>
                     {{- range .Entity.Fields }}
                     {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
+                    {{- $fname := .Name }}
+                    {{- $isSortable := false }}
+                    {{- range $root.Entity.SortableFields }}
+                    {{- if eq .Name $fname }}{{ $isSortable = true }}{{ end }}
+                    {{- end }}
                     {{- if .IsRelation }}
-                    <th>{{ .NavigationName }}</th>
+                    <th>{{ humanize .NavigationName | title }}</th>
+                    {{- else if $isSortable }}
+                    <th :aria-sort="sortField === '{{ $fname }}' ? (sortDir === 'desc' ? 'descending' : 'ascending') : 'none'"><button type="button" class="dc-ent-sort" @click="toggleSort('{{ $fname }}')" aria-label="Sort by {{ humanize $fname | title }}"><span>{{ humanize $fname | title }}</span><svg class="dc-ent-sort-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" :style="sortField === '{{ $fname }}' ? { opacity: 1, color: 'var(--dc-primary)', transform: sortDir === 'asc' ? 'rotate(180deg)' : 'rotate(0deg)' } : { opacity: 0.4, transform: 'rotate(0deg)' }"><polyline points="6 9 12 15 18 9"></polyline></svg></button></th>
                     {{- else }}
-                    <th>{{ humanize .Name }}</th>
+                    <th>{{ humanize .Name | title }}</th>
                     {{- end }}
                     {{- end }}{{- end }}
                     {{- if .Entity.HasAudit }}<th>Created</th><th>Updated</th>{{- end }}
-                    <th class="z-table-shrink" style="text-align: right; position: sticky; right: 0; background: var(--z-bg); z-index: 1;">Actions</th>
+                    <th style="text-align: right; position: sticky; right: 0; z-index: 1;">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <template x-if="items.length === 0">
-                    <tr><td colspan="99" class="text-center text-muted" style="padding: 3rem;">No records found</td></tr>
-                  </template>
                   <template x-for="item in items" :key="item.id || item.Id">
-                    <tr>
-                      <td class="z-table-shrink"><input type="checkbox" :checked="isSelected(item)" @change="toggleSelect(item)" style="cursor: pointer;"></td>
+                    <tr style="transition: background-color 150ms ease-out;" :style="focusedId && String(item.id ?? item.Id ?? '') === focusedId ? { backgroundColor: 'var(--dc-surface-2)' } : {}">
+                      <td><input type="checkbox" :checked="isSelected(item)" @change="toggleSelect(item)" style="cursor: pointer;"></td>
                       {{- range .Entity.Fields }}
                       {{- if and (not (.IsFeatureField)) (not .IsPrimary) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
+                      {{- $cellEditable := and (not .IsReadonly) (not .IsEnum) (not .IsJson) (not .IsArray) (ne .DatabaseType "file") (or .IsBoolean .IsDate .IsDateTime .IsNumeric .IsString .IsTextOnly) -}}
                       {{- if .IsRelation }}
-                      <td x-text="item.{{ .Name }}Name || item.{{ .Name }}"></td>
+                      <td>
+                        <template x-if="item.{{ .Name }}">
+                          <a class="dc-badge b-neutral" style="text-decoration: none;" :href="fkHref('{{ .Name }}', item.{{ .Name }})"><span class="dc-badge-dot"></span><span x-text="fkLabel(item, '{{ .Name }}')"></span></a>
+                        </template>
+                      </td>
+                      {{- else if and .IsBoolean $cellEditable }}
+                      <td class="dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="checkbox" class="dc-ent2-cell-input dc-ent2-cell-check" data-dc-ent2-input x-model="editingValue" @change="editingValue = $event.target.checked; saveCellEdit(item, '{{ .Name }}')" @blur="saveCellEdit(item, '{{ .Name }}')" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span class="dc-badge b-success" x-show="item.{{ .Name }}"><span class="dc-badge-dot"></span>Yes</span><span class="dc-badge b-neutral" x-show="!item.{{ .Name }}"><span class="dc-badge-dot"></span>No</span></template></td>
                       {{- else if .IsBoolean }}
-                      <td><span x-show="item.{{ .Name }}" class="z-label z-label-success">Yes</span><span x-show="!item.{{ .Name }}" class="z-label">No</span></td>
+                      <td><span class="dc-badge b-success" x-show="item.{{ .Name }}"><span class="dc-badge-dot"></span>Yes</span><span class="dc-badge b-neutral" x-show="!item.{{ .Name }}"><span class="dc-badge-dot"></span>No</span></td>
                       {{- else if .IsArray }}
                       <td x-text="Array.isArray(item.{{ .Name }}) ? item.{{ .Name }}.join(', ') : (item.{{ .Name }} ?? '')"></td>
                       {{- else if .IsJson }}
                       <td x-text="item.{{ .Name }} ? JSON.stringify(item.{{ .Name }}) : ''" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></td>
+                      {{- else if .IsEnum }}
+                      <td><span class="dc-badge" :class="badgeClass(item.{{ .Name }})"><span class="dc-badge-dot"></span><span x-text="item.{{ .Name }}"></span></span></td>
+                      {{- else if and .IsDate $cellEditable }}
+                      <td class="dc-mono dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="date" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="fmtDate(item.{{ .Name }})"></span></template></td>
+                      {{- else if .IsDate }}
+                      <td class="dc-mono" x-text="fmtDate(item.{{ .Name }})"></td>
+                      {{- else if and .IsDateTime $cellEditable }}
+                      <td class="dc-mono dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="datetime-local" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="fmtDateTime(item.{{ .Name }})"></span></template></td>
+                      {{- else if .IsDateTime }}
+                      <td class="dc-mono" x-text="fmtDateTime(item.{{ .Name }})"></td>
+                      {{- else if .IsUuid }}
+                      <td class="dc-mono" x-text="item.{{ .Name }}"></td>
+                      {{- else if and .IsNumeric $cellEditable }}
+                      <td class="num dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="number" step="any" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="item.{{ .Name }}"></span></template></td>
+                      {{- else if .IsNumeric }}
+                      <td class="num" x-text="item.{{ .Name }}"></td>
+                      {{- else if and (or .IsString .IsTextOnly) $cellEditable }}
+                      <td class="dc-ent2-cell" title="Double-click to edit" @dblclick="startCellEdit(item, '{{ .Name }}', $event)"><template x-if="isEditing(item, '{{ .Name }}')"><input type="text" class="dc-ent2-cell-input" data-dc-ent2-input x-model="editingValue" @keydown.enter.prevent="saveCellEdit(item, '{{ .Name }}')" @keydown.escape.prevent="cancelCellEdit()" @blur="saveCellEdit(item, '{{ .Name }}')" aria-label="Edit {{ humanize .Name | title }}"></template><template x-if="!isEditing(item, '{{ .Name }}')"><span x-text="item.{{ .Name }}"></span></template></td>
                       {{- else }}
                       <td x-text="item.{{ .Name }}"></td>
                       {{- end }}
                       {{- end }}{{- end }}
-                      {{- if .Entity.HasAudit }}<td x-text="item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '\u2014'"></td><td x-text="item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : '\u2014'"></td>{{- end }}
-                      <td style="text-align: right; position: sticky; right: 0; background: var(--z-bg); z-index: 1;">
-                        <div style="display: flex; gap: 0.375rem; justify-content: flex-end;">
-                          <button @click="openView(item)" class="z-button z-button-small btn-ghost">View</button>
-                          <button @click="openEdit(item)" class="z-button z-button-small btn-ghost">Edit</button>
-                          <button @click="remove(item)" class="z-button z-button-small z-button-danger">Delete</button>
+                      {{- if .Entity.HasAudit }}<td class="dc-mono" x-text="fmtDateTime(item.createdAt)"></td><td class="dc-mono" x-text="fmtDateTime(item.updatedAt)"></td>{{- end }}
+                      <td style="text-align: right; position: sticky; right: 0; background: var(--dc-surface); z-index: 1;">
+                        <div style="display: flex; gap: 0.375rem; justify-content: flex-end; align-items: center;">
+                          <button type="button" class="dc-icon-btn" @click="openView(item)" title="View" aria-label="View {{ .Entity.Name }}">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                          </button>
+                          <button type="button" @click="openEdit(item)" class="z-button z-button-small btn-ghost">Edit</button>
+                          <button type="button" class="dc-icon-btn" @click="duplicate(item)" :disabled="duplicatingId !== null && duplicatingId === (item.id ?? item.Id)" title="Duplicate" aria-label="Duplicate {{ .Entity.Name }}">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                          </button>
+                          <button type="button" class="dc-icon-btn dc-danger-text" @click="remove(item)" title="Delete" aria-label="Delete {{ .Entity.Name }}">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -370,20 +921,48 @@
                 </tbody>
               </table>
             </div>
-          </div>
+
+            <div class="dc-pager">
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <button type="button" class="dc-icon-btn" @click="page--; load()" :disabled="page <= 1" title="Previous page" aria-label="Previous page">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                </button>
+                <span style="display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; color: var(--dc-text-2);">Page
+                  <input class="dc-page-input" type="number" min="1" :max="totalPages()" x-model.number="pageInput" @keyup.enter="goToPage()" @blur="goToPage()" aria-label="Page number">
+                  of <span x-text="totalPages()"></span>
+                </span>
+                <button type="button" class="dc-icon-btn" @click="page++; load()" :disabled="page >= totalPages()" title="Next page" aria-label="Next page">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                </button>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.75rem;">
+                <span style="color: var(--dc-text-3); font-size: 0.8125rem;" x-text="totalCount + ' rows'"></span>
+                <label style="display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; color: var(--dc-text-2);">Rows per page
+                  <select class="dc-input" style="width: auto;" x-model.number="pageSize" @change="page = 1; load()" aria-label="Rows per page">
+                    {{- if and (ne $defaultPageSize 20) (ne $defaultPageSize 50) (ne $defaultPageSize 100) }}
+                    <option value="{{ $defaultPageSize }}" selected>{{ $defaultPageSize }}</option>
+                    {{- end }}
+                    <option value="20"{{ if eq $defaultPageSize 20 }} selected{{ end }}>20</option>
+                    <option value="50"{{ if eq $defaultPageSize 50 }} selected{{ end }}>50</option>
+                    <option value="100"{{ if eq $defaultPageSize 100 }} selected{{ end }}>100</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </template>
         </div>
       </template>
 
       <div class="z-modal" id="modal" data-z-modal>
-        <div class="z-modal-dialog z-modal-body" style="border-radius: 1rem;">
+        <div class="z-modal-dialog z-modal-body" style="border-radius: var(--dc-radius);">
           <div class="z-modal-header" style="padding: 1.5rem 1.5rem 0;">
-            <h2 class="z-modal-title" style="font-size: 1.125rem; font-weight: 650;" x-text="editingItem ? 'Edit {{ .Entity.Name }}' : 'Create {{ .Entity.Name }}'"></h2>
+            <h2 class="z-modal-title" style="font-size: 1.125rem; font-weight: 600;" x-text="editingItem ? 'Edit {{ .Entity.Name }}' : 'Create {{ .Entity.Name }}'"></h2>
             <button class="z-modal-close" type="button" @click="close()"></button>
           </div>
           <div class="z-modal-body" style="padding: 1.5rem;">
             <form @submit.prevent="save()" class="z-form-stacked">
               {{ template "formFields" . }}
-              <div style="display: flex; gap: 0.625rem; justify-content: flex-end; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--z-border);">
+              <div style="display: flex; gap: 0.625rem; justify-content: flex-end; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--dc-border);">
                 <button type="button" class="z-button btn-ghost" @click="close()">Cancel</button>
                 <button type="submit" class="z-button btn-primary" :disabled="saving">
                   <span x-show="saving">Saving...</span>
@@ -395,26 +974,95 @@
         </div>
       </div>
 
-      <div class="z-modal" id="viewModal" data-z-modal>
-        <div class="z-modal-dialog z-modal-body" style="border-radius: 1rem; max-width: 760px;">
-          <div class="z-modal-header" style="padding: 1.5rem 1.5rem 0;">
-            <h2 class="z-modal-title" style="font-size: 1.125rem; font-weight: 650;" x-text="viewItem ? (viewItem.name || viewItem.Name || viewItem.email || viewItem.title || viewItem.Title || viewItem.id || viewItem.Id) : ''"></h2>
-            <button class="z-modal-close" type="button" @click="closeView()"></button>
+      <template x-if="viewItem">
+        <div>
+          <div class="dc-ent2-drawer-backdrop" @click="closeView()"></div>
+          <aside class="dc-ent2-drawer" role="dialog" aria-modal="true" aria-label="Row details" @keydown.escape.window="closeView()">
+          <div class="dc-ent2-drawer-head">
+            <div style="min-width: 0;">
+              <h2 class="dc-ent2-drawer-title" x-text="viewItem ? '{{ .Entity.Name }} · ' + (viewItem.name || viewItem.Name || viewItem.email || viewItem.title || viewItem.Title || viewItem.id || viewItem.Id) : ''"></h2>
+              <p class="dc-mono" style="margin: 0.25rem 0 0; color: var(--dc-text-3);" x-text="viewItem ? (viewItem.id || viewItem.Id || '') : ''"></p>
+            </div>
+            <button type="button" class="dc-icon-btn" @click="closeView()" aria-label="Close details" title="Close">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+            </button>
           </div>
-          <div class="z-modal-body" style="padding: 1.5rem;">
-            <template x-if="viewItem">
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 2rem;">
-                <template x-for="def in viewDefs()" :key="def.label">
-                  <div>
-                    <div class="text-small text-muted" style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.25rem;" x-text="def.label"></div>
-                    <div x-html="def.html(viewItem)"></div>
+          <div>
+            <div class="dc-tabs dc-side-tabs" role="tablist" aria-label="Row details">
+              <button type="button" role="tab" :aria-selected="viewTab === 'details'" :class="viewTab === 'details' && 'active'" @click="viewTab = 'details'">Details</button>
+              <button type="button" role="tab" :aria-selected="viewTab === 'raw'" :class="viewTab === 'raw' && 'active'" @click="viewTab = 'raw'">Raw JSON</button>
+              <button type="button" role="tab" :aria-selected="viewTab === 'relations'" :class="viewTab === 'relations' && 'active'" @click="viewTab = 'relations'; loadViewRelations(viewItem)">Relations</button>
+            </div>
+            <div class="dc-side-panel">
+              <template x-if="viewTab === 'details' && viewItem">
+                <div>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem 2rem;">
+                    <template x-for="def in viewDefs()" :key="def.label">
+                      <div>
+                        <div class="dc-section-label" style="margin-bottom: 0.25rem;" x-text="def.label"></div>
+                        <div x-html="def.html(viewItem)"></div>
+                      </div>
+                    </template>
                   </div>
-                </template>
-              </div>
-            </template>
+                  <template x-for="ff in FILE_FIELDS" :key="ff.field">
+                    <template x-if="viewItem[ff.field]">
+                      <div class="dc-side-files">
+                        <div class="dc-side-file">
+                          <div class="dc-section-label" style="margin-bottom: 0.5rem;" x-text="ff.label"></div>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'image'">
+                            <img class="dc-side-file-img" :src="viewFiles[ff.field].url" :alt="ff.label" />
+                          </template>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'video'">
+                            <video class="dc-side-file-media" :src="viewFiles[ff.field].url" controls></video>
+                          </template>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'audio'">
+                            <audio class="dc-side-file-media" :src="viewFiles[ff.field].url" controls></audio>
+                          </template>
+                          <template x-if="viewFiles[ff.field] && viewFiles[ff.field].kind === 'file'">
+                            <div class="dc-side-file-card">
+                              <span class="dc-side-file-name" x-text="viewFiles[ff.field].fileName"></span>
+                              <a class="z-button z-button-small btn-ghost" :href="viewFiles[ff.field].url" :download="viewFiles[ff.field].fileName">Download</a>
+                            </div>
+                          </template>
+                          <template x-if="!viewFiles[ff.field]">
+                            <span class="dc-mono" x-text="viewItem[ff.field]"></span>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+                  </template>
+                </div>
+              </template>
+              <template x-if="viewTab === 'raw' && viewItem">
+                <pre class="dc-side-json" x-text="JSON.stringify(viewItem, null, 2)"></pre>
+              </template>
+              <template x-if="viewTab === 'relations' && viewItem">
+                <div>
+                  <template x-if="!INCOMING.length">
+                    <p class="dc-side-empty">No incoming relations</p>
+                  </template>
+                  <template x-for="inc in INCOMING" :key="inc.key">
+                    <div class="dc-side-rel-group">
+                      <div class="dc-section-label" style="margin-bottom: 0.5rem;" x-text="inc.sourceName + ' · ' + inc.field"></div>
+                      <template x-if="viewRelations[inc.key] && viewRelations[inc.key].length">
+                        <div class="dc-side-rel-list">
+                          <template x-for="row in viewRelations[inc.key]" :key="row.id">
+                            <a class="dc-badge b-neutral" style="text-decoration: none;" :href="inc.source + '.html?focus=' + encodeURIComponent(row.id)"><span class="dc-badge-dot"></span><span x-text="row.label"></span></a>
+                          </template>
+                        </div>
+                      </template>
+                      <template x-if="!viewRelations[inc.key] || !viewRelations[inc.key].length">
+                        <p class="dc-side-empty">No related rows</p>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
           </div>
+          </aside>
         </div>
-      </div>
+      </template>
     </main>
   </div>
   {{ template "scripts" }}

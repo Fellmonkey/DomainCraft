@@ -29,5 +29,37 @@ templates:
     when: hasAuth
 
   - for: project
+    source: templates/auth.html.tmpl
+    target: "admin/auth.html"
+
+  - for: project
+    source: templates/database.html.tmpl
+    target: "admin/database.html"
+
+  - for: project
+    source: templates/api.html.tmpl
+    target: "admin/api.html"
+
+  - for: project
+    source: templates/checks.html.tmpl
+    target: "admin/checks.html"
+
+  - for: project
+    source: templates/storage.html.tmpl
+    target: "admin/storage.html"
+
+  - for: project
+    source: templates/jobs.html.tmpl
+    target: "admin/jobs.html"
+
+  - for: project
+    source: templates/activity.html.tmpl
+    target: "admin/activity.html"
+
+  - for: project
+    source: templates/settings.html.tmpl
+    target: "admin/settings.html"
+
+  - for: project
     source: templates/docker-compose.override.yml.tmpl
     target: "docker-compose.override.yml"

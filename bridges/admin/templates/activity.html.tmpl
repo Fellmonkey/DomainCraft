@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "Activity - %s Console" (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-act-toolbar { gap: 12px; }
+    .dc-act-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .dc-act-live { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .dc-act-row { cursor: pointer; }
+    .dc-act-row-fresh { background: rgba(96, 106, 179, 0.12); }
+    .dc-act-record-link { display: block; color: var(--dc-text); text-decoration: none; }
+    .dc-act-record-label { display: block; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+    .dc-act-record-id { display: block; }
+    .dc-act-today { margin-left: 6px; }
+    .dc-act-note { margin: 12px 16px 0; font-size: 12.5px; color: var(--dc-warning); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .dc-act-caption { margin: 12px 16px 16px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-act-skel { margin: 12px 16px; height: 36px; }
+  </style>
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('activityPage', () => {
+        return {
+        activityEntities: [
+          {{- $firstAudit := true }}
+          {{- range .Project.Entities }}
+          {{- if .HasAudit }}
+          {{- if not $firstAudit }}, {{ end }}{{- $firstAudit = false }}
+          {{- $hasName := false }}{{ $hasTitle := false }}{{ $hasEmail := false }}{{ $hasSlug := false }}{{ $hasUpdatedBy := false }}{{ $hasCreatedBy := false }}
+          {{- range .Fields }}
+          {{- if eq .Name "name" }}{{ $hasName = true }}{{ end }}
+          {{- if eq .Name "title" }}{{ $hasTitle = true }}{{ end }}
+          {{- if eq .Name "email" }}{{ $hasEmail = true }}{{ end }}
+          {{- if eq .Name "slug" }}{{ $hasSlug = true }}{{ end }}
+          {{- if eq .Name "updatedBy" }}{{ $hasUpdatedBy = true }}{{ end }}
+          {{- if eq .Name "createdBy" }}{{ $hasCreatedBy = true }}{{ end }}
+          {{- end }}
+          {{- $labelField := "" -}}
+          {{- if $hasName }}{{ $labelField = "name" }}{{ else if $hasTitle }}{{ $labelField = "title" }}{{ else if $hasEmail }}{{ $labelField = "email" }}{{ else if $hasSlug }}{{ $labelField = "slug" }}{{ end -}}
+          {{- $byField := "" -}}
+          {{- if $hasUpdatedBy }}{{ $byField = "updatedBy" }}{{ else if $hasCreatedBy }}{{ $byField = "createdBy" }}{{ end -}}
+          { plural: '{{ lower .NamePlural }}', label: '{{ .NamePlural }}', labelField: {{ if $labelField }}'{{ $labelField }}'{{ else }}null{{ end }}, byField: {{ if $byField }}'{{ $byField }}'{{ else }}null{{ end }} }
+          {{- end }}
+          {{- end }}
+        ],
+        items: [], loading: true, loadError: false, partialError: false,
+        filterPlural: '', q: '', live: true, pageVisible: true,
+        _seen: {}, _timer: null,
+        apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        extractItems(data) {
+          if (Array.isArray(data)) return data;
+          if (data && Array.isArray(data.items)) return data.items;
+          if (data && Array.isArray(data.Items)) return data.Items;
+          return [];
+        },
+        authedFetch(url) {
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') return auth.api(url);
+          return fetch(url);
+        },
+        tsOf(row, field) {
+          const alt = field.charAt(0).toUpperCase() + field.slice(1);
+          const v = row[field] !== undefined ? row[field] : row[alt];
+          const t = v ? Date.parse(v) : NaN;
+          return isNaN(t) ? 0 : t;
+        },
+        fmtTime(ts) {
+          const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+          return fmt.format(new Date(ts));
+        },
+        isToday(ts) {
+          const now = new Date();
+          const d = new Date(ts);
+          return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+        },
+        shortId(id) {
+          const s = String(id === null || id === undefined ? '' : id);
+          return s.length > 8 ? s.slice(0, 8) + '…' : s;
+        },
+        rowLabel(row, labelField) {
+          const candidates = [labelField, 'name', 'title', 'email', 'slug'].filter(Boolean);
+          for (const c of candidates) {
+            const cap = c.charAt(0).toUpperCase() + c.slice(1);
+            let v = row[c];
+            if (v === null || v === undefined || v === '') v = row[cap];
+            if (v !== null && v !== undefined && v !== '') return String(v);
+          }
+          const id = row.id !== undefined ? row.id : row.Id;
+          return this.shortId(id);
+        },
+        rowBy(row, byField) {
+          if (!byField) return '';
+          const cap = byField.charAt(0).toUpperCase() + byField.slice(1);
+          let v = row[byField];
+          if (v === null || v === undefined || v === '') v = row[cap];
+          if (v === null || v === undefined || v === '') return '';
+          return String(v);
+        },
+        async fetchAuditRows(def) {
+          const base = this.apiBase.replace(/\/+$/, '');
+          const sorted = await this.authedFetch(base + '/' + def.plural + '?sort=-updatedAt&pageSize=20');
+          if (sorted && sorted.ok) return this.extractItems(await sorted.json());
+          const plain = await this.authedFetch(base + '/' + def.plural + '?pageSize=20');
+          if (plain && plain.ok) return this.extractItems(await plain.json());
+          return null;
+        },
+        async loadFeed() {
+          if (!this.activityEntities.length) { this.loading = false; return; }
+          this.loading = true;
+          const collected = [];
+          let successes = 0;
+          let failures = 0;
+          await Promise.all(this.activityEntities.map(async (def) => {
+            try {
+              const rows = await this.fetchAuditRows(def);
+              if (!rows) { failures++; return; }
+              successes++;
+              const sorted = rows.slice().sort((a, b) => this.tsOf(b, 'updatedAt') - this.tsOf(a, 'updatedAt')).slice(0, 20);
+              for (const row of sorted) {
+                const id = row.id !== undefined ? row.id : row.Id;
+                if (id === null || id === undefined) continue;
+                const updatedAt = this.tsOf(row, 'updatedAt');
+                if (!updatedAt) continue;
+                const idStr = String(id);
+                collected.push({
+                  key: def.plural + ':' + idStr + ':' + updatedAt,
+                  plural: def.plural,
+                  entityLabel: def.label,
+                  id: idStr,
+                  shortId: this.shortId(idStr),
+                  label: this.rowLabel(row, def.labelField),
+                  by: this.rowBy(row, def.byField),
+                  updatedAt: updatedAt,
+                  time: this.fmtTime(updatedAt),
+                  today: this.isToday(updatedAt),
+                  fresh: false
+                });
+              }
+            } catch (e) { failures++; }
+          }));
+          this.loading = false;
+          if (!successes) {
+            if (!this.items.length) { this.loadError = true; this.partialError = false; }
+            else { this.partialError = true; }
+            return;
+          }
+          this.loadError = false;
+          this.partialError = failures > 0;
+          collected.sort((a, b) => b.updatedAt - a.updatedAt);
+          const seenKeys = {};
+          const merged = [];
+          for (const item of collected) {
+            if (!seenKeys[item.key]) { seenKeys[item.key] = true; merged.push(item); }
+          }
+          const firstLoad = Object.keys(this._seen).length === 0;
+          const freshKeys = [];
+          for (const item of merged) {
+            if (!firstLoad && !this._seen[item.key]) { item.fresh = true; freshKeys.push(item.key); }
+            this._seen[item.key] = true;
+          }
+          this.items = merged;
+          if (freshKeys.length) {
+            setTimeout(() => {
+              this.items = this.items.map((i) => freshKeys.includes(i.key) ? Object.assign({}, i, { fresh: false }) : i);
+            }, 2000);
+          }
+        },
+        filteredItems() {
+          const needle = this.q.trim().toLowerCase();
+          return this.items.filter((item) => {
+            if (this.filterPlural && item.plural !== this.filterPlural) return false;
+            if (needle && item.label.toLowerCase().indexOf(needle) === -1) return false;
+            return true;
+          });
+        },
+        liveLabel() { return (this.live && this.pageVisible) ? 'Live' : 'Paused'; },
+        toggleLive() {
+          this.live = !this.live;
+          if (this.live && !document.hidden) this.loadFeed();
+        },
+        go(item) { window.location.href = item.plural + '.html?focus=' + encodeURIComponent(item.id); },
+        startPolling() {
+          this._timer = setInterval(() => { if (this.live && !document.hidden) this.loadFeed(); }, 30000);
+          document.addEventListener('visibilitychange', () => {
+            this.pageVisible = !document.hidden;
+            if (!document.hidden && this.live) this.loadFeed();
+          });
+        },
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+          this.pageVisible = !document.hidden;
+          if (!this.activityEntities.length) { this.loading = false; return; }
+          await this.loadFeed();
+          this.startPolling();
+        }
+        };
+      });
+    });
+  </script>
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "activity") }}
+    <main class="main-content" x-data="activityPage" x-init="init()">
+      <header class="dc-cover">
+        <div>
+          <h1 class="dc-cover-title">Activity</h1>
+          <p class="dc-cover-id">Latest row changes across audit entities</p>
+        </div>
+      </header>
+
+      <template x-if="!activityEntities.length">
+        <div class="data-card">
+          <div class="dc-empty">
+            <div class="dc-empty-icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            </div>
+            <p class="dc-empty-title">No audit entities</p>
+            <p style="margin: 0;">No entity in this domain enables the audit feature, so there are no row changes to list. Enable audit on an entity and regenerate.</p>
+          </div>
+        </div>
+      </template>
+
+      <div class="data-card" x-show="activityEntities.length" x-cloak>
+        <div class="dc-toolbar dc-act-toolbar">
+          <div class="dc-act-chips" role="group" aria-label="Filter by entity">
+            <button type="button" class="dc-fchip" :class="filterPlural === '' && 'active'" @click="filterPlural = ''">All</button>
+            <template x-for="def in activityEntities" :key="def.plural">
+              <button type="button" class="dc-fchip" :class="filterPlural === def.plural && 'active'" @click="filterPlural = def.plural" x-text="def.label"></button>
+            </template>
+          </div>
+          <label class="dc-search" style="width: 240px;">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+            <input type="text" placeholder="Filter by label" aria-label="Filter by label" x-model="q" autocomplete="off" />
+          </label>
+          <div class="dc-act-live">
+            <span class="dc-badge" :class="liveLabel() === 'Live' ? 'b-success' : 'b-neutral'"><span class="dc-badge-dot"></span><span x-text="liveLabel()"></span></span>
+            <button type="button" class="dc-fchip" :class="live && 'active'" @click="toggleLive()" aria-pressed="live">Live</button>
+          </div>
+        </div>
+
+        <div x-show="loading && !items.length" aria-hidden="true">
+          <div class="dc-skel-row dc-act-skel"></div>
+          <div class="dc-skel-row dc-act-skel"></div>
+          <div class="dc-skel-row dc-act-skel"></div>
+          <div class="dc-skel-row dc-act-skel"></div>
+          <div class="dc-skel-row dc-act-skel"></div>
+        </div>
+
+        <template x-if="loadError && !items.length">
+          <div class="dc-error" role="alert" style="margin: 16px;">
+            <span>Activity could not be loaded.</span>
+            <button type="button" class="z-button z-button-small btn-ghost" @click="loadFeed()">Retry</button>
+          </div>
+        </template>
+        <p class="dc-act-note" x-show="partialError && items.length">Some entities failed to refresh. <button type="button" class="z-button z-button-small btn-ghost" @click="loadFeed()">Retry</button></p>
+
+        <div style="overflow-x: auto;" x-show="filteredItems().length">
+          <table class="dc-table">
+            <thead>
+              <tr><th>Time</th><th>Entity</th><th>Record</th><th>Updated by</th></tr>
+            </thead>
+            <tbody>
+              <template x-for="item in filteredItems()" :key="item.key">
+                <tr class="dc-act-row" :class="item.fresh && 'dc-act-row-fresh'" @click="go(item)">
+                  <td class="dc-mono" x-text="item.time"></td>
+                  <td>
+                    <span class="dc-badge b-neutral" x-text="item.entityLabel"></span><template x-if="item.today"><span class="dc-badge b-primary dc-act-today">today</span></template>
+                  </td>
+                  <td>
+                    <a class="dc-act-record-link" :href="item.plural + '.html?focus=' + encodeURIComponent(item.id)" @click.stop="go(item)">
+                      <span class="dc-act-record-label" x-text="item.label"></span>
+                      <span class="dc-mono dc-act-record-id" x-text="item.shortId"></span>
+                    </a>
+                  </td>
+                  <td class="dc-mono" x-text="item.by || '-'"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <template x-if="!loading && !loadError && activityEntities.length && !filteredItems().length">
+          <div class="dc-empty">
+            <div class="dc-empty-icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            </div>
+            <p class="dc-empty-title" x-text="items.length ? 'No matching changes' : 'No changes yet'">No changes yet</p>
+            <p style="margin: 0;" x-text="items.length ? 'Try a different entity filter or label text.' : 'Updated rows in audit entities appear here.'">Updated rows in audit entities appear here.</p>
+          </div>
+        </template>
+
+        <p class="dc-act-caption" x-show="items.length">Row changes merged in the browser from the latest 20 updated rows of each audit entity. Refreshes every 30 seconds while Live is on and this page is visible.</p>
+      </div>
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>

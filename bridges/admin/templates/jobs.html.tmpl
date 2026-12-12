@@ -1,0 +1,105 @@
+{{- $hasES := false -}}
+{{- range .Project.Entities -}}
+{{- if .HasEventSourced -}}
+{{- $hasES = true -}}
+{{- end -}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "Jobs and Events - %s Console" (.Project.Name | pascalcase)) }}
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('jobsPage', () => ({
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+        }
+      }));
+    });
+  </script>
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "jobs") }}
+    <main class="main-content" x-data="jobsPage" x-init="init()">
+      <header class="dc-cover">
+        <div>
+          <h1 class="dc-cover-title">Jobs</h1>
+        </div>
+      </header>
+
+      {{- if .Project.HasJobs }}
+      <div class="data-card" style="margin-bottom: 1.5rem;">
+        <div style="overflow-x: auto;">
+          <table class="dc-table">
+            <thead>
+              <tr><th>Job</th><th>Type</th><th>Schedule</th></tr>
+            </thead>
+            <tbody>
+              {{- range .Project.Jobs }}
+              <tr>
+                <td class="dc-mono">{{ .Name }}</td>
+                <td>{{ if .Schedule }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>cron</span>{{ else if .OnEvent }}<span class="dc-badge b-primary"><span class="dc-badge-dot"></span>event</span>{{ else }}<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>none</span>{{ end }}</td>
+                <td class="dc-mono">{{ if .Schedule }}{{ .Schedule }}{{ else }}{{ .OnEvent }}{{ end }}</td>
+              </tr>
+              {{- end }}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {{- else }}
+      <div class="data-card" style="margin-bottom: 1.5rem;">
+        <div class="dc-empty">
+          <div class="dc-empty-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+          </div>
+          <p class="dc-empty-title">No jobs declared</p>
+          <p style="margin: 0;">This project declares no jobs in project.jobs. Add a job with a cron schedule or an on_event trigger and regenerate.</p>
+        </div>
+      </div>
+      {{- end }}
+
+      {{- if $hasES }}
+      <div class="data-card" style="padding: 1.5rem;">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;">
+          <span class="dc-badge b-success"><span class="dc-badge-dot"></span>at least once</span>
+          {{- if .Project.HasOutbox }}
+          <span class="dc-badge b-success"><span class="dc-badge-dot"></span>outbox</span>
+          {{- else }}
+          <span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>outbox off</span>
+          {{- end }}
+          <span class="dc-section-label">Event-sourced</span>
+          {{- range .Project.Entities }}
+          {{- if .HasEventSourced }}
+          <span class="dc-fchip">{{ .Name }}</span>
+          {{- end }}
+          {{- end }}
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.75rem;">
+          {{- range .Project.Entities }}
+          {{- if .HasEventSourced }}
+          <span class="dc-badge b-neutral dc-mono"><span class="dc-badge-dot"></span>{{ .Name }}Created</span>
+          <span class="dc-badge b-neutral dc-mono"><span class="dc-badge-dot"></span>{{ .Name }}Updated</span>
+          <span class="dc-badge b-neutral dc-mono"><span class="dc-badge-dot"></span>{{ .Name }}Deleted</span>
+          {{- end }}
+          {{- end }}
+        </div>
+      </div>
+      {{- else }}
+      <div class="data-card">
+        <div class="dc-empty">
+          <div class="dc-empty-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
+          </div>
+          <p class="dc-empty-title">No event-sourced entities</p>
+          <p style="margin: 0;">No entity in this domain declares the event_sourced feature, so no domain events are emitted.</p>
+        </div>
+      </div>
+      {{- end }}
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>

@@ -3,7 +3,13 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{{ . }}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/css/kit.min.css" />
+<meta name="theme-color" content="#606ab3" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#19191c" media="(prefers-color-scheme: dark)" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23606ab3'/%3E%3Cpath d='M16 6 25 16 16 26 7 16Z' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='6' r='1.7' fill='%23ffffff'/%3E%3Ccircle cx='25' cy='16' r='1.7' fill='%23ffffff'/%3E%3Ccircle cx='16' cy='26' r='1.7' fill='%23ffffff'/%3E%3Ccircle cx='7' cy='16' r='1.7' fill='%23ffffff'/%3E%3Ccircle cx='16' cy='16' r='2.4' fill='%23867001'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/css/kit.min.css" integrity="sha384-jR1rLtKjNpaq6wiBhnzLtPgIB8OG0jxCC9pqNGb96BI47qM925NOsQ3VPfG9Stpj" crossorigin="anonymous" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
 <script>
   const htmlElement = document.documentElement;
   const __Z_THEME__ = JSON.parse(localStorage.getItem("__Z_THEME__") || "{}");
@@ -12,219 +18,983 @@
   htmlElement.classList.add(__Z_THEME__.layout || "z-layout-small");
 </script>
 <style>
+  /* Style lock: DomainCraft-admin second pass. Brand palette kept
+     (primary #606ab3, accent #867001), shell mechanics from BaaS consoles:
+     48px topbar, 208px sidebar, tinted badges, 8px radius, two shadow tokens.
+     text-3 light is #62677d (darkened from #8a90a5, which failed contrast
+     on canvas and surface-2). See .tastemaker/style-lock.md. */
+  :root {
+    --dc-canvas: #eef1fa;
+    --dc-surface: #ffffff;
+    --dc-surface-2: #eceef7;
+    --dc-surface-3: #e2e6f3;
+    --dc-text: #181a23;
+    --dc-text-2: #3d4356;
+    --dc-text-3: #62677d;
+    --dc-border: #dfe3ee;
+    --dc-border-strong: #c9cede;
+    --dc-primary: #606ab3;
+    --dc-primary-hover: #525da6;
+    --dc-primary-active: #48539b;
+    --dc-primary-soft: #525da6;
+    --dc-accent: #867001;
+    --dc-success: #0a714f;
+    --dc-success-bg: rgba(16, 185, 129, 0.14);
+    --dc-warning: #7a4a00;
+    --dc-warning-bg: rgba(254, 124, 67, 0.16);
+    --dc-danger: #b31212;
+    --dc-danger-bg: rgba(255, 69, 58, 0.12);
+    --dc-sidebar: #181a23;
+    --dc-sidebar-text: #f6f8ff;
+    --dc-sidebar-muted: #b9bdd0;
+    --dc-shadow-card: 0 1px 2px rgba(24, 26, 35, 0.04), 0 4px 16px rgba(24, 26, 35, 0.04);
+    --dc-shadow-pop: 0 8px 24px rgba(24, 26, 35, 0.12), 0 0 0 1px var(--dc-border-strong);
+    --dc-radius: 8px;
+    --dc-radius-pill: 999px;
+    --dc-sidebar-w: 208px;
+    --dc-sidebar-w-collapsed: 56px;
+    --dc-topbar-h: 48px;
+    --dc-ease: cubic-bezier(0.23, 1, 0.32, 1);
+    --z-bg: #ffffff;
+    --z-bg-f: #181a23;
+    --z-bg-muted: #eef1fa;
+    --z-border: #dfe3ee;
+    --z-primary: #606ab3;
+    --z-primary-f: #ffffff;
+    --z-muted-f: #3d4356;
+    --z-color: #181a23;
+  }
+
+  html.dark {
+    --dc-canvas: #19191c;
+    --dc-surface: #1d1d21;
+    --dc-surface-2: #2d2d31;
+    --dc-surface-3: #3a3a40;
+    --dc-text: #f2f3f8;
+    --dc-text-2: #c3c7d4;
+    --dc-text-3: #a8aebf;
+    --dc-border: #2d2d31;
+    --dc-border-strong: #45454d;
+    --dc-primary: #606ab3;
+    --dc-primary-hover: #525da6;
+    --dc-primary-active: #48539b;
+    --dc-primary-soft: #aab3e8;
+    --dc-accent: #c8ab1a;
+    --dc-success: #3ecf9a;
+    --dc-success-bg: rgba(16, 185, 129, 0.14);
+    --dc-warning: #ffb26b;
+    --dc-warning-bg: rgba(254, 124, 67, 0.16);
+    --dc-danger: #ff857e;
+    --dc-danger-bg: rgba(255, 69, 58, 0.12);
+    --dc-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 16px rgba(0, 0, 0, 0.3);
+    --dc-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--dc-border-strong);
+    --z-bg: #1d1d21;
+    --z-bg-f: #f2f3f8;
+    --z-bg-muted: #19191c;
+    --z-border: #2d2d31;
+    --z-primary: #606ab3;
+    --z-primary-f: #ffffff;
+    --z-muted-f: #c3c7d4;
+    --z-color: #f2f3f8;
+  }
+
   [x-cloak] { display: none !important; }
 
-  .sidebar {
-    width: 260px;
-    min-height: 100vh;
-    border-right: 1px solid var(--z-border);
-    background: var(--z-bg);
+  body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 14px; }
+
+  :focus-visible { outline: 2px solid var(--dc-primary); outline-offset: 2px; }
+  .dc-sidebar :focus-visible, .sidebar :focus-visible { outline-offset: 1px; }
+
+  .dc-sidebar, .sidebar { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
+  .dc-sidebar::-webkit-scrollbar, .sidebar::-webkit-scrollbar { width: 8px; }
+  .dc-sidebar::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: var(--dc-radius); }
+  .main-content { scrollbar-width: thin; scrollbar-color: var(--dc-border-strong) transparent; }
+  .main-content::-webkit-scrollbar { width: 8px; }
+  .main-content::-webkit-scrollbar-thumb { background: var(--dc-border-strong); border-radius: var(--dc-radius); }
+
+  /* ---------- Shell: sidebar (dark in both themes) ---------- */
+  .dc-sidebar, .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--dc-sidebar-w);
+    z-index: 50;
     display: flex;
     flex-direction: column;
+    background: var(--dc-sidebar);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--dc-sidebar-text);
   }
 
   .sidebar-nav {
     flex: 1;
-    padding: 0.75rem;
+    padding: 12px 8px;
     overflow-y: auto;
   }
 
-  .sidebar-section {
-    margin-bottom: 1.25rem;
+  .dc-brand {
+    height: var(--dc-topbar-h);
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
 
-  .sidebar-section-title {
-    padding: 0.375rem 0.75rem;
-    font-size: 0.6875rem;
+  .dc-brand-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    text-decoration: none;
+    color: var(--dc-sidebar-text);
+  }
+
+  .dc-logo { width: 32px; height: 32px; flex: none; display: block; }
+
+  .dc-brand-name {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dc-brand-sub {
+    display: block;
+    font-size: 11px;
+    color: var(--dc-sidebar-muted);
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .dc-nav-label, .sidebar-section-title {
+    padding: 8px 8px 6px;
+    font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--z-muted-f);
-    opacity: 0.6;
+    letter-spacing: 0.08em;
+    color: var(--dc-sidebar-muted);
   }
 
-  .sidebar-link {
+  .dc-nav-sep {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.08);
+    margin: 12px 8px;
+  }
+
+  .dc-nav-item, .sidebar-link {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 0.625rem;
-    padding: 0.5rem 0.75rem;
-    color: var(--z-bg-f);
+    gap: 8px;
+    height: 32px;
+    padding: 0 8px;
+    margin-bottom: 2px;
+    border-radius: var(--dc-radius);
+    color: var(--dc-sidebar-text);
     text-decoration: none;
-    border-radius: 0.5rem;
-    font-size: 0.875rem;
-    font-weight: 450;
-    transition: all 0.15s ease;
-    margin-bottom: 0.125rem;
+    font-size: 14px;
+    font-weight: 400;
+    transition: background-color 180ms var(--dc-ease), color 180ms var(--dc-ease);
   }
 
-  .sidebar-link:hover {
-    background: color-mix(in srgb, var(--z-bg-f) 8%, transparent);
-    color: var(--z-bg-f);
-  }
+  .dc-nav-item svg, .sidebar-link svg { width: 16px; height: 16px; flex: none; }
 
-  .sidebar-link.active {
-    background: var(--z-primary);
-    color: var(--z-primary-f);
+  .dc-nav-item.active, .sidebar-link.active {
+    background: var(--dc-surface-2);
+    color: var(--dc-text);
     font-weight: 500;
   }
 
-  .sidebar-link.active:hover {
-    background: var(--z-primary);
-    color: var(--z-primary-f);
+  .dc-nav-item.active::before, .sidebar-link.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: var(--dc-radius-pill);
+    background: var(--dc-primary);
   }
 
-  .main-content {
-    flex: 1;
-    padding: 2rem;
-    min-height: 100vh;
-    background: var(--z-bg-muted);
-  }
+  html.dark .dc-nav-item.active::before, html.dark .sidebar-link.active::before { background: var(--dc-primary-soft); }
 
-  .page-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 1.75rem;
-  }
+  .dc-nav-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .page-title {
-    font-size: 1.5rem;
-    font-weight: 650;
-    letter-spacing: -0.02em;
-    margin: 0;
-    color: var(--z-color);
-  }
-
-  .page-subtitle {
-    margin: 0.25rem 0 0;
-    font-size: 0.875rem;
-    color: var(--z-muted-f);
-  }
-
-  .stat-card {
-    display: block;
-    padding: 1.25rem;
-    border: 1px solid var(--z-border);
-    border-radius: 0.75rem;
-    background: var(--z-bg);
-    text-decoration: none;
-    color: inherit;
-    transition: all 0.2s ease;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-  }
-
-  .stat-card:hover {
-    border-color: var(--z-primary);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-    transform: translateY(-1px);
-  }
-
-  .stat-card-title {
-    font-size: 1.25rem;
+  .dc-entity-initial {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--dc-radius);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--dc-sidebar-muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
     font-weight: 600;
-    margin-bottom: 0.25rem;
-    color: var(--z-color);
   }
 
-  .stat-card-desc {
-    font-size: 0.8125rem;
-    color: var(--z-muted-f);
+  .dc-nav-item.active .dc-entity-initial, .sidebar-link.active .dc-entity-initial {
+    background: rgba(96, 106, 179, 0.16);
+    color: var(--dc-primary-active);
   }
 
-  .data-card {
-    background: var(--z-bg);
-    border: 1px solid var(--z-border);
-    border-radius: 0.75rem;
+  html.dark .dc-nav-item.active .dc-entity-initial, html.dark .sidebar-link.active .dc-entity-initial { color: var(--dc-primary-soft); }
+
+  .dc-nav-count {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--dc-sidebar-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dc-sidebar-foot, .auth-footer { display: none; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-nav-item:hover, .sidebar-link:hover { background: rgba(255, 255, 255, 0.08); color: #ffffff; }
+    .dc-nav-item.active:hover, .sidebar-link.active:hover { background: var(--dc-surface-2); color: var(--dc-text); }
+  }
+
+  /* ---------- Shell: topbar ---------- */
+  .dc-topbar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: var(--dc-sidebar-w);
+    height: var(--dc-topbar-h);
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 16px;
+    background: var(--dc-surface);
+    border-bottom: 1px solid var(--dc-border-strong);
+    color: var(--dc-text);
+  }
+
+  .dc-crumb { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+  .dc-crumb-parent { color: var(--dc-text-3); }
+  .dc-crumb-sep { color: var(--dc-text-3); }
+  .dc-crumb-current { color: var(--dc-text); font-weight: 500; }
+
+  .dc-cmdk-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    flex: 0 1 320px;
+    min-width: 180px;
+    padding: 0 12px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius-pill);
+    background: var(--dc-surface-2);
+    color: var(--dc-text-3);
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 180ms var(--dc-ease), color 180ms var(--dc-ease);
+  }
+
+  .dc-cmdk-pill kbd {
+    margin-left: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--dc-text-2);
+    background: var(--dc-surface);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius-pill);
+    padding: 0 5px;
+    line-height: 18px;
+  }
+
+  .dc-topbar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+  .dc-icon-btn {
+    width: 32px;
+    height: 32px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: var(--dc-radius);
+    background: transparent;
+    color: var(--dc-text-2);
+    cursor: pointer;
+    transition: background-color 180ms var(--dc-ease), color 180ms var(--dc-ease);
+  }
+
+  .dc-icon-btn svg { width: 16px; height: 16px; }
+
+  .dc-nav-toggle { display: none; }
+
+  .dc-user-wrap { position: relative; }
+
+  .dc-user-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 8px 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--dc-radius-pill);
+    background: transparent;
+    color: var(--dc-text);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 180ms var(--dc-ease);
+  }
+
+  .dc-user-chip svg { width: 14px; height: 14px; flex: none; color: var(--dc-text-2); }
+
+  .dc-avatar {
+    width: 32px;
+    height: 32px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--dc-radius-pill);
+    background: var(--dc-primary);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  .dc-user-chip-text { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .dc-user-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    width: 248px;
+    padding: 8px;
+    background: var(--dc-surface);
+    border: 1px solid var(--dc-border-strong);
+    border-radius: var(--dc-radius);
+    box-shadow: var(--dc-shadow-pop);
+    z-index: 60;
+  }
+
+  .dc-user-menu-head { display: flex; align-items: center; gap: 10px; padding: 8px; border-bottom: 1px solid var(--dc-border); margin-bottom: 8px; }
+  .dc-user-menu-email { margin: 0; font-size: 13px; font-weight: 500; color: var(--dc-text); word-break: break-all; }
+  .dc-user-menu-role { margin: 2px 0 0; font-size: 12px; color: var(--dc-text-2); }
+
+  .dc-user-menu-action {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--dc-radius);
+    background: transparent;
+    color: var(--dc-danger);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 180ms var(--dc-ease);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-cmdk-pill:hover { border-color: var(--dc-border-strong); }
+    .dc-icon-btn:hover { background: var(--dc-surface-2); color: var(--dc-text); }
+    .dc-user-chip:hover { background: var(--dc-surface-2); }
+    .dc-user-menu-action:hover { background: var(--dc-surface-2); }
+  }
+
+  /* ---------- Command palette ---------- */
+  .dc-cmdk { position: fixed; inset: 0; z-index: 100; }
+  .dc-cmdk-backdrop { position: absolute; inset: 0; background: rgba(24, 26, 35, 0.45); }
+  .dc-cmdk-panel {
+    position: relative;
+    width: min(560px, calc(100vw - 32px));
+    margin: 12vh auto 0;
+    background: var(--dc-surface);
+    border: 1px solid var(--dc-border-strong);
+    border-radius: var(--dc-radius);
+    box-shadow: var(--dc-shadow-pop);
     overflow: hidden;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
   }
-
-  .auth-footer {
-    padding: 1rem;
-    border-top: 1px solid var(--z-border);
+  .dc-cmdk-input {
+    width: 100%;
+    height: 48px;
+    padding: 0 16px;
+    border: 0;
+    border-bottom: 1px solid var(--dc-border);
+    background: transparent;
+    color: var(--dc-text);
+    font-size: 14px;
   }
-
-  .theme-toggle {
+  .dc-cmdk-input:focus { outline: none; border-bottom-color: var(--dc-primary); }
+  .dc-cmdk-list { max-height: 320px; overflow-y: auto; padding: 8px; }
+  .dc-cmdk-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.625rem 0.75rem;
-    margin: 0 0.75rem 0.5rem;
-    border-radius: 0.5rem;
-    font-size: 0.8125rem;
-    color: var(--z-muted-f);
+    gap: 16px;
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--dc-radius);
+    background: transparent;
+    color: var(--dc-text);
+    font-size: 14px;
+    text-align: left;
     cursor: pointer;
-    transition: all 0.15s ease;
+  }
+  .dc-cmdk-item.active { background: var(--dc-surface-2); }
+  .dc-cmdk-group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dc-text-3); }
+  .dc-cmdk-section { padding: 10px 12px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dc-text-3); }
+  .dc-cmdk-list > div:first-of-type > .dc-cmdk-section { padding-top: 4px; }
+  .dc-cmdk-main { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+  .dc-cmdk-chip {
+    width: 20px; height: 20px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface-2);
+    color: var(--dc-text-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; font-weight: 600;
+  }
+  .dc-cmdk-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dc-cmdk-path {
+    min-width: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; color: var(--dc-text-3);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-width: 180px;
+  }
+  .dc-cmdk-badge { flex: none; font-size: 12px; color: var(--dc-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dc-cmdk-time { flex: none; font-size: 12px; color: var(--dc-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dc-cmdk-recgroup { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px 2px; font-size: 12px; font-weight: 600; color: var(--dc-text-2); }
+  .dc-shortcuts-panel { max-width: 420px; }
+  .dc-shortcuts { padding: 4px 8px 16px; }
+  .dc-shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 7px 12px; font-size: 13px; color: var(--dc-text-2); }
+  .dc-shortcut-keys { display: flex; gap: 4px; flex: none; }
+  .dc-cmdk-kbd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--dc-text-2);
+    background: var(--dc-surface-2);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    padding: 0 6px;
+    line-height: 18px;
   }
 
-  .theme-toggle:hover {
-    background: color-mix(in srgb, var(--z-bg-f) 8%, transparent);
-    color: var(--z-bg-f);
+  @media (hover: hover) and (pointer: fine) {
+    .dc-cmdk-item:hover { background: var(--dc-surface-2); }
   }
 
-  .btn-primary {
-    background: var(--z-primary);
-    color: var(--z-primary-f);
-    border: none;
+  .dc-cmdk-empty { margin: 0; padding: 24px; text-align: center; font-size: 13px; color: var(--dc-text-2); }
+  .dc-cmdk-foot { border-top: 1px solid var(--dc-border); padding: 8px 16px; font-size: 12px; color: var(--dc-text-3); }
+
+  /* ---------- Main column ---------- */
+  .main-content {
+    margin-left: var(--dc-sidebar-w);
+    flex: 1 1 0%;
+    min-width: 0;
+    box-sizing: border-box;
+    min-height: 100dvh;
+    padding: calc(var(--dc-topbar-h) + 24px) 32px 48px;
+    background: var(--dc-canvas);
+    color: var(--dc-text);
+  }
+
+  .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+
+  .dc-h1, .page-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    color: var(--dc-text);
+  }
+
+  .page-subtitle { margin: 4px 0 0; font-size: 13px; color: var(--dc-text-2); }
+
+  .dc-section-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--dc-text-3);
+  }
+
+  .dc-card-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--dc-text); }
+
+  .dc-breadcrumb { margin: 0 0 6px; font-size: 13px; color: var(--dc-text-3); }
+  .dc-hint { font-size: 13px; color: var(--dc-text-2); max-width: 65ch; }
+
+  .dc-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    color: var(--dc-text-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* ---------- Cover, tabs, toolbar ---------- */
+  .dc-cover {
+    background: var(--dc-surface);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    box-shadow: var(--dc-shadow-card);
+    padding: 20px 24px;
+    margin-bottom: 24px;
+    color: var(--dc-text);
+  }
+  .dc-cover-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--dc-text); }
+  .dc-cover-id { margin: 4px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--dc-text-2); font-variant-numeric: tabular-nums; }
+  .dc-cover-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .dc-table .num { font-variant-numeric: tabular-nums; }
+
+  .dc-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--dc-border); }
+  .dc-tabs a, .dc-tabs button {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--dc-text-2);
+    font-size: 13px;
     font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .dc-tabs .active, .dc-tabs [aria-current="page"] { color: var(--dc-text); border-bottom-color: var(--dc-primary); }
+
+  /* ---------- Side panel (detail view tabs) ---------- */
+  .dc-side-tabs { margin-bottom: 16px; }
+  .dc-side-panel { min-height: 120px; }
+  .dc-side-json {
+    margin: 0;
+    max-height: 420px;
+    overflow: auto;
+    background: var(--dc-surface-2);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.5;
+    white-space: pre;
+  }
+  .dc-side-files { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+  .dc-side-file {
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface);
+    padding: 12px;
+  }
+  .dc-side-file-img { display: block; max-width: 100%; max-height: 320px; border-radius: var(--dc-radius); }
+  .dc-side-file-media { display: block; width: 100%; max-width: 100%; max-height: 320px; }
+  .dc-side-file-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .dc-side-file-name { font-size: 13px; color: var(--dc-text); overflow-wrap: anywhere; }
+  .dc-side-rel-group { margin-bottom: 16px; }
+  .dc-side-rel-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dc-side-empty { margin: 0; color: var(--dc-text-3); font-size: 13px; }
+
+  .dc-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--dc-border);
+    background: var(--dc-surface);
   }
 
-  .btn-primary:hover {
-    opacity: 0.9;
+  .dc-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius-pill);
+    background: var(--dc-surface);
+    color: var(--dc-text-2);
   }
+  .dc-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--dc-text); font-size: 13px; }
+  .dc-search input:focus { outline: none; }
+
+  .dc-fchip {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius-pill);
+    background: var(--dc-surface);
+    color: var(--dc-text-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 180ms var(--dc-ease), color 180ms var(--dc-ease), border-color 180ms var(--dc-ease);
+  }
+  .dc-fchip.active { background: var(--dc-primary); border-color: var(--dc-primary); color: #ffffff; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-fchip:hover { border-color: var(--dc-border-strong); }
+    .dc-fchip.active:hover { border-color: var(--dc-primary); }
+    .dc-dropzone:hover { border-color: var(--dc-primary); }
+  }
+
+  /* ---------- Table ---------- */
+  .dc-table { width: 100%; box-sizing: border-box; border-collapse: collapse; font-size: 13px; color: var(--dc-text); }
+  .dc-table th {
+    height: 36px;
+    padding: 0 16px;
+    background: var(--dc-surface-2);
+    border-bottom: 1px solid var(--dc-border);
+    color: var(--dc-text-3);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    text-align: left;
+  }
+  .dc-table td { height: 36px; padding: 0 16px; border-bottom: 1px solid var(--dc-border); color: var(--dc-text-2); }
+  @media (hover: hover) and (pointer: fine) {
+    .dc-table tbody tr:hover { background: var(--dc-surface-2); }
+  }
+
+  .dc-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--dc-border); font-size: 13px; color: var(--dc-text-2); }
+  .dc-page-input {
+    width: 56px;
+    height: 32px;
+    padding: 0 8px;
+    border: 1px solid var(--dc-border-strong);
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface);
+    color: var(--dc-text);
+    font-size: 13px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .dc-page-input:focus { outline: none; border-color: var(--dc-primary); box-shadow: 0 0 0 3px rgba(96, 106, 179, 0.16); }
+
+  /* ---------- Badges ---------- */
+  .dc-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius-pill);
+    background: var(--dc-surface-2);
+    color: var(--dc-text-2);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .dc-badge-dot { width: 6px; height: 6px; flex: none; border-radius: var(--dc-radius-pill); background: currentColor; }
+  .dc-badge.b-success, .dc-badge.dc-badge-success { background: var(--dc-success-bg); color: var(--dc-success); border-color: transparent; }
+  .dc-badge.b-warning, .dc-badge.dc-badge-warning { background: var(--dc-warning-bg); color: var(--dc-warning); border-color: transparent; }
+  .dc-badge.b-danger, .dc-badge.dc-badge-danger { background: var(--dc-danger-bg); color: var(--dc-danger); border-color: transparent; }
+  .dc-badge.b-neutral, .dc-badge.dc-badge-info { background: var(--dc-surface-2); color: var(--dc-text-2); border-color: var(--dc-border); }
+  .dc-badge.b-primary, .dc-badge.dc-badge-primary {
+    background: rgba(96, 106, 179, 0.12);
+    color: var(--dc-primary-soft);
+    border-color: rgba(96, 106, 179, 0.35);
+  }
+
+  /* ---------- Skeletons and empty states ---------- */
+  .dc-skel-row { height: 36px; border-radius: var(--dc-radius); background: var(--dc-surface-2); }
+  .dc-skeleton { border-radius: var(--dc-radius); background: var(--dc-surface-2); }
+
+  .dc-empty { padding: 48px 24px; text-align: center; color: var(--dc-text-2); }
+  .dc-empty-icon {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface-2);
+    color: var(--dc-primary-soft);
+  }
+  .dc-empty-icon svg { width: 18px; height: 18px; }
+  .dc-empty-title { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--dc-text); }
+
+  .dc-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    margin-bottom: 24px;
+    border-radius: var(--dc-radius);
+    background: var(--dc-danger-bg);
+    color: var(--dc-danger);
+    font-size: 14px;
+  }
+
+  /* ---------- Forms ---------- */
+  .dc-label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 500; color: var(--dc-text); }
+
+  .dc-input {
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--dc-border-strong);
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface);
+    color: var(--dc-text);
+    font-size: 14px;
+    transition: border-color 180ms var(--dc-ease);
+  }
+  textarea.dc-input { height: auto; padding: 8px 12px; }
+  .dc-input:focus { outline: none; border-color: var(--dc-primary); box-shadow: 0 0 0 3px rgba(96, 106, 179, 0.16); }
+  .dc-input:focus-visible { outline: none; border-color: var(--dc-primary); box-shadow: 0 0 0 3px rgba(96, 106, 179, 0.16); }
+
+  .dc-dropzone {
+    cursor: pointer;
+    padding: 32px 16px;
+    border: 1.5px dashed var(--dc-border-strong);
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface-2);
+    color: var(--dc-text-2);
+    font-size: 13px;
+    text-align: center;
+    transition: border-color 180ms var(--dc-ease);
+  }
+
+  /* ---------- Cards and stats ---------- */
+  .data-card {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--dc-surface);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    color: var(--dc-text);
+    overflow: hidden;
+  }
+
+  .dc-stat-card, .stat-card {
+    display: block;
+    padding: 20px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface);
+    color: var(--dc-text);
+    text-decoration: none;
+    transition: border-color 180ms var(--dc-ease), transform 180ms var(--dc-ease), color 180ms var(--dc-ease);
+  }
+
+  .dc-stat-icon {
+    width: 32px;
+    height: 32px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface-2);
+    color: var(--dc-primary-soft);
+  }
+  .dc-stat-icon svg { width: 16px; height: 16px; }
+
+  .dc-stat-num {
+    display: block;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    color: var(--dc-text);
+  }
+
+  .stat-card-title { font-size: 13px; font-weight: 600; color: var(--dc-text-2); margin-bottom: 4px; }
+  .stat-card-desc { font-size: 12.5px; color: var(--dc-text-3); }
+  .stat-card-count { font-size: 28px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--dc-text); line-height: 1.2; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-stat-card:hover, .stat-card:hover {
+      border-color: var(--dc-border-strong);
+      box-shadow: var(--dc-shadow-card);
+      transform: translateY(-1px);
+    }
+  }
+
+  /* ---------- Buttons (kit classes kept for page templates) ---------- */
+  .btn-primary {
+    background: var(--dc-primary);
+    color: #ffffff;
+    border: 1px solid var(--dc-primary);
+    font-weight: 500;
+    transition: background-color 180ms var(--dc-ease), border-color 180ms var(--dc-ease), color 180ms var(--dc-ease);
+  }
+  .btn-primary:active { background: var(--dc-primary-active); border-color: var(--dc-primary-active); }
 
   .btn-ghost {
     background: transparent;
-    color: var(--z-muted-f);
-    border: 1px solid var(--z-border);
+    color: var(--dc-text-2);
+    border: 1px solid var(--dc-border);
+    transition: background-color 180ms var(--dc-ease), color 180ms var(--dc-ease), border-color 180ms var(--dc-ease);
   }
 
-  .btn-ghost:hover {
-    background: color-mix(in srgb, var(--z-bg-f) 8%, transparent);
-    color: var(--z-bg-f);
+  @media (hover: hover) and (pointer: fine) {
+    .btn-primary:hover { background: var(--dc-primary-hover); border-color: var(--dc-primary-hover); }
+    .btn-ghost:hover { background: var(--dc-surface-2); color: var(--dc-text); }
   }
 
+  .dc-danger-text { color: var(--dc-danger); }
+
+  /* ---------- Login / register ---------- */
   .login-card {
     width: 100%;
     max-width: 420px;
-    padding: 2.5rem;
-    border: 1px solid var(--z-border);
-    border-radius: 1rem;
-    background: var(--z-bg);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.06);
+    padding: 32px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius);
+    background: var(--dc-surface);
+    color: var(--dc-text);
+    box-shadow: var(--dc-shadow-card);
+  }
+  .dc-auth-mark { display: flex; justify-content: center; margin-bottom: 16px; }
+  .dc-auth-head { text-align: center; margin-bottom: 32px; }
+  .dc-auth-sub { margin: 6px 0 0; font-size: 13px; color: var(--dc-text-2); }
+
+  /* ---------- Responsive shell ---------- */
+  @media (max-width: 1024px) {
+    .dc-sidebar, .sidebar { width: var(--dc-sidebar-w-collapsed); }
+    .dc-topbar { left: var(--dc-sidebar-w-collapsed); }
+    .main-content { margin-left: var(--dc-sidebar-w-collapsed); padding-right: 24px; padding-left: 24px; }
+    .dc-brand { justify-content: center; padding: 0; }
+    .dc-brand-name, .dc-brand-sub, .dc-nav-label, .sidebar-section-title, .dc-nav-text, .dc-nav-count { display: none; }
+    .dc-nav-item, .sidebar-link { justify-content: center; padding: 0; }
+    .dc-cmdk-pill { min-width: 0; }
+  }
+
+  @media (max-width: 640px) {
+    .dc-sidebar, .sidebar {
+      width: var(--dc-sidebar-w);
+      transform: translateX(-100%);
+      transition: transform 180ms var(--dc-ease);
+    }
+    .dc-sidebar.open, .sidebar.open { transform: none; box-shadow: var(--dc-shadow-pop); }
+    .dc-topbar { left: 0; gap: 8px; padding: 0 8px; }
+    .main-content { margin-left: 0; padding: calc(var(--dc-topbar-h) + 16px) 16px 40px; }
+    .dc-nav-toggle { display: inline-flex; }
+    .dc-brand { justify-content: flex-start; padding: 0 12px; }
+    .dc-brand-name, .dc-brand-sub, .dc-nav-label, .sidebar-section-title, .dc-nav-text { display: block; }
+    .dc-nav-item, .sidebar-link { justify-content: flex-start; padding: 0 8px; }
+    .dc-crumb-parent, .dc-crumb-sep { display: none; }
+    .dc-cmdk-pill { flex: 1 1 auto; }
+    .dc-user-chip-text { display: none; }
+    .dc-sidebar-foot, .auth-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .dc-sidebar-foot .dc-icon-btn, .auth-footer .dc-icon-btn { color: var(--dc-sidebar-text); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: opacity 120ms ease-out !important; }
+    @media (hover: hover) and (pointer: fine) {
+      .dc-stat-card:hover, .stat-card:hover { transform: none; }
+    }
   }
 </style>
-<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.15.12/dist/cdn.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.15.12/dist/cdn.min.js" integrity="sha384-pb6hrQvo4s23cEUFtj0CZkzGE3jyK3pj26RIupXXxhSrrcUA/Cn0lZgcCrGH0t6L" crossorigin="anonymous"></script>
 <script>
   document.addEventListener('alpine:init', () => {
+    try { localStorage.removeItem('jwt_token'); } catch (e) {}
     Alpine.store('auth', {
-      token: localStorage.getItem('jwt_token') || null,
+      _token: null,
+      _pendingToken: {},
+      _refreshPromise: null,
+      refreshUrl: window.__DC_REFRESH_URL__ || null,
+      logoutUrl: window.__DC_LOGOUT_URL__ || null,
+
+      // The access token lives in memory only. While the silent refresh is
+      // in flight, token reads as a pending marker so page guards let the
+      // page through; api() awaits the refresh before sending.
+      get token() {
+        return this._token || (this._refreshPromise ? this._pendingToken : null);
+      },
 
       get isLoggedIn() {
         return !!this.token;
       },
 
       login(token) {
-        this.token = token;
-        localStorage.setItem('jwt_token', token);
+        this._token = token;
+        this._refreshPromise = null;
         window.location.href = 'index.html';
       },
 
-      logout() {
-        this.token = null;
-        localStorage.removeItem('jwt_token');
+      async logout() {
+        this._token = null;
+        this._refreshPromise = null;
+        try { localStorage.removeItem('jwt_token'); } catch (e) {}
+        if (this.logoutUrl) {
+          try { await fetch(this.logoutUrl, { method: 'POST', credentials: 'include' }); } catch (e) {}
+        }
         window.location.href = 'login.html';
       },
 
+      async refreshAccess() {
+        if (!this.refreshUrl) return false;
+        if (this._refreshPromise) return this._refreshPromise;
+        const refreshPromise = (async () => {
+          try {
+            const r = await fetch(this.refreshUrl, { method: 'POST', credentials: 'include' });
+            if (!r.ok) return false;
+            const d = await r.json().catch(() => ({}));
+            const token = d.token || d.accessToken;
+            if (!token) return false;
+            this._token = token;
+            return true;
+          } catch (e) { return false; }
+        })();
+        this._refreshPromise = refreshPromise;
+        try { return await refreshPromise; }
+        finally { if (this._refreshPromise === refreshPromise) this._refreshPromise = null; }
+      },
+
+      async ensureToken() {
+        if (this._token) return true;
+        return this.refreshAccess();
+      },
+
       async api(url, options = {}) {
-        if (!this.token) { this.logout(); return null; }
-        options.headers = { ...options.headers, 'Authorization': `Bearer ${this.token}` };
-        // FormData bodies need their own multipart Content-Type (with the
-        // boundary) — setting application/json here would break the upload.
-        if (!(options.body instanceof FormData)) {
-          options.headers['Content-Type'] = 'application/json';
+        if (!this._token && !(await this.ensureToken())) { this.logout(); return null; }
+        const send = () => {
+          const opts = { ...options, headers: { ...options.headers, 'Authorization': `Bearer ${this._token}` } };
+          // FormData bodies need their own multipart Content-Type (with the
+          // boundary): setting application/json here would break the upload.
+          if (!(opts.body instanceof FormData)) {
+            opts.headers['Content-Type'] = 'application/json';
+          }
+          return fetch(url, opts);
+        };
+        let response = await send();
+        if (response.status === 401 && await this.refreshAccess()) {
+          response = await send();
         }
-        const response = await fetch(url, options);
         if (response.status === 401) { this.logout(); return null; }
         return response;
       },
@@ -233,6 +1003,10 @@
         return this.api(url, { method: 'POST', body: formData });
       }
     });
+
+    // Silent boot refresh: a valid refresh cookie restores the access token
+    // before page guards settle the session. No-op without a refresh endpoint.
+    Alpine.store('auth').ensureToken();
 
     Alpine.store('theme', {
       mode: localStorage.getItem('__Z_THEME__')
@@ -252,72 +1026,531 @@
         localStorage.setItem('__Z_THEME__', JSON.stringify(saved));
       }
     });
+
+    Alpine.store('nav', { open: false });
+
+    Alpine.store('session', {
+      me: null,
+      _pending: null,
+      async load(url) {
+        if (this.me || this._pending) return this._pending;
+        if (!Alpine.store('auth').token) return null;
+        this._pending = (async () => {
+          try {
+            const r = await Alpine.store('auth').api(url);
+            if (r && r.ok) this.me = await r.json();
+          } catch (e) {}
+        })();
+        return this._pending;
+      },
+      email() { return (this.me && (this.me.email || this.me.Email)) || ''; },
+      role() {
+        if (!this.me) return '';
+        return this.me.role || this.me.Role || (Array.isArray(this.me.roles) ? (this.me.roles[0] || '') : '') || '';
+      },
+      initials() {
+        const s = (this.me && (this.me.name || this.me.Name || this.me.email || this.me.Email)) || '';
+        const parts = s.trim().split(/[\s@.]+/).filter(Boolean);
+        if (!parts.length) return '?';
+        return parts.slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join('');
+      }
+    });
   });
 </script>
-<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/hwc/core.iife.js" type="module"></script>
+<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/hwc/core.iife.js" type="module" integrity="sha384-APypQeLls6ydOyEg7T0P81/z1TdTgSnAgfgWOk4kIKEUJ0DZvuJrnFwuyva9i9KE" crossorigin="anonymous"></script>
 
 {{ end }}
 
 {{/* ==================== Scripts ==================== */}}
 {{ define "scripts" }}
-<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/uikit.min.js"></script>
-<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/runtime.iife.js" type="module"></script>
-<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/hwc/icon.iife.js" type="module"></script>
-<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/hwc/components.iife.js" type="module"></script>
+<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/uikit.min.js" integrity="sha384-3E4k9RevF9SRSBGQ/OU0cMWQ2hTpdAEbLbKX+BRR138lRIz3XZ4qX8D41N4dZJJZ" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/runtime.iife.js" type="module" integrity="sha384-DDL86QdKgQnksIl9sUrfgvWsLL0CEhalaBnH6irgvtnxu1a/BFBsWiPaWFeluU23" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/hwc/icon.iife.js" type="module" integrity="sha384-9rnEySslXNJx6P2a7lqzvo8AyCq9xVZPbWMQfzi53DRl6+qwqBQY6Nd8zoBxX82r" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts@8.10.0/dist/apexcharts.min.js" integrity="sha384-cJlvWpbmoXz6e0KOjuGvRvPAmpbT2/pv/487Wnp9XYCilJSYY343+MEW4+Ivil2k" crossorigin="anonymous"></script>
+<script>window.zRuntime = window.zRuntime || {}; window.zApexCharts = window.ApexCharts;</script>
+<script src="https://cdn.jsdelivr.net/gh/0builddotdev/0build@0.4.6/dist/js/hwc/components.iife.js" type="module" integrity="sha384-i8s20/Y/YGZ5FXrFN7w+Zc5CUqOvrJh3D1jn9grAHhG6i7gci4wTLFKTAaQjKZ5W" crossorigin="anonymous"></script>
+{{ end }}
+
+{{/* ==================== Logo mark ==================== */}}
+{{ define "logoMark" }}
+<svg class="dc-logo" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#606ab3"/><path d="M16 6 25 16 16 26 7 16Z" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/><circle cx="16" cy="6" r="1.7" fill="#ffffff"/><circle cx="25" cy="16" r="1.7" fill="#ffffff"/><circle cx="16" cy="26" r="1.7" fill="#ffffff"/><circle cx="7" cy="16" r="1.7" fill="#ffffff"/><circle cx="16" cy="16" r="2.4" fill="#867001"/></svg>
+{{ end }}
+
+{{/* ==================== Topbar ==================== */}}
+{{ define "topbar" }}
+{{- $crumb := .Active -}}
+{{- $parent := "Console" -}}
+{{- if eq .Active "dashboard" }}{{- $crumb = "Overview" -}}
+{{- else if eq .Active "auth" }}{{- $crumb = "Auth" -}}
+{{- else if eq .Active "database" }}{{- $crumb = "Schema" -}}
+{{- else if eq .Active "storage" }}{{- $crumb = "Storage" -}}
+{{- else if eq .Active "jobs" }}{{- $crumb = "Jobs and Events" -}}
+{{- else if eq .Active "activity" }}{{- $crumb = "Activity" -}}
+{{- else if eq .Active "api" }}{{- $crumb = "API Explorer" -}}
+{{- else if eq .Active "checks" }}{{- $crumb = "Domain checks" -}}
+{{- end -}}
+{{- range .Project.Entities -}}{{- if eq .Name $.Active }}{{- $crumb = .NamePlural -}}{{- $parent = "Database" -}}{{- end -}}{{- end -}}
+<header class="dc-topbar"
+  x-data="{
+    q: '', open: false, shortcutsOpen: false, sel: 0,
+    pages: [
+      { label: 'Overview', href: 'index.html', group: 'Console' },
+      {{- if .Project.HasAuth }}
+      { label: 'Auth', href: 'auth.html', group: 'Console' },
+      {{- end }}
+      { label: 'Schema', href: 'database.html', group: 'Database' },
+      { label: 'API Explorer', href: 'api.html', group: 'Database' },
+      { label: 'Domain checks', href: 'checks.html', group: 'Database' },
+      { label: 'Storage', href: 'storage.html', group: 'Storage' },
+      { label: 'Jobs and Events', href: 'jobs.html', group: 'Automation' },
+      { label: 'Activity', href: 'activity.html', group: 'Automation' }
+    ],
+    entities: [
+      {{- range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}{ label: '{{ $e.NamePlural }}', href: '{{ lower $e.NamePlural }}.html', plural: '{{ lower $e.NamePlural }}', fields: {{ len $e.Fields }}, initial: '{{ printf "%.1s" $e.Name | upper }}' }{{ end }}
+    ],
+    recordCounts: {}, recordsLoaded: false, recordsLoading: false, recent: [],
+    recordGroupsCache: [], recordQuery: '', recSearchLoading: false, _recordTimer: null, _recordSeq: 0,
+    apiBase: (window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api').replace(/\/+$/, ''),
+    filteredPages() {
+      const needle = this.q.trim().toLowerCase();
+      if (!needle) return this.pages;
+      return this.pages.filter((item) => (item.label + ' ' + item.group + ' ' + item.href).toLowerCase().includes(needle));
+    },
+    filteredEntities() {
+      const needle = this.q.trim().toLowerCase();
+      if (!needle) return this.entities;
+      return this.entities.filter((item) => (item.label + ' ' + item.plural + ' ' + item.href).toLowerCase().includes(needle));
+    },
+    recentItems() {
+      const valid = {};
+      this.entities.forEach((ent) => { valid[ent.plural] = ent.label; });
+      const list = (this.recent || []).filter((r) => r && r.plural && valid[r.plural]).map((r) => ({ plural: r.plural, label: valid[r.plural] || r.label, href: r.plural + '.html', ts: r.ts, group: 'Recent' }));
+      list.sort((a, b) => b.ts - a.ts);
+      return list.slice(0, 5);
+    },
+    recentOffset() { return this.q.trim() ? 0 : this.recentItems().length; },
+    visibleItems() {
+      const rec = this.q.trim() ? [] : this.recentItems();
+      return rec.concat(this.filteredPages(), this.filteredEntities(), this.recordFlatItems());
+    },
+    filteredItems() { return this.visibleItems(); },
+    recordGroupsForQuery() {
+      const needle = this.q.trim();
+      if (needle.length < 2 || needle !== this.recordQuery) return [];
+      return this.recordGroupsCache;
+    },
+    recordFlatItems() {
+      const out = [];
+      this.recordGroupsForQuery().forEach((g) => { g.hits.forEach((h) => out.push(h)); });
+      return out;
+    },
+    recordsBase() { return this.recentOffset() + this.filteredPages().length + this.filteredEntities().length; },
+    recordShortId(id) {
+      const s = String(id || '');
+      return s.length > 8 ? s.slice(0, 8) + '…' : s;
+    },
+    recordLabel(row) {
+      const candidates = ['name', 'title', 'email', 'slug'];
+      for (const c of candidates) {
+        const cap = c.charAt(0).toUpperCase() + c.slice(1);
+        let v = row[c];
+        if (v === null || v === undefined || v === '') v = row[cap];
+        if (v !== null && v !== undefined && v !== '') return String(v);
+      }
+      const id = row.id !== undefined ? row.id : row.Id;
+      return this.recordShortId(id === null || id === undefined ? '' : String(id));
+    },
+    scheduleRecordSearch() {
+      if (this._recordTimer) clearTimeout(this._recordTimer);
+      this._recordTimer = setTimeout(() => { this.searchRecords(this.q.trim()); }, 250);
+    },
+    async searchRecords(query) {
+      if (!query || query.length < 2) return;
+      if (query === this.recordQuery) return;
+      const seq = ++this._recordSeq;
+      this.recSearchLoading = true;
+      const base = this.apiBase.replace(/\/+$/, '');
+      const results = await Promise.all(this.entities.map(async (ent) => {
+        try {
+          const url = base + '/' + ent.plural + '?search=' + encodeURIComponent(query) + '&pageSize=3';
+          let r = null;
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') r = await auth.api(url);
+          else r = await fetch(url);
+          if (!r || !r.ok) return null;
+          const d = await r.json();
+          const rows = Array.isArray(d) ? d : (d && Array.isArray(d.items) ? d.items : (d && Array.isArray(d.Items) ? d.Items : []));
+          const hits = [];
+          for (const row of rows.slice(0, 3)) {
+            const id = row && row.id !== undefined ? row.id : (row && row.Id);
+            if (id === null || id === undefined) continue;
+            const idStr = String(id);
+            hits.push({ id: idStr, label: this.recordLabel(row), plural: ent.plural, href: ent.plural + '.html?focus=' + encodeURIComponent(idStr), path: '/' + ent.plural + '/' + this.recordShortId(idStr), flatIndex: 0 });
+          }
+          if (!hits.length) return null;
+          return { plural: ent.plural, label: ent.label, initial: ent.initial, hits: hits };
+        } catch (e) { return null; }
+      }));
+      if (seq !== this._recordSeq) return;
+      const groups = results.filter((g) => g !== null);
+      let flat = 0;
+      groups.forEach((g) => { g.hits.forEach((h) => { h.flatIndex = flat; flat++; }); });
+      this.recordQuery = query;
+      this.recordGroupsCache = groups;
+      this.recSearchLoading = false;
+    },
+    isTypingTarget(e) {
+      const t = e ? e.target : null;
+      if (!t) return false;
+      const tag = (t.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+      return !!t.isContentEditable;
+    },
+    focusSearch() {
+      const selectors = ['input[aria-label=&quot;Search rows&quot;]', '.dc-search input[type=&quot;search&quot;]', 'input[type=&quot;search&quot;]'];
+      for (const selector of selectors) {
+        const el = document.querySelector(selector);
+        if (el) { el.focus(); return true; }
+      }
+      return false;
+    },
+    pluralPath(item) {
+      const p = '/' + item.plural;
+      return p.length > 50 ? p.slice(0, 50) + '...' : p;
+    },
+    entityBadge(item) {
+      const total = this.recordCounts ? this.recordCounts[item.plural] : null;
+      if (typeof total === 'number') return item.fields + ' fields • ' + total + ' records';
+      return item.fields + ' fields';
+    },
+    initialOf(label) { const s = String(label || '?'); return s.charAt(0).toUpperCase(); },
+    ago(ts) {
+      const seconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' });
+      if (seconds < 60) return rtf.format(-seconds, 'second');
+      const minutes = Math.floor(seconds / 60);
+      if (minutes < 60) return rtf.format(-minutes, 'minute');
+      const hours = Math.floor(minutes / 60);
+      if (hours < 24) return rtf.format(-hours, 'hour');
+      const days = Math.floor(hours / 24);
+      if (days < 30) return rtf.format(-days, 'day');
+      const months = Math.floor(days / 30);
+      if (months < 12) return rtf.format(-months, 'month');
+      return rtf.format(-Math.floor(months / 12), 'year');
+    },
+    readRecent() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('dc-recent') || '[]');
+        this.recent = Array.isArray(raw) ? raw.filter((r) => r && r.plural && typeof r.ts === 'number') : [];
+      } catch (e) { this.recent = []; }
+    },
+    recordRecent() {
+      try {
+        const file = (window.location.pathname || '').split('/').pop() || '';
+        const hit = this.entities.find((ent) => ent.href === file);
+        if (!hit) return;
+        let list = [];
+        try {
+          const raw = JSON.parse(localStorage.getItem('dc-recent') || '[]');
+          if (Array.isArray(raw)) list = raw;
+        } catch (e) { list = []; }
+        list = list.filter((r) => r && r.plural && r.plural !== hit.plural);
+        list.unshift({ plural: hit.plural, label: hit.label, ts: Date.now() });
+        list.sort((a, b) => b.ts - a.ts);
+        list = list.slice(0, 8);
+        localStorage.setItem('dc-recent', JSON.stringify(list));
+        this.recent = list;
+      } catch (e) {}
+    },
+    async loadRecordCounts() {
+      if (this.recordsLoaded || this.recordsLoading) return;
+      if (!this.entities.length) { this.recordsLoaded = true; return; }
+      this.recordsLoading = true;
+      const base = this.apiBase.replace(/\/+$/, '');
+      await Promise.all(this.entities.map(async (ent) => {
+        const url = base + '/' + ent.plural + '?pageSize=1';
+        try {
+          let r = null;
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') r = await auth.api(url);
+          else r = await fetch(url);
+          if (!r || !r.ok) return;
+          const d = await r.json();
+          let total = null;
+          if (Array.isArray(d)) total = d.length;
+          else if (d && typeof d.totalCount === 'number') total = d.totalCount;
+          else if (d && typeof d.total === 'number') total = d.total;
+          else if (d && Array.isArray(d.items)) total = d.items.length;
+          if (total !== null) {
+            const next = Object.assign({}, this.recordCounts);
+            next[ent.plural] = total;
+            this.recordCounts = next;
+          }
+        } catch (e) {}
+      }));
+      this.recordsLoading = false;
+      this.recordsLoaded = true;
+    },
+    go(item) { if (item) window.location.href = item.href; },
+    focusInput() { this.$nextTick(() => { if (this.$refs.cmdkInput) this.$refs.cmdkInput.focus(); }); },
+    openPalette() {
+      this.open = true;
+      this.sel = 0;
+      this.readRecent();
+      this.loadRecordCounts();
+      this.focusInput();
+    },
+    init() {
+      this.readRecent();
+      this.recordRecent();
+      document.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          if (this.open) { this.open = false; } else { this.openPalette(); }
+          return;
+        }
+        if (e.key === 'Escape') {
+          if (this.shortcutsOpen) { this.shortcutsOpen = false; }
+          else if (this.open) { this.open = false; }
+          return;
+        }
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (this.open || this.shortcutsOpen) return;
+        if (this.isTypingTarget(e)) return;
+        if (e.key === '/') { e.preventDefault(); this.focusSearch(); }
+        else if (e.key === '?') { e.preventDefault(); this.shortcutsOpen = true; }
+      });
+      {{- if .Project.HasAuth }}
+      $store.session.load((window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api').replace(/\/+$/, '') + '/{{ .Project.Auth.Entity | lowercase }}/me');
+      {{- end }}
+    }
+  }">
+  <button type="button" class="dc-icon-btn dc-nav-toggle" @click="$store.nav.open = !$store.nav.open" aria-label="Toggle navigation">
+    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+  </button>
+  <nav class="dc-crumb" aria-label="Breadcrumb">
+    <span class="dc-crumb-parent">{{ $parent }}</span><span class="dc-crumb-sep" aria-hidden="true">/</span><span class="dc-crumb-current" aria-current="page">{{ $crumb }}</span>
+  </nav>
+  <button type="button" class="dc-cmdk-pill" @click="openPalette()" aria-haspopup="dialog" aria-label="Search or jump to a page">
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+    <span>Search or jump to</span><kbd>&#8984;K</kbd>
+  </button>
+  <div class="dc-topbar-right">
+    <button type="button" class="dc-icon-btn" @click="$store.theme.toggle()" aria-label="Toggle color theme">
+      <template x-if="$store.theme.mode === 'dark'">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+      </template>
+      <template x-if="$store.theme.mode !== 'dark'">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+      </template>
+    </button>
+    {{- if .Project.HasAuth }}
+    <div class="dc-user-wrap" x-data="{ menu: false }" @click.outside="menu = false">
+      <button type="button" class="dc-user-chip" @click="menu = !menu" :aria-expanded="menu.toString()" aria-haspopup="menu">
+        <span class="dc-avatar" aria-hidden="true" x-text="$store.session.initials()"></span>
+        <span class="dc-user-chip-text" x-text="$store.session.email() || 'Account'"></span>
+        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
+      <div class="dc-user-menu" x-show="menu" x-cloak role="menu" aria-label="Account">
+        <div class="dc-user-menu-head">
+          <span class="dc-avatar" aria-hidden="true" x-text="$store.session.initials()"></span>
+          <div>
+            <p class="dc-user-menu-email" x-text="$store.session.email() || 'Signed in'"></p>
+            <template x-if="$store.session.role()"><p class="dc-user-menu-role" x-text="$store.session.role()"></p></template>
+          </div>
+        </div>
+        <button type="button" class="dc-user-menu-action" role="menuitem" @click="$store.auth.logout()">Logout</button>
+      </div>
+    </div>
+    {{- end }}
+  </div>
+  <div class="dc-cmdk" x-show="open" x-cloak>
+    <div class="dc-cmdk-backdrop" @click="open = false"></div>
+    <div class="dc-cmdk-panel" role="dialog" aria-modal="true" aria-label="Command palette">
+      <input type="text" class="dc-cmdk-input" x-ref="cmdkInput" x-model="q" @input="sel = 0; scheduleRecordSearch()" @keydown.escape.window="open = false" @keydown.arrow-down.prevent="sel = Math.min(sel + 1, filteredItems().length - 1)" @keydown.arrow-up.prevent="sel = Math.max(sel - 1, 0)" @keydown.enter="go(filteredItems()[sel])" placeholder="Type to search pages" aria-label="Search pages" autocomplete="off" />
+      <div class="dc-cmdk-list">
+        <template x-if="!q.trim() && recentItems().length">
+          <div>
+            <div class="dc-cmdk-section">Recent</div>
+            <template x-for="(item, idx) in recentItems()" :key="'recent-' + item.plural">
+              <button type="button" class="dc-cmdk-item" :class="idx === sel ? 'active' : ''" @click="go(item)" @mouseenter="sel = idx">
+                <span class="dc-cmdk-main"><span class="dc-cmdk-chip" aria-hidden="true" x-text="initialOf(item.label)"></span><span class="dc-cmdk-label" x-text="item.label"></span></span>
+                <span class="dc-cmdk-time" x-text="ago(item.ts)"></span>
+              </button>
+            </template>
+          </div>
+        </template>
+        <template x-if="filteredPages().length">
+          <div>
+            <div class="dc-cmdk-section">Pages</div>
+            <template x-for="(item, idx) in filteredPages()" :key="'page-' + item.href">
+              <button type="button" class="dc-cmdk-item" :class="(recentOffset() + idx) === sel ? 'active' : ''" @click="go(item)" @mouseenter="sel = recentOffset() + idx">
+                <span class="dc-cmdk-main"><span class="dc-cmdk-label" x-text="item.label"></span></span>
+                <span class="dc-cmdk-group" x-text="item.group"></span>
+              </button>
+            </template>
+          </div>
+        </template>
+        <template x-if="filteredEntities().length">
+          <div>
+            <div class="dc-cmdk-section">Entities</div>
+            <template x-for="(item, idx) in filteredEntities()" :key="'entity-' + item.plural">
+              <button type="button" class="dc-cmdk-item" :class="(recentOffset() + filteredPages().length + idx) === sel ? 'active' : ''" @click="go(item)" @mouseenter="sel = recentOffset() + filteredPages().length + idx">
+                <span class="dc-cmdk-main"><span class="dc-cmdk-chip" aria-hidden="true" x-text="item.initial"></span><span class="dc-cmdk-label" x-text="item.label"></span><span class="dc-cmdk-path" x-text="pluralPath(item)"></span></span>
+                <span class="dc-cmdk-badge" x-text="entityBadge(item)"></span>
+              </button>
+            </template>
+          </div>
+        </template>
+        <template x-if="recordGroupsForQuery().length">
+          <div>
+            <div class="dc-cmdk-section">Records</div>
+            <template x-for="group in recordGroupsForQuery()" :key="'recgroup-' + group.plural">
+              <div>
+                <div class="dc-cmdk-recgroup"><span x-text="group.label"></span><span class="dc-cmdk-badge" x-text="group.hits.length + (group.hits.length === 1 ? ' hit' : ' hits')"></span></div>
+                <template x-for="hit in group.hits" :key="'record-' + group.plural + '-' + hit.id">
+                  <button type="button" class="dc-cmdk-item" :class="(recordsBase() + hit.flatIndex) === sel ? 'active' : ''" @click="go(hit)" @mouseenter="sel = recordsBase() + hit.flatIndex">
+                    <span class="dc-cmdk-main"><span class="dc-cmdk-chip" aria-hidden="true" x-text="group.initial || initialOf(group.label)"></span><span class="dc-cmdk-label" x-text="hit.label"></span></span>
+                    <span class="dc-cmdk-path" x-text="hit.path"></span>
+                  </button>
+                </template>
+              </div>
+            </template>
+          </div>
+        </template>
+        <template x-if="recSearchLoading && q.trim().length >= 2"><p class="dc-cmdk-empty">Searching records…</p></template>
+        <template x-if="!filteredItems().length && !recSearchLoading"><p class="dc-cmdk-empty">No matching results</p></template>
+      </div>
+      <div class="dc-cmdk-foot">&#8593;&#8595; navigate &middot; &#9166; open &middot; esc close</div>
+    </div>
+  </div>
+  <div class="dc-cmdk" x-show="shortcutsOpen" x-cloak>
+    <div class="dc-cmdk-backdrop" @click="shortcutsOpen = false"></div>
+    <div class="dc-cmdk-panel dc-shortcuts-panel" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+      <div class="dc-cmdk-section">Keyboard shortcuts</div>
+      <div class="dc-shortcuts">
+        <div class="dc-shortcut-row"><span>Command palette</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">&#8984;K</span></span></div>
+        <div class="dc-shortcut-row"><span>Search rows</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">/</span></span></div>
+        <div class="dc-shortcut-row"><span>Navigate and open in the palette</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">&#8593;</span><span class="dc-cmdk-kbd">&#8595;</span><span class="dc-cmdk-kbd">&#9166;</span></span></div>
+        <div class="dc-shortcut-row"><span>Close</span><span class="dc-shortcut-keys"><span class="dc-cmdk-kbd">Esc</span></span></div>
+      </div>
+      <div class="dc-cmdk-foot">esc close</div>
+    </div>
+  </div>
+</header>
+{{ end }}
+
+{{/* ==================== Auth endpoints (cookie refresh) ==================== */}}
+{{ define "authEndpoints" }}
+{{- if .Project.HasAuth }}
+{{- if .Project.Auth.Endpoints.HasRefresh }}
+<script>
+  {
+    const apiBase = (window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api').replace(/\/+$/, '');
+    window.__DC_REFRESH_URL__ = apiBase + '/{{ .Project.Auth.Entity | lowercase }}/refresh';
+    window.__DC_LOGOUT_URL__ = apiBase + '/{{ .Project.Auth.Entity | lowercase }}/logout';
+  }
+</script>
+{{- end }}
+{{- end }}
 {{ end }}
 
 {{/* ==================== Sidebar ==================== */}}
 {{ define "sidebar" }}
-<aside class="sidebar">
-  <div style="padding: 1.25rem 1rem; border-bottom: 1px solid var(--z-border);">
-    <a href="index.html" style="font-size: 1.125rem; font-weight: 650; text-decoration: none; color: var(--z-color); letter-spacing: -0.02em;">{{ .Project.Name | pascalcase }}</a>
-    <div style="font-size: 0.75rem; color: var(--z-muted-f); margin-top: 0.125rem;">Admin Panel</div>
+{{ template "authEndpoints" . }}
+<aside class="sidebar dc-sidebar" :class="$store.nav.open ? 'open' : ''">
+  <div class="dc-brand">
+    <a href="index.html" class="dc-brand-link" title="{{ .Project.Name | pascalcase }}">
+      {{ template "logoMark" . }}
+      <span>
+        <span class="dc-brand-name">{{ .Project.Name | pascalcase }}</span>
+        <span class="dc-brand-sub">BaaS Console</span>
+      </span>
+    </a>
   </div>
-  <div class="sidebar-nav">
+  <nav class="sidebar-nav" aria-label="Console">
     <div class="sidebar-section">
-      <div class="sidebar-section-title">Navigation</div>
-      <a href="index.html" class="sidebar-link{{ if eq .Active "dashboard" }} active{{ end }}">
-        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
-        Dashboard
+      <div class="dc-nav-label sidebar-section-title">Overview</div>
+      <a href="index.html" class="dc-nav-item sidebar-link{{ if eq .Active "dashboard" }} active{{ end }}" title="Overview">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+        <span class="dc-nav-text">Overview</span>
       </a>
-    </div>
-    <div class="sidebar-section">
-      <div class="sidebar-section-title">Entities</div>
-      {{- range .Project.Entities }}
-      <a href="{{ lower .NamePlural }}.html" class="sidebar-link{{ if eq .Name $.Active }} active{{ end }}">
-        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-        {{ .NamePlural }}
+      {{- if .Project.HasAuth }}
+      <a href="auth.html" class="dc-nav-item sidebar-link{{ if eq .Active "auth" }} active{{ end }}" title="Auth">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+        <span class="dc-nav-text">Auth</span>
       </a>
       {{- end }}
     </div>
-  </div>
+    <div class="dc-nav-sep" role="separator"></div>
+    <div class="sidebar-section">
+      <div class="dc-nav-label sidebar-section-title">Database</div>
+      <a href="database.html" class="dc-nav-item sidebar-link{{ if eq .Active "database" }} active{{ end }}" title="Schema">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+        <span class="dc-nav-text">Schema</span>
+      </a>
+      <a href="api.html" class="dc-nav-item sidebar-link{{ if eq .Active "api" }} active{{ end }}" title="API Explorer">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+        <span class="dc-nav-text">API Explorer</span>
+      </a>
+      <a href="checks.html" class="dc-nav-item sidebar-link{{ if eq .Active "checks" }} active{{ end }}" title="Domain checks">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+        <span class="dc-nav-text">Domain checks</span>
+      </a>
+      {{- range .Project.Entities }}
+      <a href="{{ lower .NamePlural }}.html" class="dc-nav-item sidebar-link{{ if eq .Name $.Active }} active{{ end }}" title="{{ .NamePlural }}">
+        <span class="dc-entity-initial" aria-hidden="true">{{ printf "%.1s" .Name | upper }}</span>
+        <span class="dc-nav-text">{{ .NamePlural }}</span>
+      </a>
+      {{- end }}
+    </div>
+    <div class="dc-nav-sep" role="separator"></div>
+    <div class="sidebar-section">
+      <div class="dc-nav-label sidebar-section-title">Storage</div>
+      <a href="storage.html" class="dc-nav-item sidebar-link{{ if eq .Active "storage" }} active{{ end }}" title="Storage">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+        <span class="dc-nav-text">Storage</span>
+      </a>
+    </div>
+    <div class="dc-nav-sep" role="separator"></div>
+    <div class="sidebar-section">
+      <div class="dc-nav-label sidebar-section-title">Automation</div>
+      <a href="jobs.html" class="dc-nav-item sidebar-link{{ if eq .Active "jobs" }} active{{ end }}" title="Jobs and Events">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+        <span class="dc-nav-text">Jobs and Events</span>
+      </a>
+      <a href="activity.html" class="dc-nav-item sidebar-link{{ if eq .Active "activity" }} active{{ end }}" title="Activity">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+        <span class="dc-nav-text">Activity</span>
+      </a>
+    </div>
+    <div class="dc-nav-sep" role="separator"></div>
+    <div class="sidebar-section">
+      <a href="settings.html" class="dc-nav-item sidebar-link{{ if eq .Active "settings" }} active{{ end }}" title="Settings">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="4" y1="21" y2="14"></line><line x1="4" x2="4" y1="10" y2="3"></line><line x1="12" x2="12" y1="21" y2="12"></line><line x1="12" x2="12" y1="8" y2="3"></line><line x1="20" x2="20" y1="21" y2="16"></line><line x1="20" x2="20" y1="12" y2="3"></line><line x1="2" x2="6" y1="14" y2="14"></line><line x1="10" x2="14" y1="8" y2="8"></line><line x1="18" x2="22" y1="16" y2="16"></line></svg>
+        <span class="dc-nav-text">Settings</span>
+      </a>
+    </div>
+  </nav>
   {{ template "authFooter" . }}
 </aside>
+{{ template "topbar" . }}
 {{ end }}
 
-{{/* ==================== Auth Footer ==================== */}}
+{{/* ==================== Auth Footer (mobile only) ==================== */}}
 {{ define "authFooter" }}
-<div class="auth-footer">
-  <div class="theme-toggle" @click="$store.theme.toggle()">
-    <span style="display: flex; align-items: center; gap: 0.5rem;">
-      <template x-if="$store.theme.mode === 'dark'">
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-      </template>
-      <template x-if="$store.theme.mode !== 'dark'">
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-      </template>
-      <span x-text="$store.theme.mode === 'dark' ? 'Light Mode' : 'Dark Mode'"></span>
-    </span>
-  </div>
+<div class="dc-sidebar-foot auth-footer">
   {{- if .Project.HasAuth }}
   <template x-if="$store.auth.isLoggedIn">
-    <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 0.75rem;">
-      <span class="z-label z-label-success" style="font-size: 0.75rem;">Authenticated</span>
-      <button @click="$store.auth.logout()" class="z-button z-button-link z-button-small" style="font-size: 0.8125rem;">Logout</button>
-    </div>
+    <span style="display: flex; align-items: center; gap: 8px;">
+      <span class="dc-avatar" aria-hidden="true" x-text="$store.session.initials()"></span>
+      <button type="button" class="dc-icon-btn" @click="$store.auth.logout()" aria-label="Logout">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+      </button>
+    </span>
   </template>
   <template x-if="!$store.auth.isLoggedIn">
-    <a href="login.html" class="z-button btn-primary z-button-small" style="width: 100%; margin: 0 0.75rem; width: calc(100% - 1.5rem);">Login</a>
+    <a href="login.html" class="z-button btn-primary z-button-small" style="width: 100%;">Login</a>
   </template>
   {{- end }}
 </div>
@@ -326,7 +1559,7 @@
 {{/* ==================== Alert ==================== */}}
 {{ define "alert" }}
 <template x-if="alert.show">
-  <div class="z-alert" :class="alert.type === 'success' ? 'z-alert-success' : 'z-alert-danger'" style="margin-bottom: 1.5rem; border-radius: 0.5rem;">
+  <div class="z-alert" :class="alert.type === 'success' ? 'z-alert-success' : 'z-alert-danger'" style="margin-bottom: 24px; border-radius: var(--dc-radius);">
     <span x-text="alert.message"></span>
     <button @click="alert.show = false" class="z-alert-close" type="button"></button>
   </div>
@@ -338,45 +1571,67 @@
 {{- $f := .Field -}}
 {{- $enums := .Enums -}}
 <div class="margin-bottom">
-  <label class="z-form-label{{ if $f.HasValidation "required" }} z-form-label-required{{ end }}" style="font-weight: 500; font-size: 0.875rem;">{{ humanize $f.Name }}</label>
+  <label class="dc-label z-form-label{{ if $f.HasValidation "required" }} z-form-label-required{{ end }}">{{ humanize $f.Name | title }}</label>
   <div class="z-form-controls">
     {{- if $f.IsRelation }}
-    <select class="z-select" x-model="form.{{ $f.Name }}" {{ if $f.HasValidation "required" }}required{{ end }}>
-      <option value="">Select...</option>
-      <template x-for="opt in (relatedData['{{ $f.RelationTarget | lowercase }}'] || [])" :key="opt.id">
-        <option :value="opt.id" x-text="opt.name"></option>
-      </template>
-    </select>
+    <div style="position: relative;">
+      <input type="text" class="dc-input z-input" x-model="fkQuery['{{ $f.Name }}']" placeholder="Search {{ humanize ($f.RelationTarget | lowercase) | title }}..." autocomplete="off" @focus="fkOpen['{{ $f.Name }}'] = true; fkSearch('{{ $f.Name }}')" @input.debounce.300ms="fkSearch('{{ $f.Name }}')"{{ if $f.HasValidation "required" }} required{{ end }} />
+      {{- if not ($f.HasValidation "required") }}
+      <button type="button" class="z-button z-button-small btn-ghost" x-show="form.{{ $f.Name }}" @click="fkClear('{{ $f.Name }}')" style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%);">Set NULL</button>
+      {{- end }}
+      <div x-show="fkOpen['{{ $f.Name }}']" x-cloak @click.outside="fkOpen['{{ $f.Name }}'] = false" style="position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); background: var(--dc-surface); border: 1px solid var(--dc-border); border-radius: var(--dc-radius); box-shadow: var(--dc-shadow-pop); max-height: 220px; overflow-y: auto; padding: 4px;">
+        <template x-for="opt in (fkOptions['{{ $f.Name }}'] || [])" :key="opt.id">
+          <button type="button" @click="fkPick('{{ $f.Name }}', opt.id, opt.label)" x-text="opt.label" style="display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: transparent; color: var(--dc-text); font-size: 13px; cursor: pointer; border-radius: var(--dc-radius);"></button>
+        </template>
+        <div x-show="!(fkOptions['{{ $f.Name }}'] || []).length" style="padding: 8px 10px; color: var(--dc-text-3); font-size: 13px;">No results</div>
+      </div>
+      <select class="dc-input z-select" x-model="form.{{ $f.Name }}" hidden aria-hidden="true" tabindex="-1">
+        <option value="">Select...</option>
+        <template x-for="opt in (relatedData['{{ $f.RelationTarget | lowercase }}'] || [])" :key="opt.id">
+          <option :value="opt.id" x-text="opt.name"></option>
+        </template>
+      </select>
+    </div>
+    <div class="z-form-help text-small text-muted" style="margin-top: 6px;">Has a foreign key relation to {{ $f.RelationTarget }}</div>
     {{- else if $f.IsBoolean }}
     <label class="z-toggle-switch-label"><input type="checkbox" class="z-toggle-switch" x-model="form.{{ $f.Name }}" /><span x-text="form.{{ $f.Name }} ? 'Yes' : 'No'"></span></label>
     {{- else if $f.IsArray }}
-    <textarea class="z-textarea" x-model="form.{{ $f.Name }}" placeholder="Comma-separated values" rows="3"></textarea>
+    <textarea class="dc-input z-textarea" x-model="form.{{ $f.Name }}" placeholder="Comma-separated values" rows="3"></textarea>
     {{- else if $f.IsEnum }}
-    <select class="z-select" x-model="form.{{ $f.Name }}" {{ if $f.HasValidation "required" }}required{{ end }}>
+    <select class="dc-input z-select" x-model="form.{{ $f.Name }}" {{ if $f.HasValidation "required" }}required{{ end }}>
       <option value="">Select...</option>
       {{- range index $enums ($f.EnumTypeName) }}
       <option value="{{ . }}">{{ humanize . }}</option>
       {{- end }}
     </select>
     {{- else if $f.IsJson }}
-    <textarea class="z-textarea" x-model="form.{{ $f.Name }}" placeholder="{ &quot;key&quot;: &quot;value&quot; }" rows="5"></textarea>
-    {{- else if eq (inputType $f.DatabaseType) "file" }}
-    <input type="file" class="z-input" @change="uploadFile('{{ $f.Name }}', $event)" />
-    <div class="z-form-help text-small text-muted" x-show="form.{{ $f.Name }}" x-cloak>
-      Stored key: <span x-text="form.{{ $f.Name }}"></span>
+    <textarea class="dc-input z-textarea" x-model="form.{{ $f.Name }}" placeholder="{ &quot;key&quot;: &quot;value&quot; }" rows="5"></textarea>
+    <div style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
+      <button type="button" class="z-button z-button-small btn-ghost" @click="formatJson('{{ $f.Name }}')">Format</button>
+      <span x-show="typeof jsonErrors !== 'undefined' && jsonErrors['{{ $f.Name }}']" x-cloak x-text="jsonErrors['{{ $f.Name }}']" style="color: var(--dc-danger); font-size: 12.5px;"></span>
     </div>
+    {{- else if eq (inputType $f.DatabaseType) "file" }}
+    <label class="dc-dropzone" style="display: block;">
+      <input type="file" hidden @change="uploadFile('{{ $f.Name }}', $event)" />
+      <span x-show="!form.{{ $f.Name }}">Click to choose a file</span>
+      <span x-show="form.{{ $f.Name }}" x-cloak>Stored key: <span class="dc-mono" x-text="form.{{ $f.Name }}"></span></span>
+      <span x-show="typeof fileNames !== 'undefined' && fileNames['{{ $f.Name }}']" x-cloak x-text="fileNames['{{ $f.Name }}']"></span>
+      <template x-if="typeof filePreviews !== 'undefined' && filePreviews['{{ $f.Name }}']">
+        <img :src="filePreviews['{{ $f.Name }}']" alt="Selected file preview" style="display: block; max-width: 100%; max-height: 180px; border-radius: var(--dc-radius); margin-top: 8px;" />
+      </template>
+    </label>
     {{- else if $f.IsTextOnly }}
-    <textarea class="z-textarea" x-model="form.{{ $f.Name }}"{{ if $f.HasValidation "required" }} required{{ end }}{{ if $f.HasValidation "min" }} minlength="{{ $f.ValidationValue "min" }}"{{ end }}{{ if $f.HasValidation "max" }} maxlength="{{ $f.ValidationValue "max" }}"{{ end }} rows="4"></textarea>
+    <textarea class="dc-input z-textarea" x-model="form.{{ $f.Name }}"{{ if $f.HasValidation "required" }} required{{ end }}{{ if $f.HasValidation "min" }} minlength="{{ $f.ValidationValue "min" }}"{{ end }}{{ if $f.HasValidation "max" }} maxlength="{{ $f.ValidationValue "max" }}"{{ end }} rows="4"></textarea>
     {{- else }}
-    <input type="{{ if $f.HasValidation "email" }}email{{ else if $f.HasValidation "url" }}url{{ else }}{{ inputType $f.DatabaseType }}{{ end }}" class="z-input" x-model="form.{{ $f.Name }}"{{ if $f.HasValidation "required" }} required{{ end }}{{ if $f.HasValidation "min" }}{{ if $f.IsNumeric }} min="{{ $f.ValidationValue "min" }}"{{ else }} minlength="{{ $f.ValidationValue "min" }}"{{ end }}{{ end }}{{ if $f.HasValidation "max" }}{{ if $f.IsNumeric }} max="{{ $f.ValidationValue "max" }}"{{ else }} maxlength="{{ $f.ValidationValue "max" }}"{{ end }}{{ end }}{{ if $f.HasValidation "gte" }}{{ if $f.IsNumeric }} min="{{ $f.ValidationValue "gte" }}"{{ end }}{{ end }}{{ if $f.HasValidation "gt" }}{{ if $f.IsNumeric }} min="{{ $f.ValidationValue "gt" }}"{{ end }}{{ end }}{{ if $f.HasValidation "lt" }}{{ if $f.IsNumeric }} max="{{ $f.ValidationValue "lt" }}"{{ end }}{{ end }}{{ if $f.HasValidation "lte" }}{{ if $f.IsNumeric }} max="{{ $f.ValidationValue "lte" }}"{{ end }}{{ end }}{{ if $f.HasValidation "regex" }} pattern="{{ $f.ValidationValue "regex" }}"{{ end }} />
+    <input type="{{ if $f.HasValidation "email" }}email{{ else if $f.HasValidation "url" }}url{{ else }}{{ inputType $f.DatabaseType }}{{ end }}" class="dc-input z-input" x-model="form.{{ $f.Name }}"{{ if $f.HasValidation "required" }} required{{ end }}{{ if $f.HasValidation "min" }}{{ if $f.IsNumeric }} min="{{ $f.ValidationValue "min" }}"{{ else }} minlength="{{ $f.ValidationValue "min" }}"{{ end }}{{ end }}{{ if $f.HasValidation "max" }}{{ if $f.IsNumeric }} max="{{ $f.ValidationValue "max" }}"{{ else }} maxlength="{{ $f.ValidationValue "max" }}"{{ end }}{{ end }}{{ if $f.HasValidation "gte" }}{{ if $f.IsNumeric }} min="{{ $f.ValidationValue "gte" }}"{{ end }}{{ end }}{{ if $f.HasValidation "gt" }}{{ if $f.IsNumeric }} min="{{ $f.ValidationValue "gt" }}"{{ end }}{{ end }}{{ if $f.HasValidation "lt" }}{{ if $f.IsNumeric }} max="{{ $f.ValidationValue "lt" }}"{{ end }}{{ end }}{{ if $f.HasValidation "lte" }}{{ if $f.IsNumeric }} max="{{ $f.ValidationValue "lte" }}"{{ end }}{{ end }}{{ if $f.HasValidation "regex" }} pattern="{{ $f.ValidationValue "regex" }}"{{ end }} />
     {{- end }}
   </div>
   {{- if or ($f.HasValidation "min") ($f.HasValidation "max") ($f.HasValidation "gte") ($f.HasValidation "gt") ($f.HasValidation "lt") ($f.HasValidation "lte") ($f.HasValidation "regex") ($f.HasValidation "email") ($f.HasValidation "url") }}
-  <div class="z-form-help text-small text-muted" style="margin-top: 0.375rem;">
+  <div class="z-form-help text-small text-muted" style="margin-top: 6px;">
     {{- if $f.HasValidation "email" }}Email format{{ end -}}
     {{- if $f.HasValidation "url" }}URL format{{ end -}}
     {{- if and ($f.HasValidation "min") ($f.HasValidation "max") }}{{ if $f.IsNumeric }}Value: {{ $f.ValidationValue "min" }} - {{ $f.ValidationValue "max" }}{{ else }}Length: {{ $f.ValidationValue "min" }} - {{ $f.ValidationValue "max" }} characters{{ end }}{{ end -}}
-    {{- if and ($f.HasValidation "min") (not ($f.HasValidation "max")) }}{{ if $f.IsNumeric }}Min: {{ $f.ValidationValue "min" }}{{ else }}Min length: {{ $f.ValidationValue "min" }} characters{{ end }}{{ end -}}
+    {{- if and (not ($f.HasValidation "max")) ($f.HasValidation "min") }}{{ if $f.IsNumeric }}Min: {{ $f.ValidationValue "min" }}{{ else }}Min length: {{ $f.ValidationValue "min" }} characters{{ end }}{{ end -}}
     {{- if and (not ($f.HasValidation "min")) ($f.HasValidation "max") }}{{ if $f.IsNumeric }}Max: {{ $f.ValidationValue "max" }}{{ else }}Max length: {{ $f.ValidationValue "max" }} characters{{ end }}{{ end -}}
     {{- if $f.HasValidation "gte" }} >= {{ $f.ValidationValue "gte" }}{{ end -}}
     {{- if $f.HasValidation "gt" }} > {{ $f.ValidationValue "gt" }}{{ end -}}
@@ -392,7 +1647,7 @@
 {{ define "formFields" }}
 {{- $ctx := . -}}
 {{- range $f := $ctx.Entity.Fields -}}
-{{- if and (not ($f.IsFeatureField)) (not $f.IsPrimary) (not $f.IsHidden) (not (and $f.IsRelation $f.IsMany)) -}}
+{{- if and (not ($f.IsFeatureField)) (not ($f.IsPrimary)) (not ($f.IsHidden)) (not (and $f.IsRelation $f.IsMany)) -}}
 {{ template "formField" (dict "Field" $f "Enums" $ctx.Project.Enums) }}
 {{- end -}}
 {{- end -}}

@@ -1,0 +1,225 @@
+{{- $firstPlural := "" -}}
+{{- range $i, $e := .Project.Entities -}}
+{{- if eq $i 0 -}}
+{{- $firstPlural = lower $e.NamePlural -}}
+{{- end -}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "API Explorer - %s Console" (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-api-shell { display: flex; align-items: flex-start; gap: 24px; }
+    .dc-api-list { width: 232px; flex: none; position: sticky; top: calc(var(--dc-topbar-h) + 24px); }
+    .dc-api-list-label { margin-bottom: 8px; }
+    .dc-api-entity-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 36px; padding: 0 12px; margin-bottom: 2px; border: 1px solid transparent; border-radius: var(--dc-radius); background: transparent; color: var(--dc-text-2); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; transition: background-color 150ms var(--dc-ease), color 150ms var(--dc-ease), border-color 150ms var(--dc-ease); }
+    .dc-api-entity-btn .dc-api-entity-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: var(--dc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dc-api-entity-btn.active { background: var(--dc-surface-2); border-color: var(--dc-border); color: var(--dc-text); }
+    .dc-api-main { flex: 1 1 auto; min-width: 0; }
+    .dc-api-detail { margin-bottom: 24px; }
+    .dc-api-op { padding: 20px 0; border-top: 1px solid var(--dc-border); }
+    .dc-api-op:first-of-type { border-top: 0; padding-top: 4px; }
+    .dc-api-op-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+    .dc-api-op-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--dc-text); }
+    .dc-api-method { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; letter-spacing: 0.04em; }
+    .dc-api-op-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--dc-text-2); }
+    .dc-api-note { margin: 0 0 12px; font-size: 13px; color: var(--dc-text-2); max-width: 65ch; }
+    .dc-api-codewrap { position: relative; }
+    .dc-api-code { margin: 0; padding: 16px; padding-right: 88px; overflow-x: auto; background: var(--dc-surface-2); border: 1px solid var(--dc-border); border-radius: var(--dc-radius); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; color: var(--dc-text); white-space: pre; }
+    .dc-api-copy { position: absolute; top: 8px; right: 8px; }
+    .dc-api-reqline { margin: 8px 0 0; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-api-params { margin-bottom: 16px; }
+    @media (hover: hover) and (pointer: fine) {
+      .dc-api-entity-btn:hover { background: var(--dc-surface-2); color: var(--dc-text); }
+      .dc-api-entity-btn.active:hover { background: var(--dc-surface-2); }
+    }
+    @media (max-width: 900px) {
+      .dc-api-shell { flex-direction: column; }
+      .dc-api-list { width: 100%; position: static; display: flex; flex-wrap: wrap; gap: 4px; }
+      .dc-api-list-label { width: 100%; }
+      .dc-api-entity-btn { width: auto; }
+    }
+  </style>
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('apiExplorer', () => ({
+        selected: '{{ $firstPlural }}',
+        copied: '',
+        async copyText(text) {
+          try { await navigator.clipboard.writeText(text); return; } catch(e) {}
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          try { document.execCommand('copy'); } catch(e) {}
+          ta.remove();
+        },
+        async copyExample(key) {
+          const el = document.getElementById('dc-api-code-' + key);
+          if (!el) return;
+          await this.copyText(el.textContent.trim());
+          this.copied = key;
+          setTimeout(() => { if (this.copied === key) this.copied = ''; }, 2000);
+        },
+        selectEntity(k) { this.selected = k; },
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+        }
+      }));
+    });
+  </script>
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "api") }}
+    <main class="main-content" x-data="apiExplorer" x-init="init()">
+      <header class="dc-cover">
+        <div>
+          <h1 class="dc-cover-title">API Explorer</h1>
+          <p class="dc-cover-id dc-mono">/api/{{ len .Project.Entities }} {{ if eq (len .Project.Entities) 1 }}entity{{ else }}entities{{ end }}</p>
+        </div>
+      </header>
+
+      <div class="dc-api-shell">
+        <aside class="dc-api-list" aria-label="Entities">
+          <div class="dc-section-label dc-api-list-label">Entities</div>
+          {{- range .Project.Entities }}
+          <button type="button" class="dc-api-entity-btn" :class="selected === '{{ lower .NamePlural }}' && 'active'" :aria-pressed="(selected === '{{ lower .NamePlural }}').toString()" @click="selectEntity('{{ lower .NamePlural }}')">
+            <span>{{ humanize .NamePlural | title }}</span>
+            <span class="dc-api-entity-path">/api/{{ lower .NamePlural }}</span>
+          </button>
+          {{- end }}
+        </aside>
+
+        <div class="dc-api-main">
+          {{- range $e := .Project.Entities }}
+          {{- $ekey := lower $e.NamePlural }}
+          <section class="dc-cover dc-api-detail" x-show="selected === '{{ $ekey }}'" x-cloak aria-label="{{ humanize $e.NamePlural | title }}">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+              <div>
+                <h2 class="dc-card-title" style="margin: 0;">{{ humanize $e.NamePlural | title }}</h2>
+                <p class="dc-cover-id dc-mono">/api/{{ $ekey }}</p>
+              </div>
+              <a href="{{ $ekey }}.html" class="z-button z-button-small btn-ghost">Open row browser</a>
+            </div>
+
+            <div class="dc-api-op">
+              <div class="dc-api-op-head">
+                <span class="dc-badge b-success dc-api-method">GET</span>
+                <h3 class="dc-api-op-title">List rows</h3>
+                <span class="dc-api-op-path">/api/{{ $ekey }}</span>
+              </div>
+              <p class="dc-api-note">List with search, filter, sort and pagination. The filter grammar is <span class="dc-mono">path:op:value</span> with comma for AND and pipe for OR.</p>
+              <div style="overflow-x: auto;" class="dc-api-params">
+                <table class="dc-table">
+                  <thead><tr><th>Parameter</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr><td class="dc-mono">search</td><td>{{ if $e.SearchableFields }}Case-insensitive substring across {{ range $i, $f := $e.SearchableFields }}{{ if $i }}, {{ end }}<span class="dc-mono">{{ $f.Name }}</span>{{ end }}.{{ else }}No searchable fields on this entity.{{ end }}</td></tr>
+                    <tr><td class="dc-mono">filter</td><td><span class="dc-mono">path:op:value</span> with ops eq, ne, gt, gte, lt, lte, in, contains, startsWith, endsWith. Example path: <span class="dc-mono">{{ range $i, $p := $e.FilterablePaths }}{{ if eq $i 0 }}{{ $p.Path }}:eq:value{{ end }}{{ end }}</span></td></tr>
+                    <tr><td class="dc-mono">sort</td><td>{{ if $e.SortableFields }}Comma list of <span class="dc-mono">[+-]field</span>, prefix <span class="dc-mono">-</span> means descending. Sortable: {{ range $i, $f := $e.SortableFields }}{{ if $i }}, {{ end }}<span class="dc-mono">{{ $f.Name }}</span>{{ end }}.{{ else }}No sortable fields on this entity.{{ end }}</td></tr>
+                    <tr><td class="dc-mono">page</td><td>1-based offset page number.</td></tr>
+                    <tr><td class="dc-mono">pageSize</td><td>Rows per page, clamped to the project pagination limit. <span class="dc-mono">limit</span> is an alias.</td></tr>
+                    <tr><td class="dc-mono">include</td><td>{{ $hasMany := false }}{{ range $e.RelationsOut }}{{ if .IsMany }}{{ $hasMany = true }}{{ end }}{{ end }}{{ if $hasMany }}Comma list of [many] collections to load: {{ $firstInc := true }}{{ range $e.RelationsOut }}{{ if .IsMany }}{{ if not $firstInc }}, {{ end }}<span class="dc-mono">{{ .FieldName }}</span>{{ $firstInc = false }}{{ end }}{{ end }}. Omitted loads all, empty loads none.{{ else }}No [many] collections on this entity to include.{{ end }}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              {{- $incField := "" -}}
+              {{- range $e.RelationsOut -}}
+              {{- if and .IsMany (eq $incField "") }}{{ $incField = .FieldName }}{{ end -}}
+              {{- end -}}
+              <div class="dc-api-codewrap">
+                <pre class="dc-api-code" id="dc-api-code-{{ $ekey }}-list">curl -X GET "/api/{{ $ekey }}?page=1&pageSize=20{{ if $e.SearchableFields }}&search=query{{ end }}{{ if $e.SortableFields }}&sort=-{{ range $i, $f := $e.SortableFields }}{{ if eq $i 0 }}{{ $f.Name }}{{ end }}{{ end }}{{ end }}{{ if $e.FilterablePaths }}&filter={{ range $i, $p := $e.FilterablePaths }}{{ if eq $i 0 }}{{ $p.Path }}:eq:value{{ end }}{{ end }}{{ end }}{{ if $incField }}&include={{ $incField }}{{ end }}"</pre>
+                <button type="button" class="dc-api-copy z-button z-button-small btn-ghost" @click="copyExample('{{ $ekey }}-list')" x-text="copied === '{{ $ekey }}-list' ? 'Copied' : 'Copy'">Copy</button>
+              </div>
+            </div>
+
+            <div class="dc-api-op">
+              <div class="dc-api-op-head">
+                <span class="dc-badge b-success dc-api-method">GET</span>
+                <h3 class="dc-api-op-title">Get by id</h3>
+                <span class="dc-api-op-path">/api/{{ $ekey }}/&lt;id&gt;</span>
+              </div>
+              <div class="dc-api-codewrap">
+                <pre class="dc-api-code" id="dc-api-code-{{ $ekey }}-get">curl -X GET "/api/{{ $ekey }}/&lt;id&gt;"</pre>
+                <button type="button" class="dc-api-copy z-button z-button-small btn-ghost" @click="copyExample('{{ $ekey }}-get')" x-text="copied === '{{ $ekey }}-get' ? 'Copied' : 'Copy'">Copy</button>
+              </div>
+            </div>
+
+            <div class="dc-api-op">
+              <div class="dc-api-op-head">
+                <span class="dc-badge b-primary dc-api-method">POST</span>
+                <h3 class="dc-api-op-title">Create</h3>
+                <span class="dc-api-op-path">/api/{{ $ekey }}</span>
+              </div>
+              <p class="dc-api-note">Sample body from the {{ $e.Name }} fields by type. Server-managed, credential and collection fields are omitted.</p>
+              <div class="dc-api-codewrap">
+                <pre class="dc-api-code" id="dc-api-code-{{ $ekey }}-create">curl -X POST "/api/{{ $ekey }}" \
+  -H "Content-Type: application/json" \
+  -d '{
+{{- $firstSample := true -}}
+{{- range $f := $e.Fields -}}
+{{- if and (not $f.IsPrimary) (not $f.IsReadonly) (not $f.IsFeatureField) (not $f.IsSensitive) (not (and $f.IsRelation $f.IsMany)) -}}
+{{- if not $firstSample }},{{ end }}
+    "{{ $f.Name }}": {{ if $f.IsRelation }}"&lt;{{ lower $f.RelationTarget }}Id&gt;"{{ else if $f.IsArray }}[]{{ else if $f.IsEnum }}"{{ range $wi, $wv := $.Project.EnumValues $f.EnumTypeName }}{{ if eq $wi 0 }}{{ $wv.WireValue }}{{ end }}{{ end }}"{{ else if $f.IsBoolean }}true{{ else if $f.IsUuid }}"550e8400-e29b-41d4-a716-446655440000"{{ else if $f.IsNumeric }}1{{ else if $f.IsDate }}"2026-01-15"{{ else if $f.IsDateTime }}"2026-01-15T10:30:00Z"{{ else if $f.IsJson }}{}{{ else if eq $f.DatabaseType "file" }}"file-key"{{ else }}"string"{{ end -}}
+{{- $firstSample = false -}}
+{{- end -}}
+{{- end }}
+  }'</pre>
+                <button type="button" class="dc-api-copy z-button z-button-small btn-ghost" @click="copyExample('{{ $ekey }}-create')" x-text="copied === '{{ $ekey }}-create' ? 'Copied' : 'Copy'">Copy</button>
+              </div>
+              {{- $hasReq := false -}}
+              {{- range $e.Fields -}}
+              {{- if and (not .IsPrimary) (not .IsReadonly) (not .IsFeatureField) (not .IsSensitive) (not (and .IsRelation .IsMany)) (not .IsNullable) }}{{ $hasReq = true }}{{ end -}}
+              {{- end -}}
+              <p class="dc-api-reqline">{{ if $hasReq }}Required: {{ $firstReq := true }}{{ range $e.Fields }}{{ if and (not .IsPrimary) (not .IsReadonly) (not .IsFeatureField) (not .IsSensitive) (not (and .IsRelation .IsMany)) (not .IsNullable) }}{{ if not $firstReq }}, {{ end }}<span class="dc-mono">{{ .Name }}</span>{{ $firstReq = false }}{{ end }}{{ end }}.{{ end }} Optional fields: {{ $firstOpt := true }}{{ range $e.Fields }}{{ if and (not .IsPrimary) (not .IsReadonly) (not .IsFeatureField) (not .IsSensitive) (not (and .IsRelation .IsMany)) .IsNullable }}{{ if not $firstOpt }}, {{ end }}<span class="dc-mono">{{ .Name }}</span> (optional){{ $firstOpt = false }}{{ end }}{{ end }}{{ if $firstOpt }}none{{ end }}.</p>
+            </div>
+
+            <div class="dc-api-op">
+              <div class="dc-api-op-head">
+                <span class="dc-badge b-warning dc-api-method">PUT</span>
+                <h3 class="dc-api-op-title">Update</h3>
+                <span class="dc-api-op-path">/api/{{ $ekey }}/&lt;id&gt;</span>
+              </div>
+              <p class="dc-api-note">Full replacement by id. Send the same body shape as create.</p>
+              <div class="dc-api-codewrap">
+                <pre class="dc-api-code" id="dc-api-code-{{ $ekey }}-update">curl -X PUT "/api/{{ $ekey }}/&lt;id&gt;" \
+  -H "Content-Type: application/json" \
+  -d '{
+{{- $firstSample := true -}}
+{{- range $f := $e.Fields -}}
+{{- if and (not $f.IsPrimary) (not $f.IsReadonly) (not $f.IsFeatureField) (not $f.IsSensitive) (not (and $f.IsRelation $f.IsMany)) -}}
+{{- if not $firstSample }},{{ end }}
+    "{{ $f.Name }}": {{ if $f.IsRelation }}"&lt;{{ lower $f.RelationTarget }}Id&gt;"{{ else if $f.IsArray }}[]{{ else if $f.IsEnum }}"{{ range $wi, $wv := $.Project.EnumValues $f.EnumTypeName }}{{ if eq $wi 0 }}{{ $wv.WireValue }}{{ end }}{{ end }}"{{ else if $f.IsBoolean }}true{{ else if $f.IsUuid }}"550e8400-e29b-41d4-a716-446655440000"{{ else if $f.IsNumeric }}1{{ else if $f.IsDate }}"2026-01-15"{{ else if $f.IsDateTime }}"2026-01-15T10:30:00Z"{{ else if $f.IsJson }}{}{{ else if eq $f.DatabaseType "file" }}"file-key"{{ else }}"string"{{ end -}}
+{{- $firstSample = false -}}
+{{- end -}}
+{{- end }}
+  }'</pre>
+                <button type="button" class="dc-api-copy z-button z-button-small btn-ghost" @click="copyExample('{{ $ekey }}-update')" x-text="copied === '{{ $ekey }}-update' ? 'Copied' : 'Copy'">Copy</button>
+              </div>
+            </div>
+
+            <div class="dc-api-op">
+              <div class="dc-api-op-head">
+                <span class="dc-badge b-danger dc-api-method">DELETE</span>
+                <h3 class="dc-api-op-title">Delete</h3>
+                <span class="dc-api-op-path">/api/{{ $ekey }}/&lt;id&gt;</span>
+              </div>
+              <div class="dc-api-codewrap">
+                <pre class="dc-api-code" id="dc-api-code-{{ $ekey }}-delete">curl -X DELETE "/api/{{ $ekey }}/&lt;id&gt;"</pre>
+                <button type="button" class="dc-api-copy z-button z-button-small btn-ghost" @click="copyExample('{{ $ekey }}-delete')" x-text="copied === '{{ $ekey }}-delete' ? 'Copied' : 'Copy'">Copy</button>
+              </div>
+            </div>
+          </section>
+          {{- end }}
+        </div>
+      </div>
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>

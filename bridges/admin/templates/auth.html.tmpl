@@ -1,0 +1,763 @@
+{{- $authPlural := "" -}}
+{{- $authRoute := "" -}}
+{{- $hasReset := false -}}
+{{- $hasRole := false -}}
+{{- $hasEC := false -}}
+{{- $hasAvatar := false -}}
+{{- $avatarField := "" -}}
+{{- $avatarIsFile := false -}}
+{{- $hasFirst := false -}}
+{{- $hasLast := false -}}
+{{- $hasNameField := false -}}
+{{- $hasActive := false -}}
+{{- if .Project.HasAuth -}}
+{{- range .Project.Entities -}}
+{{- if eq .Name $.Project.Auth.Entity -}}
+{{- $authPlural = lower .NamePlural -}}
+{{- $authRoute = lower .Name -}}
+{{- $hasReset = $.Project.Auth.Endpoints.HasReset -}}
+{{- range .Fields -}}
+{{- if eq .Name "role" -}}{{- $hasRole = true -}}{{- end -}}
+{{- if eq .Name "emailConfirmed" -}}{{- $hasEC = true -}}{{- end -}}
+{{- if eq .Name "avatar" -}}{{- $hasAvatar = true -}}{{- $avatarField = .Name -}}{{- if eq .DatabaseType "file" -}}{{- $avatarIsFile = true -}}{{- end -}}{{- end -}}
+{{- if eq .Name "avatarUrl" -}}{{- $hasAvatar = true -}}{{- $avatarField = .Name -}}{{- if eq .DatabaseType "file" -}}{{- $avatarIsFile = true -}}{{- end -}}{{- end -}}
+{{- if eq .Name "firstName" -}}{{- $hasFirst = true -}}{{- end -}}
+{{- if eq .Name "lastName" -}}{{- $hasLast = true -}}{{- end -}}
+{{- if eq .Name "name" -}}{{- $hasNameField = true -}}{{- end -}}
+{{- if eq .Name "isActive" -}}{{- $hasActive = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "Auth - %s Console" (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-auth-row { cursor: pointer; }
+    .dc-auth-drawer-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(24, 26, 35, 0.45); }
+    .dc-auth-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 91; width: min(480px, 100vw); overflow-y: auto; padding: 20px 24px 32px; background: var(--dc-surface); border-left: 1px solid var(--dc-border-strong); box-shadow: var(--dc-shadow-pop); color: var(--dc-text); }
+    .dc-auth-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+    .dc-auth-head-text { min-width: 0; flex: 1; }
+    .dc-auth-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--dc-border); }
+    {{- if .Project.HasRuntimeConfig }}
+    .dc-rt-pill { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--dc-border); border-radius: var(--dc-radius-pill); background: var(--dc-surface-2); color: var(--dc-text-2); font-size: 12px; line-height: 18px; white-space: nowrap; }
+    .dc-rt-hint { margin-top: 6px; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-rt-field { margin-bottom: 1rem; }
+    .dc-rt-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 12px 0; margin-bottom: 1rem; border-top: 1px solid var(--dc-border); border-bottom: 1px solid var(--dc-border); }
+    .dc-rt-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dc-text-2); cursor: pointer; }
+    .dc-rt-modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(24, 26, 35, 0.45); }
+    .dc-rt-modal { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 101; width: min(480px, 92vw); padding: 20px 24px; background: var(--dc-surface); border: 1px solid var(--dc-border-strong); border-radius: var(--dc-radius); box-shadow: var(--dc-shadow-pop); color: var(--dc-text); }
+    .dc-rt-confirm-lines { margin: 0 0 1rem; padding-left: 1.1rem; color: var(--dc-text-2); font-size: 13px; }
+    .dc-rt-confirm-lines li { margin-bottom: 0.375rem; }
+    @media (prefers-reduced-motion: reduce) {
+      .dc-rt-modal { animation: none; }
+    }
+    {{- end }}
+  </style>
+  {{- if .Project.HasAuth }}
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('authUsers', () => ({
+        items: [], loading: true, loadError: '', actionError: '', busyId: null, totalUsers: 0, avatarUrls: {},
+        detailItem: null, detailTab: 'details', detailRelations: {}, detailMessage: '',
+        apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        {{- if .Project.HasRuntimeConfig }}
+        RT_PROVIDER_MENU: [
+          {{- range .Project.Auth.Providers }}
+          '{{ lower .Name }}',
+          {{- end }}
+        ],
+        rtProviders: [], rtProvidersLoading: true, rtProvidersError: '', rtProvider: null,
+        rtProviderForm: { enabled: false, clientId: '', clientSecret: '', clearSecret: false },
+        rtProviderOpen: false, rtProviderSaving: false, rtProviderDeleting: false, rtProviderError: '',
+        rtConfirmOpen: false, rtConfirmTitle: '', rtConfirmLines: [], rtConfirmKind: '', rtConfirmLabel: 'Confirm',
+        {{- end }}
+        INCOMING_AUTH: [
+          {{- $firstIncA := true -}}
+          {{- range $ir := .Project.AuthEntity.RelationsIn -}}
+          {{- if and $ir.IsMany $ir.TargetEntity -}}
+          {{- $hasNameA := false -}}{{- $hasTitleA := false -}}{{- $hasEmailA := false -}}{{- $hasSlugA := false -}}
+          {{- range $tf := $ir.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasNameA = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitleA = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmailA = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlugA = true }}{{ end -}}
+          {{- end -}}
+          {{- $incLabelFieldA := "" -}}
+          {{- if $hasNameA }}{{ $incLabelFieldA = "name" }}{{ else if $hasTitleA }}{{ $incLabelFieldA = "title" }}{{ else if $hasEmailA }}{{ $incLabelFieldA = "email" }}{{ else if $hasSlugA }}{{ $incLabelFieldA = "slug" }}{{ end -}}
+          {{- if not $firstIncA }},{{ end -}}
+          {{- $firstIncA = false }}
+          { key: '{{ $ir.TargetEntity.NamePlural | lowercase }}:{{ $ir.FieldName }}', source: '{{ $ir.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $ir.TargetEntity.Name }}', field: '{{ $ir.FieldName }}', labelField: {{ if $incLabelFieldA }}'{{ $incLabelFieldA }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+          {{- range $or := .Project.AuthEntity.RelationsOut -}}
+          {{- if and $or.IsMany $or.PairFieldName $or.TargetEntity -}}
+          {{- $hasNameA := false -}}{{- $hasTitleA := false -}}{{- $hasEmailA := false -}}{{- $hasSlugA := false -}}
+          {{- range $tf := $or.TargetEntity.Fields -}}
+          {{- if eq $tf.Name "name" }}{{ $hasNameA = true }}{{ end -}}
+          {{- if eq $tf.Name "title" }}{{ $hasTitleA = true }}{{ end -}}
+          {{- if eq $tf.Name "email" }}{{ $hasEmailA = true }}{{ end -}}
+          {{- if eq $tf.Name "slug" }}{{ $hasSlugA = true }}{{ end -}}
+          {{- end -}}
+          {{- $pairLabelFieldA := "" -}}
+          {{- if $hasNameA }}{{ $pairLabelFieldA = "name" }}{{ else if $hasTitleA }}{{ $pairLabelFieldA = "title" }}{{ else if $hasEmailA }}{{ $pairLabelFieldA = "email" }}{{ else if $hasSlugA }}{{ $pairLabelFieldA = "slug" }}{{ end -}}
+          {{- if not $firstIncA }},{{ end -}}
+          {{- $firstIncA = false }}
+          { key: '{{ $or.TargetEntity.NamePlural | lowercase }}:{{ $or.PairFieldName }}', source: '{{ $or.TargetEntity.NamePlural | lowercase }}', sourceName: '{{ $or.TargetEntity.Name }}', field: '{{ $or.PairFieldName }}', labelField: {{ if $pairLabelFieldA }}'{{ $pairLabelFieldA }}'{{ else }}null{{ end }} }
+          {{- end -}}
+          {{- end }}
+        ],
+        badgeClass(v) {
+          const s = String(v == null ? '' : v).toLowerCase();
+          if (s === 'admin') return 'b-primary';
+          return 'b-neutral';
+        },
+        initials(item) {
+          const n = ([item.firstName, item.lastName].filter(Boolean).join(' ') || item.name || item.Name || item.email || item.Email || '').trim();
+          if (!n) return '?';
+          const words = n.split(/\s+/);
+          const second = words[1] ? words[1][0] : (words[0][1] || '');
+          return (words[0][0] + second).toUpperCase();
+        },
+        shortId(id) {
+          const s = String(id == null ? '' : id);
+          return s.length > 8 ? s.slice(0, 8) + '…' : s;
+        },
+        rowLabel(row, labelField) {
+          if (!row) return '';
+          const candidates = [labelField, 'name', 'title', 'email', 'slug'].filter(Boolean);
+          for (const c of candidates) {
+            const v = row[c] ?? row[c.charAt(0).toUpperCase() + c.slice(1)];
+            if (v != null && v !== '') return String(v);
+          }
+          return this.shortId(row.id ?? row.Id ?? '');
+        },
+        openDetail(item) {
+          this.detailItem = item;
+          this.detailTab = 'details';
+          this.detailRelations = {};
+          this.detailMessage = '';
+        },
+        closeDetail() {
+          this.detailItem = null;
+          this.detailTab = 'details';
+          this.detailRelations = {};
+          this.detailMessage = '';
+        },
+        async loadDetailRelations() {
+          this.detailRelations = {};
+          const item = this.detailItem;
+          const id = item ? (item.id ?? item.Id) : null;
+          if (id == null) return;
+          for (const inc of (this.INCOMING_AUTH || [])) {
+            try {
+              const url = this.apiBase.replace(/\/+$/, '') + '/' + inc.source + '?filter=' + encodeURIComponent(inc.field + ':eq:' + id) + '&pageSize=5';
+              const r = await Alpine.store('auth').api(url);
+              if (r && r.ok) {
+                const d = await r.json();
+                const rows = Array.isArray(d) ? d : (d.items || []);
+                this.detailRelations[inc.key] = rows.map(row => ({ id: row.id ?? row.Id, label: this.rowLabel(row, inc.labelField) })).filter(x => x.id != null);
+              } else { this.detailRelations[inc.key] = []; }
+            } catch(e) { this.detailRelations[inc.key] = []; }
+          }
+        },
+        detailDefs() {
+          const esc = (v) => { v = (v == null ? '' : String(v)); return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+          const fd = (v) => v ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(v)) : '-';
+          return [
+            {{- range .Project.AuthEntity.Fields }}
+            {{- if and (not (.IsFeatureField)) (not .IsHidden) (not (and .IsRelation .IsMany)) }}
+            {{- if .IsRelation }}
+            { label: '{{ humanize .NavigationName | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-mono">' + esc(it.{{ .Name }}) + '</span>' : '-' },
+            {{- else if .IsBoolean }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-badge b-success"><span class="dc-badge-dot"></span>Yes</span>' : '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>No</span>' },
+            {{- else if .IsArray }}
+            { label: '{{ humanize .Name | title }}', html: (it) => Array.isArray(it.{{ .Name }}) && it.{{ .Name }}.length ? it.{{ .Name }}.map(v => '<span class="dc-badge b-neutral"><span class="dc-badge-dot"></span>' + esc(v) + '</span>').join(' ') : '-' },
+            {{- else if .IsJson }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<pre style="margin:0; white-space:pre-wrap; word-break:break-word; background:var(--dc-surface-2); padding:0.5rem; border-radius:var(--dc-radius); font-size:0.8rem;">' + esc(JSON.stringify(it.{{ .Name }}, null, 2)) + '</pre>' : '-' },
+            {{- else if eq (inputType .DatabaseType) "file" }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} ? '<span class="dc-mono">' + esc(it.{{ .Name }}) + '</span>' : '-' },
+            {{- else }}
+            { label: '{{ humanize .Name | title }}', html: (it) => it.{{ .Name }} != null && it.{{ .Name }} !== '' ? esc(it.{{ .Name }}) : '-' },
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Project.AuthEntity.HasAudit }}
+            { label: 'Created', html: (it) => it.createdAt ? esc(fd(it.createdAt)) : '-' },
+            { label: 'Updated', html: (it) => it.updatedAt ? esc(fd(it.updatedAt)) : '-' },
+            {{- end }}
+          ];
+        },
+        {{- if $avatarIsFile }}
+        async loadAvatar(item) {
+          const id = item.id || item.Id;
+          const key = item.{{ $avatarField }};
+          if (!key || this.avatarUrls[id]) return;
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/files/download?key=' + encodeURIComponent(key));
+            if (r && r.ok) { const b = await r.blob(); this.avatarUrls[id] = URL.createObjectURL(b); }
+          } catch(e) {}
+        },
+        {{- end }}
+        async init() {
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          await this.load();
+          {{- if .Project.HasRuntimeConfig }}
+          await this.loadProviders();
+          {{- end }}
+        },
+        async load() {
+          this.loading = true; this.loadError = '';
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authPlural }}' + '?pageSize=200');
+            if (r && r.ok) {
+              const d = await r.json();
+              this.items = Array.isArray(d) ? d : (d.items || []);
+              this.totalUsers = typeof d.totalCount === 'number' ? d.totalCount : (typeof d.total === 'number' ? d.total : this.items.length);
+            }
+            else { this.loadError = 'Could not load users (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.loadError = 'Could not load users: ' + e.message; }
+          this.loading = false;
+        },
+        {{- if .Project.HasRuntimeConfig }}
+        providerInitial(name) {
+          const s = String(name || '').trim();
+          return s ? s.charAt(0).toUpperCase() : '?';
+        },
+        providerStatus(p) {
+          if (!p || p.source === 'not-configured') return { label: 'Not configured', cls: 'b-warning' };
+          if (p.enabled) return { label: 'Enabled', cls: 'b-success' };
+          return { label: 'Disabled', cls: 'b-neutral' };
+        },
+        providerSourceLabel(p) {
+          const s = p ? String(p.source || '') : '';
+          if (s === 'database') return 'Database';
+          if (s === 'environment') return 'Environment';
+          if (s === 'not-configured') return 'Not configured';
+          return s || '-';
+        },
+        secretPill(p) {
+          if (!p || !p.hasSecret) return 'not set';
+          const fp = String(p.secretFingerprint || '');
+          return '••••' + (fp.length > 4 ? fp.slice(-4) : fp);
+        },
+        fmtProviderDate(v) {
+          if (!v) return '-';
+          const d = new Date(v);
+          return isNaN(d.getTime()) ? String(v) : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+        },
+        normalizeProvider(d) {
+          if (!d) return null;
+          const pick = (a, b) => (d[a] !== undefined && d[a] !== null ? d[a] : d[b]);
+          return {
+            provider: String(pick('provider', 'Provider') || '').toLowerCase(),
+            enabled: !!pick('enabled', 'Enabled'),
+            source: String(pick('source', 'Source') || 'not-configured'),
+            clientIdMasked: String(pick('clientIdMasked', 'ClientIdMasked') || ''),
+            hasSecret: !!pick('hasSecret', 'HasSecret'),
+            secretFingerprint: String(pick('secretFingerprint', 'SecretFingerprint') || ''),
+            secretUpdatedAt: pick('secretUpdatedAt', 'SecretUpdatedAt') || null,
+            updatedAt: pick('updatedAt', 'UpdatedAt') || null,
+            updatedBy: String(pick('updatedBy', 'UpdatedBy') || '')
+          };
+        },
+        emptyProviderRow(name) {
+          return { provider: name, enabled: false, source: 'not-configured', clientIdMasked: '', hasSecret: false, secretFingerprint: '', secretUpdatedAt: null, updatedAt: null, updatedBy: '' };
+        },
+        async loadProviders() {
+          this.rtProvidersLoading = true; this.rtProvidersError = '';
+          const menu = (this.RT_PROVIDER_MENU || []).slice();
+          const byName = {};
+          for (const n of menu) byName[n] = this.emptyProviderRow(n);
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/integrations/providers');
+            if (r && r.ok) {
+              const d = await r.json();
+              const rows = Array.isArray(d) ? d : (d.items || []);
+              for (const raw of rows) {
+                const row = this.normalizeProvider(raw);
+                if (row && row.provider) byName[row.provider] = row;
+              }
+            } else { this.rtProvidersError = 'Could not load providers (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.rtProvidersError = 'Could not load providers: ' + e.message; }
+          this.rtProviders = menu.map(n => byName[n]).concat(Object.keys(byName).filter(n => menu.indexOf(n) < 0).map(n => byName[n]));
+          this.rtProvidersLoading = false;
+        },
+        openProvider(p) {
+          if (!p) return;
+          this.rtProvider = Object.assign({}, p);
+          this.rtProviderForm = { enabled: !!p.enabled, clientId: '', clientSecret: '', clearSecret: false };
+          this.rtProviderError = '';
+          this.rtProviderOpen = true;
+        },
+        closeProvider() {
+          this.rtProviderOpen = false;
+          this.rtProvider = null;
+          this.rtProviderError = '';
+        },
+        saveProvider() {
+          const p = this.rtProvider;
+          if (!p) return;
+          const lines = [];
+          if (p.enabled && !this.rtProviderForm.enabled) lines.push('Disabling ' + p.provider + ' immediately cuts sign-in through this provider. Email and password sign-in stays available.');
+          if (this.rtProviderForm.clientSecret && p.hasSecret) lines.push('Saving a new secret replaces the secret currently stored for ' + p.provider + '. The previous secret stops working.');
+          if (this.rtProviderForm.clearSecret && p.hasSecret) lines.push('Clearing the secret removes the stored secret for ' + p.provider + '. Sign-in through this provider will fail until a new secret is saved.');
+          if (lines.length) {
+            this.rtConfirmKind = 'saveProvider';
+            this.rtConfirmTitle = 'Confirm provider changes';
+            this.rtConfirmLines = lines;
+            this.rtConfirmLabel = 'Save changes';
+            this.rtConfirmOpen = true;
+            return;
+          }
+          this.doSaveProvider();
+        },
+        async doSaveProvider() {
+          const p = this.rtProvider;
+          if (!p || this.rtProviderSaving) return;
+          this.rtProviderSaving = true; this.rtProviderError = '';
+          const body = { enabled: !!this.rtProviderForm.enabled, clientId: (this.rtProviderForm.clientId || '').trim(), clearSecret: !!this.rtProviderForm.clearSecret };
+          if (!body.clearSecret && this.rtProviderForm.clientSecret) body.clientSecret = this.rtProviderForm.clientSecret;
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/integrations/providers/' + encodeURIComponent(p.provider), { method: 'PUT', body: JSON.stringify(body) });
+            if (r && r.ok) {
+              const d = await r.json().catch(() => null);
+              const row = d ? this.normalizeProvider(d) : null;
+              if (row && row.provider) {
+                this.rtProviders = this.rtProviders.map(x => x.provider === row.provider ? row : x);
+                this.closeProvider();
+              } else {
+                this.closeProvider();
+                await this.loadProviders();
+              }
+            } else { this.rtProviderError = 'Save provider failed (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.rtProviderError = 'Save provider failed: ' + e.message; }
+          this.rtProviderSaving = false;
+        },
+        requestDeleteProvider() {
+          const p = this.rtProvider;
+          if (!p) return;
+          this.rtConfirmKind = 'deleteProvider';
+          this.rtConfirmTitle = 'Delete provider config?';
+          this.rtConfirmLines = ['Deleting the stored config for ' + p.provider + ' removes the database row. The provider then falls back to environment values.'];
+          this.rtConfirmLabel = 'Delete config';
+          this.rtConfirmOpen = true;
+        },
+        async doDeleteProvider() {
+          const p = this.rtProvider;
+          if (!p || this.rtProviderDeleting) return;
+          this.rtProviderDeleting = true; this.rtProviderError = '';
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/integrations/providers/' + encodeURIComponent(p.provider), { method: 'DELETE' });
+            if (r && r.ok) {
+              this.closeProvider();
+              await this.loadProviders();
+            } else { this.rtProviderError = 'Delete provider config failed (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.rtProviderError = 'Delete provider config failed: ' + e.message; }
+          this.rtProviderDeleting = false;
+        },
+        confirmRt() {
+          const kind = this.rtConfirmKind;
+          this.cancelRt();
+          if (kind === 'saveProvider') this.doSaveProvider();
+          else if (kind === 'deleteProvider') this.doDeleteProvider();
+        },
+        cancelRt() {
+          this.rtConfirmOpen = false;
+          this.rtConfirmKind = '';
+          this.rtConfirmTitle = '';
+          this.rtConfirmLines = [];
+          this.rtConfirmLabel = 'Confirm';
+        },
+        {{- end }}
+        {{- if $hasEC }}
+        async confirmEmail(item) {
+          const id = item.id || item.Id;
+          this.busyId = id; this.actionError = '';
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authPlural }}/' + id, { method: 'PATCH', body: JSON.stringify({ emailConfirmed: true }) });
+            if (r && r.ok) { item.emailConfirmed = true; }
+            else { this.actionError = 'Confirm email failed (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.actionError = 'Confirm email failed: ' + e.message; }
+          this.busyId = null;
+        },
+        {{- end }}
+        {{- if $hasReset }}
+        async sendPasswordReset(item) {
+          const email = item ? (item.email || item.Email || '') : '';
+          if (!email) { this.detailMessage = 'This user has no email address.'; return; }
+          const id = item.id || item.Id;
+          this.busyId = id; this.detailMessage = '';
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authRoute }}/forgot-password', { method: 'POST', body: JSON.stringify({ email: email }) });
+            if (r && r.ok) { this.detailMessage = 'Password reset email sent to ' + email + '.'; }
+            else { this.detailMessage = 'Send password reset failed (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.detailMessage = 'Send password reset failed: ' + e.message; }
+          this.busyId = null;
+        },
+        {{- end }}
+        async remove(item) {
+          const id = item.id || item.Id;
+          const label = item.email || item.Email || id;
+          if (!confirm('Delete user "' + label + '"?')) return;
+          this.busyId = id; this.actionError = '';
+          try {
+            const r = await Alpine.store('auth').api(this.apiBase.replace(/\/+$/, '') + '/{{ $authPlural }}/' + id, { method: 'DELETE' });
+            if (r && r.ok) { if (this.detailItem && String(this.detailItem.id ?? this.detailItem.Id ?? '') === String(id)) this.closeDetail(); await this.load(); }
+            else { this.actionError = 'Delete failed (HTTP ' + (r ? r.status : 'network') + ').'; }
+          } catch(e) { this.actionError = 'Delete failed: ' + e.message; }
+          this.busyId = null;
+        }
+      }));
+    });
+  </script>
+  {{- end }}
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "auth") }}
+    <main class="main-content"{{- if .Project.HasAuth }} x-data="authUsers" x-init="init()"{{ end }}>
+      <header class="dc-cover dc-cover-row">
+        <div>
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <h1 class="dc-cover-title">{{ if .Project.HasAuth }}{{ humanize $authPlural | title }}{{ else }}Users{{ end }}</h1>
+            {{- if .Project.HasAuth }}
+            <span class="dc-badge b-primary" x-show="!loading"><span class="dc-badge-dot"></span><span x-text="totalUsers"></span></span>
+            {{- end }}
+          </div>
+          {{- if .Project.HasAuth }}
+          <p class="dc-cover-id dc-mono">/api/{{ $authPlural }}</p>
+          {{- end }}
+        </div>
+        {{- if .Project.HasAuth }}
+        <a href="{{ $authPlural }}.html" class="z-button btn-ghost">Open in row browser</a>
+        {{- end }}
+      </header>
+
+      {{- if .Project.HasAuth }}
+      {{- if .Project.HasRuntimeConfig }}
+      <section class="data-card" id="dc-rt-providers" aria-label="Providers" style="margin-bottom: 1rem;">
+        <div style="padding: 16px 20px 0;">
+          <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <span class="dc-section-label">Providers</span>
+            <span class="dc-badge b-primary"><span class="dc-badge-dot"></span>Runtime-managed</span>
+          </div>
+          <p class="dc-hint" style="margin: 0.5rem 0 0;">Client IDs and secrets are managed at runtime. Secrets are write-only: the API never returns them.</p>
+        </div>
+        <template x-if="rtProvidersError">
+          <div class="dc-error" role="alert" style="margin: 16px 20px 0;"><span x-text="rtProvidersError"></span><button type="button" class="z-button z-button-small btn-ghost" @click="loadProviders()">Retry</button></div>
+        </template>
+        <template x-if="rtProvidersLoading && !rtProviders.length">
+          <div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 8px;" aria-busy="true" aria-label="Loading providers">
+            <div class="dc-skel-row"></div>
+            <div class="dc-skel-row"></div>
+          </div>
+        </template>
+        <div style="overflow-x: auto; padding-top: 8px;">
+          <table class="dc-table">
+            <thead>
+              <tr><th>Provider</th><th>Status</th><th>Source</th><th>Client ID</th><th>Secret</th><th>Updated</th></tr>
+            </thead>
+            <tbody>
+              <template x-if="!rtProvidersLoading && !rtProviders.length">
+                <tr><td colspan="6"><p class="dc-side-empty">No providers in the menu.</p></td></tr>
+              </template>
+              <template x-for="p in rtProviders" :key="p.provider">
+                <tr class="dc-auth-row" @click="openProvider(p)" tabindex="0" @keydown.enter="openProvider(p)">
+                  <td>
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <span class="dc-avatar" style="width: 28px; height: 28px; font-size: 11px;" x-text="providerInitial(p.provider)"></span>
+                      <span style="font-weight: 600;" x-text="p.provider"></span>
+                    </span>
+                  </td>
+                  <td><span class="dc-badge" :class="providerStatus(p).cls"><span class="dc-badge-dot"></span><span x-text="providerStatus(p).label"></span></span></td>
+                  <td><span class="dc-badge b-neutral"><span class="dc-badge-dot"></span><span x-text="providerSourceLabel(p)"></span></span></td>
+                  <td><span class="dc-rt-pill dc-mono" x-text="p.clientIdMasked || 'not set'"></span></td>
+                  <td><span class="dc-rt-pill dc-mono" x-text="secretPill(p)"></span></td>
+                  <td><span x-text="(p.updatedAt ? fmtProviderDate(p.updatedAt) : '-') + (p.updatedBy ? ' · ' + p.updatedBy : '')"></span></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {{- if .Project.Auth.Roles }}
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
+        <span class="dc-section-label">Roles</span>
+        {{- range .Project.Auth.Roles }}
+        <span class="dc-fchip">{{ . }}</span>
+        {{- end }}
+      </div>
+      {{- end }}
+      {{- else }}
+      {{- if or .Project.Auth.Providers .Project.Auth.Roles }}
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
+        {{- if .Project.Auth.Providers }}
+        <span class="dc-section-label">Providers</span>
+        {{- range .Project.Auth.Providers }}
+        <span class="dc-fchip">{{ .Name }}</span>
+        {{- end }}
+        {{- end }}
+        {{- if .Project.Auth.Roles }}
+        <span class="dc-section-label">Roles</span>
+        {{- range .Project.Auth.Roles }}
+        <span class="dc-fchip">{{ . }}</span>
+        {{- end }}
+        {{- end }}
+      </div>
+      {{- else }}
+      <p class="dc-hint" style="margin: 0 0 1rem;">No OAuth providers declared. Sign-in uses email and password only.</p>
+      {{- end }}
+      {{- end }}
+
+      <template x-if="actionError">
+        <div class="dc-error" role="alert"><span x-text="actionError"></span></div>
+      </template>
+
+      <template x-if="loading">
+        <div class="data-card" style="padding: 1rem; display: flex; flex-direction: column; gap: 8px;" aria-busy="true" aria-label="Loading users">
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+          <div class="dc-skel-row"></div>
+        </div>
+      </template>
+
+      <template x-if="!loading && loadError">
+        <div class="dc-error" role="alert">
+          <span x-text="loadError"></span>
+          <button type="button" class="z-button z-button-small btn-ghost" @click="load()">Retry</button>
+        </div>
+      </template>
+
+      <template x-if="!loading && !loadError">
+        <div class="data-card">
+          <div style="overflow-x: auto;">
+            <table class="dc-table">
+              <thead>
+                <tr>
+                  {{- if $hasAvatar }}<th>Avatar</th>{{ end }}
+                  <th>Email</th>
+                  {{- if or $hasFirst $hasLast }}<th>Name</th>{{ end }}
+                  {{- if $hasNameField }}<th>Name</th>{{ end }}
+                  {{- if $hasRole }}<th>Role</th>{{ end }}
+                  {{- if $hasEC }}<th>Email confirmed</th>{{ end }}
+                  {{- if $hasActive }}<th>Active</th>{{ end }}
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-if="items.length === 0">
+                  <tr><td colspan="99" style="padding: 0;">
+                    <div class="dc-empty">
+                      <div class="dc-empty-icon">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                      </div>
+                      <p class="dc-empty-title">No users yet</p>
+                      <p style="margin: 0 0 1rem;">Users appear here once someone registers or setup creates the first account.</p>
+                      <a href="{{ $authPlural }}-form.html" class="z-button btn-primary">Create user</a>
+                    </div>
+                  </td></tr>
+                </template>
+                <template x-for="item in items" :key="item.id || item.Id">
+                  <tr class="dc-auth-row" @click="openDetail(item)" tabindex="0" @keydown.enter="openDetail(item)">
+                    {{- if $hasAvatar }}
+                    <td>
+                      {{- if $avatarIsFile }}
+                      <span x-init="loadAvatar(item)" style="display: inline-flex;">
+                        <img x-show="avatarUrls[item.id || item.Id]" :src="avatarUrls[item.id || item.Id]" alt="" width="32" height="32" style="width: 32px; height: 32px; border-radius: 999px; object-fit: cover;">
+                        <span class="dc-avatar" x-show="!avatarUrls[item.id || item.Id]" x-text="initials(item)"></span>
+                      </span>
+                      {{- else if eq $avatarField "avatarUrl" }}
+                      <img x-show="item.{{ $avatarField }}" :src="item.{{ $avatarField }}" alt="" width="32" height="32" style="width: 32px; height: 32px; border-radius: 999px; object-fit: cover;">
+                      <span class="dc-avatar" x-show="!item.{{ $avatarField }}" x-text="initials(item)"></span>
+                      {{- else }}
+                      <span class="dc-avatar" x-text="initials(item)"></span>
+                      {{- end }}
+                    </td>
+                    {{- end }}
+                    <td x-text="item.email || item.Email"></td>
+                    {{- if or $hasFirst $hasLast }}<td x-text="[item.firstName, item.lastName].filter(Boolean).join(' ')"></td>{{ end }}
+                    {{- if $hasNameField }}<td x-text="item.name || item.Name"></td>{{ end }}
+                    {{- if $hasRole }}<td><span class="dc-badge" :class="badgeClass(item.role || item.Role)"><span class="dc-badge-dot"></span><span x-text="item.role || item.Role"></span></span></td>{{ end }}
+                    {{- if $hasEC }}<td><span x-show="item.emailConfirmed" class="dc-badge b-success"><span class="dc-badge-dot"></span>Confirmed</span><span x-show="!item.emailConfirmed" class="dc-badge b-neutral"><span class="dc-badge-dot"></span>Pending</span></td>{{ end }}
+                    {{- if $hasActive }}<td><span x-show="item.isActive" class="dc-badge b-success"><span class="dc-badge-dot"></span>Yes</span><span x-show="!item.isActive" class="dc-badge b-neutral"><span class="dc-badge-dot"></span>No</span></td>{{ end }}
+                    <td style="text-align: right;">
+                      <div style="display: flex; gap: 0.375rem; justify-content: flex-end; align-items: center;">
+                        {{- if $hasEC }}<button type="button" x-show="!item.emailConfirmed" @click.stop="confirmEmail(item)" class="z-button z-button-small btn-ghost" :disabled="busyId === (item.id || item.Id)">Confirm email</button>{{ end }}
+                        <button type="button" class="dc-icon-btn dc-danger-text" @click.stop="remove(item)" :disabled="busyId === (item.id || item.Id)" title="Delete user" aria-label="Delete user">
+                          <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="detailItem">
+        <div>
+          <div class="dc-auth-drawer-backdrop" @click="closeDetail()"></div>
+          <aside class="dc-auth-drawer" role="dialog" aria-modal="true" aria-label="User details" @keydown.escape.window="closeDetail()">
+            <div class="dc-auth-head">
+              {{- if $hasAvatar }}
+              {{- if $avatarIsFile }}
+              <img x-show="avatarUrls[detailItem.id || detailItem.Id]" :src="avatarUrls[detailItem.id || detailItem.Id]" alt="" width="40" height="40" style="width: 40px; height: 40px; border-radius: 999px; object-fit: cover;">
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-show="!avatarUrls[detailItem.id || detailItem.Id]" x-text="initials(detailItem)"></span>
+              {{- else if eq $avatarField "avatarUrl" }}
+              <img x-show="detailItem.{{ $avatarField }}" :src="detailItem.{{ $avatarField }}" alt="" width="40" height="40" style="width: 40px; height: 40px; border-radius: 999px; object-fit: cover;">
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-show="!detailItem.{{ $avatarField }}" x-text="initials(detailItem)"></span>
+              {{- else }}
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-text="initials(detailItem)"></span>
+              {{- end }}
+              {{- else }}
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-text="initials(detailItem)"></span>
+              {{- end }}
+              <div class="dc-auth-head-text">
+                <div style="font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" x-text="[detailItem.firstName, detailItem.lastName].filter(Boolean).join(' ') || detailItem.name || detailItem.Name || detailItem.email || detailItem.Email || ''"></div>
+                <div class="dc-mono" style="overflow: hidden; text-overflow: ellipsis;" x-text="detailItem.email || detailItem.Email || ''"></div>
+              </div>
+              <button type="button" class="dc-icon-btn" @click="closeDetail()" title="Close" aria-label="Close user details">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+              </button>
+            </div>
+            <div class="dc-tabs dc-side-tabs" role="tablist" aria-label="User details">
+              <button type="button" role="tab" :aria-selected="detailTab === 'details'" :class="detailTab === 'details' && 'active'" @click="detailTab = 'details'">Details</button>
+              <button type="button" role="tab" :aria-selected="detailTab === 'raw'" :class="detailTab === 'raw' && 'active'" @click="detailTab = 'raw'">Raw JSON</button>
+              <button type="button" role="tab" :aria-selected="detailTab === 'relations'" :class="detailTab === 'relations' && 'active'" @click="detailTab = 'relations'; loadDetailRelations()">Relations</button>
+            </div>
+            <div class="dc-side-panel">
+              <template x-if="detailTab === 'details'">
+                <div>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem 2rem;">
+                    <template x-for="def in detailDefs()" :key="def.label">
+                      <div>
+                        <div class="dc-section-label" style="margin-bottom: 0.25rem;" x-text="def.label"></div>
+                        <div x-html="def.html(detailItem)"></div>
+                      </div>
+                    </template>
+                  </div>
+                  <div class="dc-auth-actions">
+                    {{- if $hasEC }}<button type="button" class="z-button z-button-small btn-ghost" x-show="!detailItem.emailConfirmed" @click="confirmEmail(detailItem)" :disabled="busyId === (detailItem.id || detailItem.Id)">Confirm email</button>{{ end }}
+                    {{- if $hasReset }}<button type="button" class="z-button z-button-small btn-ghost" @click="sendPasswordReset(detailItem)" :disabled="busyId === (detailItem.id || detailItem.Id)">Send password reset</button>{{ end }}
+                    <button type="button" class="z-button z-button-small z-button-danger" @click="remove(detailItem)" :disabled="busyId === (detailItem.id || detailItem.Id)">Delete user</button>
+                  </div>
+                  <template x-if="detailMessage">
+                    <p style="margin: 1rem 0 0; font-size: 13px; color: var(--dc-text-2);" x-text="detailMessage"></p>
+                  </template>
+                </div>
+              </template>
+              <template x-if="detailTab === 'raw'">
+                <pre class="dc-side-json" x-text="JSON.stringify(detailItem, null, 2)"></pre>
+              </template>
+              <template x-if="detailTab === 'relations'">
+                <div>
+                  <template x-if="!INCOMING_AUTH.length">
+                    <p class="dc-side-empty">No incoming relations</p>
+                  </template>
+                  <template x-for="inc in INCOMING_AUTH" :key="inc.key">
+                    <div class="dc-side-rel-group">
+                      <div class="dc-section-label" style="margin-bottom: 0.5rem;" x-text="inc.sourceName + ' · ' + inc.field"></div>
+                      <template x-if="detailRelations[inc.key] && detailRelations[inc.key].length">
+                        <div class="dc-side-rel-list">
+                          <template x-for="row in detailRelations[inc.key]" :key="row.id">
+                            <a class="dc-badge b-neutral" style="text-decoration: none;" :href="inc.source + '.html?focus=' + encodeURIComponent(row.id)"><span class="dc-badge-dot"></span><span x-text="row.label"></span></a>
+                          </template>
+                        </div>
+                      </template>
+                      <template x-if="!detailRelations[inc.key] || !detailRelations[inc.key].length">
+                        <p class="dc-side-empty">No related rows</p>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </aside>
+        </div>
+      </template>
+
+      {{- if .Project.HasRuntimeConfig }}
+      <template x-if="rtProviderOpen && rtProvider">
+        <div>
+          <div class="dc-auth-drawer-backdrop" @click="closeProvider()"></div>
+          <aside class="dc-auth-drawer" role="dialog" aria-modal="true" aria-label="Provider configuration" @keydown.escape="closeProvider()">
+            <div class="dc-auth-head">
+              <span class="dc-avatar" style="width: 40px; height: 40px;" x-text="providerInitial(rtProvider.provider)"></span>
+              <div class="dc-auth-head-text">
+                <div style="font-size: 16px; font-weight: 600; letter-spacing: -0.01em;" x-text="rtProvider.provider"></div>
+                <div class="dc-mono" x-text="providerSourceLabel(rtProvider)"></div>
+              </div>
+              <button type="button" class="dc-icon-btn" @click="closeProvider()" title="Close" aria-label="Close provider configuration">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+              </button>
+            </div>
+            <template x-if="rtProviderError">
+              <div class="dc-error" role="alert"><span x-text="rtProviderError"></span></div>
+            </template>
+            <div class="dc-rt-switchrow">
+              <span class="dc-label" style="margin: 0;">Enabled</span>
+              <label class="z-toggle-switch-label"><input type="checkbox" class="z-toggle-switch" x-model="rtProviderForm.enabled" /><span x-text="rtProviderForm.enabled ? 'On' : 'Off'"></span></label>
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-label" for="dc-rt-provider-client-id">Client ID</label>
+              <input id="dc-rt-provider-client-id" type="text" class="dc-input dc-mono" x-model="rtProviderForm.clientId" placeholder="Leave blank to keep current" autocomplete="off" />
+              <p class="dc-rt-hint" x-show="rtProvider.clientIdMasked">Current: <span class="dc-rt-pill dc-mono" x-text="rtProvider.clientIdMasked"></span></p>
+              <p class="dc-rt-hint" x-show="!rtProvider.clientIdMasked">No client ID stored. Enter one to save it.</p>
+            </div>
+            <div class="dc-rt-field">
+              <label class="dc-label" for="dc-rt-provider-secret">Client Secret</label>
+              <input id="dc-rt-provider-secret" type="password" class="dc-input" x-model="rtProviderForm.clientSecret" placeholder="Leave blank to keep current" autocomplete="new-password" :disabled="rtProviderForm.clearSecret" />
+              <p class="dc-rt-hint" x-show="rtProvider.hasSecret">Stored secret: <span class="dc-rt-pill dc-mono" x-text="secretPill(rtProvider)"></span></p>
+              <p class="dc-rt-hint" x-show="!rtProvider.hasSecret">No secret stored.</p>
+              <p class="dc-rt-hint" x-show="rtProvider.hasSecret">
+                <label class="dc-rt-check"><input type="checkbox" x-model="rtProviderForm.clearSecret" /> Clear the stored secret</label>
+              </p>
+            </div>
+            <p class="dc-rt-hint" x-show="rtProvider.updatedAt" x-text="(rtProvider.updatedAt ? 'Updated ' + fmtProviderDate(rtProvider.updatedAt) : '') + (rtProvider.updatedBy ? ' by ' + rtProvider.updatedBy : '')"></p>
+            <div class="dc-auth-actions">
+              <button type="button" class="z-button z-button-small btn-primary" @click="saveProvider()" :disabled="rtProviderSaving || rtProviderDeleting" x-text="rtProviderSaving ? 'Saving...' : 'Save'">Save</button>
+              <button type="button" class="z-button z-button-small z-button-danger" @click="requestDeleteProvider()" :disabled="rtProviderSaving || rtProviderDeleting">Delete config</button>
+              <button type="button" class="z-button z-button-small btn-ghost" @click="closeProvider()">Cancel</button>
+            </div>
+          </aside>
+        </div>
+      </template>
+
+      <template x-if="rtConfirmOpen">
+        <div>
+          <div class="dc-rt-modal-backdrop" @click="cancelRt()"></div>
+          <div class="dc-rt-modal" role="alertdialog" aria-modal="true" :aria-label="rtConfirmTitle">
+            <div style="font-size: 16px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 0.75rem;" x-text="rtConfirmTitle"></div>
+            <ul class="dc-rt-confirm-lines">
+              <template x-for="line in rtConfirmLines" :key="line">
+                <li x-text="line"></li>
+              </template>
+            </ul>
+            <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end;">
+              <button type="button" class="z-button z-button-small btn-ghost" @click="cancelRt()">Cancel</button>
+              <button type="button" class="z-button z-button-small z-button-danger" @click="confirmRt()" x-text="rtConfirmLabel">Confirm</button>
+            </div>
+          </div>
+        </div>
+      </template>
+      {{- end }}
+      {{- else }}
+      <div class="data-card">
+        <div class="dc-empty">
+          <div class="dc-empty-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+          </div>
+          <p class="dc-empty-title">Auth is not configured</p>
+          <p style="margin: 0 auto; max-width: 60ch;">This project does not declare a jwt auth entity, so there are no users to manage here. Add an auth block with type jwt and an entity that has email and password fields, then regenerate the admin panel.</p>
+        </div>
+      </div>
+      {{- end }}
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>

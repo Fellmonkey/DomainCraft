@@ -1,0 +1,194 @@
+{{- $staticWarn := 0 -}}
+{{- $staticInfo := 0 -}}
+{{- range .Project.Entities -}}
+{{- with .PermissionPlan "read" -}}
+{{- if .IsPublic }}{{ $staticWarn = add $staticWarn 1 }}{{ end -}}
+{{- end -}}
+{{- with .PermissionPlan "create" -}}
+{{- if .IsPublic }}{{ $staticWarn = add $staticWarn 1 }}{{ end -}}
+{{- end -}}
+{{- with .PermissionPlan "update" -}}
+{{- if .IsPublic }}{{ $staticWarn = add $staticWarn 1 }}{{ end -}}
+{{- end -}}
+{{- with .PermissionPlan "delete" -}}
+{{- if .IsPublic }}{{ $staticWarn = add $staticWarn 1 }}{{ end -}}
+{{- end -}}
+{{- if not .HasAudit }}{{ $staticInfo = add $staticInfo 1 }}{{ end -}}
+{{- if eq (len .SearchableFields) 0 }}{{ $staticInfo = add $staticInfo 1 }}{{ end -}}
+{{- $badCount := 0 -}}
+{{- range .Fields -}}
+{{- if and .IsText (not .IsNullable) (not (.HasValidation "min")) (not (.HasValidation "max")) (not (.HasValidation "email")) (not (.HasValidation "regex")) }}{{ $badCount = add $badCount 1 }}{{ end -}}
+{{- end -}}
+{{- if gt $badCount 0 }}{{ $staticInfo = add $staticInfo 1 }}{{ end -}}
+{{- end -}}
+<!doctype html>
+<html lang="en">
+<head>
+  {{ template "head" (printf "Domain checks - %s Console" (.Project.Name | pascalcase)) }}
+  <style>
+    .dc-checks-chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    .dc-checks-caption { margin: 12px 0 0; font-size: 12.5px; color: var(--dc-text-3); }
+    .dc-checks-group { margin-bottom: 24px; }
+    .dc-checks-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .dc-checks-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--dc-border); font-size: 13px; color: var(--dc-text); }
+    .dc-checks-row:last-child { border-bottom: 0; }
+    .dc-checks-dot { width: 8px; height: 8px; flex: none; border-radius: 999px; }
+    .dc-checks-dot.warn { background: var(--dc-warning); }
+    .dc-checks-dot.info { background: var(--dc-primary); }
+    .dc-checks-text { flex: 1 1 auto; min-width: 0; }
+    .dc-checks-link { flex: none; color: var(--dc-primary-soft); text-decoration: none; }
+    .dc-checks-loading { font-size: 12.5px; color: var(--dc-text-3); }
+    @media (hover: hover) and (pointer: fine) {
+      .dc-checks-link:hover { text-decoration: underline; }
+    }
+  </style>
+  <script>
+    document.addEventListener('alpine:init', () => {
+      Alpine.data('checksPage', () => ({
+        staticWarnings: {{ $staticWarn }},
+        staticInfos: {{ $staticInfo }},
+        runtimeWarnings: [],
+        runtimeInfos: [],
+        loading: false,
+        defs: [
+          {{- range $i, $e := .Project.Entities }}{{ if $i }}, {{ end }}{ plural: '{{ lower $e.NamePlural }}', name: '{{ $e.Name }}', audit: {{ if $e.HasAudit }}true{{ else }}false{{ end }} }{{ end }}
+        ],
+        apiBase: window.API_BASE_URL || 'http://{{ .Project.Deploy.Domain }}:{{ .Project.Deploy.Port }}/api',
+        countOf(data) {
+          if (data && typeof data.totalCount === 'number') return data.totalCount;
+          if (data && typeof data.total === 'number') return data.total;
+          if (Array.isArray(data)) return data.length;
+          if (data && Array.isArray(data.items)) return data.items.length;
+          return null;
+        },
+        extractItems(data) {
+          if (Array.isArray(data)) return data;
+          if (data && Array.isArray(data.items)) return data.items;
+          if (data && Array.isArray(data.Items)) return data.Items;
+          return [];
+        },
+        authedFetch(url) {
+          const auth = Alpine.store('auth');
+          if (auth && auth.token && typeof auth.api === 'function') return auth.api(url);
+          return fetch(url);
+        },
+        warningsCount() { return this.staticWarnings + this.runtimeWarnings.length; },
+        infosCount() { return this.staticInfos + this.runtimeInfos.length; },
+        schemaHref(item) { return 'database.html#schema-' + String(item.name || '').toLowerCase(); },
+        async loadRuntime() {
+          this.loading = true;
+          const base = this.apiBase.replace(/\/+$/, '');
+          await Promise.all(this.defs.map(async (def) => {
+            try {
+              const r = await this.authedFetch(base + '/' + def.plural + '?pageSize=1');
+              if (r && r.ok) {
+                const c = this.countOf(await r.json());
+                if (c === 0) this.runtimeWarnings.push({ key: def.plural + ':empty', name: def.name, text: def.name + ': no records' });
+              }
+            } catch(e) {}
+            if (!def.audit) return;
+            try {
+              const r2 = await this.authedFetch(base + '/' + def.plural + '?sort=-updatedAt&pageSize=1');
+              if (!r2 || !r2.ok) return;
+              const items = this.extractItems(await r2.json());
+              const first = items[0];
+              if (!first) return;
+              const raw = first.updatedAt !== undefined ? first.updatedAt : first.UpdatedAt;
+              const ts = raw ? Date.parse(raw) : NaN;
+              if (isNaN(ts)) return;
+              if (Date.now() - ts > 90 * 86400000) {
+                this.runtimeInfos.push({ key: def.plural + ':stale', name: def.name, text: def.name + ': not updated in over 90 days' });
+              }
+            } catch(e) {}
+          }));
+          this.loading = false;
+        },
+        async init() {
+          {{- if .Project.HasAuth }}
+          if (!Alpine.store('auth').token) { window.location.href = 'login.html'; return; }
+          {{- end }}
+          await this.loadRuntime();
+        }
+      }));
+    });
+  </script>
+</head>
+<body class="bg color" style="--bg: var(--z-bg); --color: var(--z-bg-f)">
+  <div x-data style="display: flex; min-height: 100dvh;">
+    {{ template "sidebar" (dict "Project" .Project "Active" "checks") }}
+    <main class="main-content" x-data="checksPage" x-init="init()">
+      <header class="dc-cover">
+        <div>
+          <h1 class="dc-cover-title">Domain checks</h1>
+          <div class="dc-checks-chips">
+            <span class="dc-badge b-warning"><span class="dc-badge-dot"></span>Warnings&nbsp;<span x-text="warningsCount()">{{ $staticWarn }}</span></span>
+            <span class="dc-badge b-primary"><span class="dc-badge-dot"></span>Info&nbsp;<span x-text="infosCount()">{{ $staticInfo }}</span></span>
+            <span class="dc-checks-loading" x-show="loading" x-cloak aria-live="polite">Running runtime checks...</span>
+          </div>
+          <p class="dc-checks-caption">Checks run in the browser and from model facts at generation time; no database lints are implied.</p>
+        </div>
+      </header>
+
+      <div class="dc-checks-group" x-show="warningsCount() > 0" x-cloak>
+        <div class="dc-checks-group-head"><span class="dc-section-label">Warnings</span></div>
+        <div class="data-card">
+          {{- range .Project.Entities }}
+          {{- $e := . }}
+          {{- with .PermissionPlan "read" }}{{ if .IsPublic }}
+          <div class="dc-checks-row"><span class="dc-checks-dot warn" aria-hidden="true"></span><span class="dc-checks-text">{{ $e.Name }}: read is public</span><a class="dc-checks-link dc-mono" href="database.html#schema-{{ lower $e.Name }}">{{ $e.Name }}</a></div>
+          {{- end }}{{ end }}
+          {{- with .PermissionPlan "create" }}{{ if .IsPublic }}
+          <div class="dc-checks-row"><span class="dc-checks-dot warn" aria-hidden="true"></span><span class="dc-checks-text">{{ $e.Name }}: create is public</span><a class="dc-checks-link dc-mono" href="database.html#schema-{{ lower $e.Name }}">{{ $e.Name }}</a></div>
+          {{- end }}{{ end }}
+          {{- with .PermissionPlan "update" }}{{ if .IsPublic }}
+          <div class="dc-checks-row"><span class="dc-checks-dot warn" aria-hidden="true"></span><span class="dc-checks-text">{{ $e.Name }}: update is public</span><a class="dc-checks-link dc-mono" href="database.html#schema-{{ lower $e.Name }}">{{ $e.Name }}</a></div>
+          {{- end }}{{ end }}
+          {{- with .PermissionPlan "delete" }}{{ if .IsPublic }}
+          <div class="dc-checks-row"><span class="dc-checks-dot warn" aria-hidden="true"></span><span class="dc-checks-text">{{ $e.Name }}: delete is public</span><a class="dc-checks-link dc-mono" href="database.html#schema-{{ lower $e.Name }}">{{ $e.Name }}</a></div>
+          {{- end }}{{ end }}
+          {{- end }}
+          <template x-for="item in runtimeWarnings" :key="item.key">
+            <div class="dc-checks-row"><span class="dc-checks-dot warn" aria-hidden="true"></span><span class="dc-checks-text" x-text="item.text"></span><a class="dc-checks-link dc-mono" :href="schemaHref(item)" x-text="item.name"></a></div>
+          </template>
+        </div>
+      </div>
+
+      <div class="data-card dc-checks-group" x-show="warningsCount() === 0" x-cloak>
+        <div class="dc-empty">
+          <div class="dc-empty-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+          </div>
+          <p class="dc-empty-title">No warnings</p>
+          <p style="margin: 0;">No public permissions or empty entities were found.</p>
+        </div>
+      </div>
+
+      <div class="dc-checks-group" x-show="infosCount() > 0" x-cloak>
+        <div class="dc-checks-group-head"><span class="dc-section-label">Info</span></div>
+        <div class="data-card">
+          {{- range .Project.Entities }}
+          {{- $e := . }}
+          {{- if not .HasAudit }}
+          <div class="dc-checks-row"><span class="dc-checks-dot info" aria-hidden="true"></span><span class="dc-checks-text">{{ .Name }}: no audit timestamps (activity views unavailable)</span><a class="dc-checks-link dc-mono" href="database.html#schema-{{ lower .Name }}">{{ .Name }}</a></div>
+          {{- end }}
+          {{- if eq (len .SearchableFields) 0 }}
+          <div class="dc-checks-row"><span class="dc-checks-dot info" aria-hidden="true"></span><span class="dc-checks-text">{{ .Name }}: no searchable fields (search parameter has no effect)</span><a class="dc-checks-link dc-mono" href="database.html#schema-{{ lower .Name }}">{{ .Name }}</a></div>
+          {{- end }}
+          {{- $badTotal := 0 -}}
+          {{- range .Fields -}}
+          {{- if and .IsText (not .IsNullable) (not (.HasValidation "min")) (not (.HasValidation "max")) (not (.HasValidation "email")) (not (.HasValidation "regex")) }}{{ $badTotal = add $badTotal 1 }}{{ end -}}
+          {{- end -}}
+          {{- if gt $badTotal 0 }}
+          <div class="dc-checks-row"><span class="dc-checks-dot info" aria-hidden="true"></span><span class="dc-checks-text">{{ $e.Name }}: required string fields without validation: {{ $shown := 0 }}{{ $extra := 0 }}{{ range $e.Fields }}{{ if and .IsText (not .IsNullable) (not (.HasValidation "min")) (not (.HasValidation "max")) (not (.HasValidation "email")) (not (.HasValidation "regex")) }}{{ if lt $shown 10 }}{{ if gt $shown 0 }}, {{ end }}<span class="dc-mono">{{ .Name }}</span>{{ $shown = add $shown 1 }}{{ else }}{{ $extra = add $extra 1 }}{{ end }}{{ end }}{{ end }}{{ if gt $extra 0 }} (+{{ $extra }} more){{ end }}</span><a class="dc-checks-link dc-mono" href="database.html#schema-{{ lower $e.Name }}">{{ $e.Name }}</a></div>
+          {{- end }}
+          {{- end }}
+          <template x-for="item in runtimeInfos" :key="item.key">
+            <div class="dc-checks-row"><span class="dc-checks-dot info" aria-hidden="true"></span><span class="dc-checks-text" x-text="item.text"></span><a class="dc-checks-link dc-mono" :href="schemaHref(item)" x-text="item.name"></a></div>
+          </template>
+        </div>
+      </div>
+    </main>
+  </div>
+  {{ template "scripts" }}
+</body>
+</html>
