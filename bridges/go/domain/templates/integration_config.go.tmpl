@@ -186,13 +186,14 @@ func MaskClientID(v string) string {
 	return string(r[:4]) + "••••" + string(r[len(r)-4:])
 }
 
-// SecretFingerprint returns the last 4 hex chars of SHA-256(plaintext),
-// a non-reversible identifier an admin can compare across rotations.
+// SecretFingerprint returns the full SHA-256 hex of the plaintext, a
+// non-reversible identifier an admin can compare across rotations. The
+// admin UI displays the last 4 characters itself (same contract as the
+// C# bridge's Fingerprint).
 func SecretFingerprint(plaintext string) string {
 	if plaintext == "" {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(plaintext))
-	h := hex.EncodeToString(sum[:])
-	return h[len(h)-4:]
+	return hex.EncodeToString(sum[:])
 }
