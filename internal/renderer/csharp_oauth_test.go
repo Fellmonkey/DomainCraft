@@ -121,7 +121,7 @@ auth:
 	googleStart := strings.Index(extensionsSrc, ".AddGoogle(")
 	githubStart := strings.Index(extensionsSrc, ".AddGitHub(")
 	cookieStart := strings.Index(extensionsSrc, ".AddCookie()")
-	if googleStart < 0 || githubStart < 0 || cookieStart < 0 || !(googleStart < githubStart && githubStart < cookieStart) {
+	if googleStart < 0 || githubStart < 0 || cookieStart < 0 || googleStart >= githubStart || githubStart >= cookieStart {
 		t.Fatalf("provider registrations not found in order (google=%d, github=%d, cookie=%d)",
 			googleStart, githubStart, cookieStart)
 	}

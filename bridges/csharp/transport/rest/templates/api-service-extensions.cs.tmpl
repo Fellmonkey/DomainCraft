@@ -29,7 +29,9 @@ using Microsoft.IdentityModel.Tokens;
 using {{ .Project.Name | pascalcase }}.Application.Services;
 {{- if and .Project.Auth .Project.Auth.Providers }}
 using System.Net.Http.Headers;
+{{- if not .Project.HasRateLimit }}
 using System.Text.Json;
+{{- end }}
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 {{- end }}
@@ -736,7 +738,7 @@ public static class ServiceCollectionExtensions
 /// from the request body when present (login/register/setup/forgot/resend),
 /// client IP alone otherwise (verify/reset carry only a token). The bound
 /// is fixed on purpose — credential stuffing per account and mail-bombing
-/// (forgot-password sends one email per accepted request) must stay tight
+/// (password-reset requests send one email per accepted request) must stay tight
 /// even when project.rate_limit is raised for the general API, and the
 /// parser exposes no separate auth knob. This middleware runs after
 /// UseRateLimiter and before any endpoint, so an over-limit forgot/resend
@@ -750,7 +752,7 @@ public sealed class AuthRateLimitingMiddleware
 
     private static readonly HashSet<string> AuthOperations = new(StringComparer.Ordinal)
     {
-        "login", "register", "setup", "forgot-password", "reset-password", "verify-email", "resend-verification",
+        "login", "register", "setup"{{ if .Project.Auth.Endpoints.HasReset }}, "forgot-password", "reset-password"{{ end }}{{ if .Project.Auth.Endpoints.HasVerify }}, "verify-email", "resend-verification"{{ end }},
     };
 
     private readonly RequestDelegate _next;

@@ -105,11 +105,11 @@ func TestRefreshRedeemAtomicReuseAndSetupLock(t *testing.T) {
 		t.Fatalf("SetupFirstAdminAsync segment not found (start=%d):\n%s", setupStart, authService)
 	}
 	setupSrc := authService[setupStart : setupStart+setupEnd]
-	gateAt := strings.Index(setupSrc, "IAuthSetupGate")
+	hasGate := strings.Contains(setupSrc, "IAuthSetupGate")
 	beginAt := strings.Index(setupSrc, "BeginAsync(cancellationToken)")
 	anyAt := strings.Index(setupSrc, "AnyAsync(e => true")
 	commitAt := strings.Index(setupSrc, "setupTransaction.CommitAsync(cancellationToken)")
-	if gateAt < 0 || beginAt < 0 || anyAt < 0 || commitAt < 0 {
+	if !hasGate || beginAt < 0 || anyAt < 0 || commitAt < 0 {
 		t.Fatalf("setup must open the IAuthSetupGate transaction and commit it:\n%s", setupSrc)
 	}
 	if beginAt > anyAt {

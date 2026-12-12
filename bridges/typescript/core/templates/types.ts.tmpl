@@ -65,7 +65,7 @@ export interface LoginRequest {
 }
 
 {{ end }}
-// No refreshToken field (spec/auth.md): with refresh enabled the raw
+// No refresh-token field (spec/auth.md): with refresh enabled the raw
 // refresh token rides in an httpOnly cookie and never in a body.
 export interface AuthResponse {
   token: string;
