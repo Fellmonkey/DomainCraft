@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -288,9 +289,21 @@ func (l *RateLimiter) allow(ip string, now time.Time) (int, bool) {
 {{- end }}
 
 // CORS mirrors the C# policy: runtime origins (CORS_ALLOWED_ORIGINS) first,
-// then the compile-time project.cors.origins, else allow-all for
-// development. Exposed headers are always Retry-After + X-Token-Expired.
+// then the compile-time project.cors.origins. With no origins configured the
+// behavior is environment-gated: APP_ENV=development keeps the previous
+// allow-all (still without credentials); any other environment denies every
+// origin. A declared "*" origin stays a literal wildcard. Exposed headers
+// are always Retry-After + X-Token-Expired.
 func CORS(origins []string) Middleware {
+	allowAll := false
+	if len(origins) == 0 {
+		if os.Getenv("APP_ENV") == "development" {
+			allowAll = true
+			slog.Warn("CORS allow-all is active (development only): no origins configured; any origin may call this API (without credentials). Set CORS_ALLOWED_ORIGINS or project.cors.origins before deploying outside development.")
+		} else {
+			slog.Warn("CORS deny-all is active: no origins configured outside development; no browser origin is allowed. Set CORS_ALLOWED_ORIGINS or project.cors.origins to allow callers.")
+		}
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := r.Header.Get("Origin")
@@ -298,7 +311,7 @@ func CORS(origins []string) Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			allowed, wildcard := originAllowed(origins, origin)
+			allowed, wildcard := originAllowed(origins, origin, allowAll)
 			isPreflight := r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
 			if allowed {
 				if wildcard {
@@ -368,9 +381,13 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.ResponseWriter.WriteHeader(status)
 }
 
-func originAllowed(origins []string, origin string) (allowed bool, wildcard bool) {
+func originAllowed(origins []string, origin string, allowAll bool) (allowed bool, wildcard bool) {
 	if len(origins) == 0 {
-		return true, true
+		// No origins configured at runtime or compile time: allow-all only
+		// when the caller (CORS) gated it on APP_ENV=development; otherwise
+		// deny every origin (preflight and actual requests get no
+		// Access-Control-Allow-Origin).
+		return allowAll, allowAll
 	}
 	for _, o := range origins {
 		if o == origin || o == "*" {

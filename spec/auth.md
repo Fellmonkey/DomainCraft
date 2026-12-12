@@ -98,7 +98,14 @@ keeps purposes cryptographically separated.
 
 ## CORS
 
-Origins come from runtime configuration first (`Cors:AllowedOrigins`),
-then the declared `project.cors.origins` (compile time), then allow-all
-for development. `Retry-After` and `X-Token-Expired` are exposed headers
-(see `wire.md`).
+Origins come from runtime configuration first (`Cors:AllowedOrigins` /
+`CORS_ALLOWED_ORIGINS`), then the declared `project.cors.origins`
+(compile time). With no origins configured anywhere, the fallback is
+environment-gated (deny-by-default): in development (`IsDevelopment()` /
+`APP_ENV=development`) the policy keeps the previous allow-all — still
+without credentials — and logs a startup warning; in any other
+environment it denies every origin (preflight and actual requests get no
+`Access-Control-Allow-Origin`) and logs a startup warning. An explicit
+`"*"` in the declared origins is literal: a wildcard policy without
+credentials, in every environment. `Retry-After` and `X-Token-Expired`
+are exposed headers (see `wire.md`).
