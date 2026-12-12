@@ -143,6 +143,13 @@ public class {{ $authType }}Controller : ControllerBase
 
         // Never leak the password hash through the /me response.
         entity.Password = string.Empty;
+{{- if $authEntity }}
+{{- range $authEntity.Fields }}
+{{- if .IsAuditActor }}
+        entity.{{ .Name | pascalcase }} = default;
+{{- end }}
+{{- end }}
+{{- end }}
         return Ok(entity);
     }
 {{- else if eq .Operation "verify" }}

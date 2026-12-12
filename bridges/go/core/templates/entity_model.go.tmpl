@@ -52,7 +52,7 @@ import (
 // names; hidden and sensitive (password) fields never serialize.
 type {{ .Name }} struct {
 {{- range .Entity.Fields }}{{ if not .IsMany }}
-	{{ .Name | pascalcase }} {{ template "goFieldType" . }} `json:"{{ if or .IsHidden .IsSensitive }}-{{ else }}{{ .Name | camelcase }}{{ end }}"`
+	{{ .Name | pascalcase }} {{ template "goFieldType" . }} `json:"{{ if or .IsHidden .IsSensitive .IsAuditActor }}-{{ else }}{{ .Name | camelcase }}{{ end }}"`
 {{- end }}{{ end }}
 {{- range .Entity.RelationsOut }}{{ if .IsMany }}
 	{{ .FieldName | pascalcase }} []*{{ .TargetEntity.Name }} `json:"{{ .FieldName | camelcase }}"`
