@@ -1,0 +1,90 @@
+{{- $hasGitHub := false -}}
+{{- if .Project.Auth }}{{- range .Project.Auth.Providers }}{{- if eq .Name "github" }}{{ $hasGitHub = true }}{{ end }}{{- end }}{{- end -}}
+{{- if $hasGitHub }}
+{{- $proj := .Project.Name | pascalcase }}
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using AspNet.Security.OAuth.GitHub;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using {{ $proj }}.Application.Security;
+
+namespace {{ $proj }}.WebApi.Authentication;
+
+/// <summary>
+/// GitHub OAuth handler with runtime configuration (project.runtime_config).
+/// Same mechanism as the Google handler: Options.ClientId/ClientSecret are
+/// refreshed from IRuntimeConfigResolver (database > environment >
+/// "not-configured") in HandleAuthenticateAsync / HandleChallengeAsync
+/// before every challenge/callback,
+/// so rotation is visible on the next OAuth request with no restart and
+/// no polling staleness. Enable/disable is enforced in the auth
+/// controller (404 before any scheme runs). Resolver failures log a
+/// warning (no secret values) and keep environment credentials.
+///
+/// This file is empty when the github provider is not in the model.
+/// </summary>
+public sealed class RuntimeGitHubHandler : GitHubAuthenticationHandler
+{
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<RuntimeGitHubHandler> _logger;
+
+#if NET8_0
+    public RuntimeGitHubHandler(
+        IOptionsMonitor<GitHubAuthenticationOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder,
+        ISystemClock clock,
+        IServiceScopeFactory scopeFactory,
+        ILogger<RuntimeGitHubHandler> handlerLogger)
+        : base(options, logger, encoder, clock)
+    {
+#else
+    public RuntimeGitHubHandler(
+        IOptionsMonitor<GitHubAuthenticationOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder,
+        IServiceScopeFactory scopeFactory,
+        ILogger<RuntimeGitHubHandler> handlerLogger)
+        : base(options, logger, encoder)
+    {
+#endif
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+        _logger = handlerLogger ?? throw new ArgumentNullException(nameof(handlerLogger));
+    }
+
+#if NET8_0
+    protected override async Task<AuthenticationTicket> HandleAuthenticateAsync()
+#else
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
+#endif
+    {
+        await RefreshOptionsAsync(Context.RequestAborted);
+        return await base.HandleAuthenticateAsync();
+    }
+
+    protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        await RefreshOptionsAsync(Context.RequestAborted);
+        await base.HandleChallengeAsync(properties);
+    }
+
+    private async Task RefreshOptionsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var resolver = scope.ServiceProvider.GetRequiredService<IRuntimeConfigResolver>();
+            var resolved = await resolver.ResolveProviderAsync("github", cancellationToken);
+            Options.ClientId = resolved.ClientId;
+            Options.ClientSecret = resolved.ClientSecret;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Runtime OAuth options refresh failed for github; keeping environment credentials");
+        }
+    }
+}
+{{- end }}

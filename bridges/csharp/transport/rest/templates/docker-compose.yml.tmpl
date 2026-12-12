@@ -39,6 +39,14 @@ services:
       - Jwt__Issuer={{ .Project.Name }}
       - Jwt__Audience={{ .Project.Name | snakecase }}-api
 {{- end }}
+{{- if .Project.HasRuntimeConfig }}
+      # RuntimeConfig__EncryptionKey: base64-encoded 32 random bytes
+      # (`openssl rand -base64 32`) encrypting provider/storage secrets in
+      # the database. Empty is fine until the first secret is stored; with
+      # encrypted rows present an invalid/missing key fails startup.
+      # Passed through from the host environment — never commit a real key.
+      - RuntimeConfig__EncryptionKey=${RUNTIME_CONFIG_ENCRYPTION_KEY:-}
+{{- end }}
 {{- if .Project.HasAddon "observability" }}
       - Seq__Url=http://seq:5341
       - Jaeger__Enabled=true
